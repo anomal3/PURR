@@ -94,13 +94,7 @@ void SetupDOTSPhrrLitMaterialPropertyCaches()
 TEXTURE2D(_MaskMap);    SAMPLER(sampler_MaskMap);
 TEXTURE2D(_DetailMap);  SAMPLER(sampler_DetailMap);
 
-// PHRR's exposure (the pipeline's pre-exposure: x multiplier, y its inverse; 0 when not set: no exposure)
-float4 _PhrrExposureParams;
-
-float PhrrExposureMultiplier()
-{
-    return _PhrrExposureParams.x > 0.0 ? _PhrrExposureParams.x : 1.0;
-}
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PHRR/PhrrExposure.hlsl"
 
 // the detail map as HDRP reads it: R albedo, G normal Y, B smoothness, A normal X (albedo and smoothness as -1..1
 // overlays around 0.5)
@@ -183,7 +177,7 @@ inline void InitializeStandardLitSurfaceData(float2 uv, out SurfaceData outSurfa
 #if defined(_EMISSIVE_COLOR_MAP)
     emission *= SAMPLE_TEXTURE2D(_EmissiveColorMap, sampler_EmissiveColorMap, uv).rgb;
 #endif
-    outSurfaceData.emission = emission * lerp(1.0, PhrrExposureMultiplier(), _EmissiveExposureWeight);
+    outSurfaceData.emission = emission * lerp(1.0, PhrrExposure(), _EmissiveExposureWeight);
 
     outSurfaceData.clearCoatMask = half(0.0);
     outSurfaceData.clearCoatSmoothness = half(0.0);
