@@ -95,3 +95,13 @@ tonemapping, APV, motion blur) unless the HDRP fork's look needs more.
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PHRR/Lit + inspector + converter (U1), test project.
+* 2026-09-30: U2 exposure in (Fixed / Automatic, lights x exposure / pi, GI and reflections x exposure, PHRR/Skybox
+  HDRI): sun 100 000 lux + the Bistro's sky at 20 000 lux render like the HDRP fork's daylight.
+* 2026-09-30: U3 first look - the Bistro in the test project (193 HDRP Lit materials converted, the HDRP fork's tracked
+  camera frames at their EV): geometry, materials and exposure match; shadows are lighter and orange-tinted (the sky's
+  ambient probe unoccluded - it holds the HDRI's own Venetian houses at the horizon - and grazing sky reflections):
+  PHRR GI (U5) or baked APV next.
+* 2026-09-30: U4 step 1 - VGeo moved in (folder `VGeo`): the HDRP fork's VGeo merged with the frozen UNanite repository's
+  URP support (6 conflicts), builds without HDRP; `Hidden/VGeo/URP/PhrrLitResolve` resolves PHRR/Lit materials from
+  the visibility buffer (URP Lit's passes with PhrrLitInput.hlsl), PHRR/Lit casts through the vertex-pulled shadow
+  raster: procedural VGeo rocks render with PHRR/Lit and URP/Lit, with shadows.
