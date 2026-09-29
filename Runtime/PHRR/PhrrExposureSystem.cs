@@ -46,6 +46,17 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>The EV100 a camera last rendered with (NaN: none yet, or no PHRR exposure).</summary>
         public static float LastEV(Camera camera) => camera != null && s_States.TryGetValue(camera, out var s) ? s.ev : float.NaN;
 
+        /// <summary>A camera cut: the camera's automatic exposure starts over (takes its next measurement as it is).</summary>
+        public static void ResetCamera(Camera camera)
+        {
+            if (camera != null && s_States.TryGetValue(camera, out var s))
+            {
+                s.settled = false;
+                s.measured = float.NaN;
+                s.ev = float.NaN;
+            }
+        }
+
         /// <summary>EV100 to the exposure multiplier (HDRP's ConvertEV100ToExposure).</summary>
         public static float EV100ToExposure(float ev100) => 1f / (1.2f * Mathf.Pow(2f, ev100));
 

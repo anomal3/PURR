@@ -1,1 +1,2 @@
-# nothing yet
+# VGeo's native builder: CMake build folder (the DLL is copied to VGeo/Plugins~)
+VGeo/Native~/build/

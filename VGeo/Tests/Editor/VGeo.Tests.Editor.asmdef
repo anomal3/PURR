@@ -1,0 +1,25 @@
+{
+    "name": "VGeo.Tests.Editor",
+    "rootNamespace": "VGeo.Tests",
+    "references": [
+        "VGeo.Runtime",
+        "VGeo.Editor",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.RenderPipelines.HighDefinition.Runtime",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner",
+        "Unity.Mathematics",
+        "Unity.Collections"
+    ],
+    "includePlatforms": ["Editor"],
+    "excludePlatforms": [],
+    "allowUnsafeCode": true,
+    "overrideReferences": true,
+    "precompiledReferences": ["nunit.framework.dll"],
+    "autoReferenced": false,
+    "defineConstraints": ["UNITY_INCLUDE_TESTS", "VGEO_HDRP"],
+    "versionDefines": [
+        { "name": "com.unity.render-pipelines.high-definition", "expression": "17.0.0", "define": "VGEO_HDRP" }
+    ],
+    "noEngineReferences": false
+}
