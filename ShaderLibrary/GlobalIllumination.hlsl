@@ -4,6 +4,8 @@
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/EntityLighting.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/ImageBasedLighting.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RealtimeLights.hlsl"
+// PHRR: exposure (ambient and reflections pre-exposed below)
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PHRR/PhrrExposure.hlsl"
 
 #define AMBIENT_PROBE_BUFFER 0
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/AmbientProbe.hlsl"
@@ -13,7 +15,6 @@
 #endif
 #if USE_CLUSTER_LIGHT_LOOP
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Packing.hlsl"
-#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PHRR/PhrrExposure.hlsl"
 #endif
 
 #if defined(_SCREEN_SPACE_IRRADIANCE)
