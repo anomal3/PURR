@@ -105,3 +105,6 @@ tonemapping, APV, motion blur) unless the HDRP fork's look needs more.
   URP support (6 conflicts), builds without HDRP; `Hidden/VGeo/URP/PhrrLitResolve` resolves PHRR/Lit materials from
   the visibility buffer (URP Lit's passes with PhrrLitInput.hlsl), PHRR/Lit casts through the vertex-pulled shadow
   raster: procedural VGeo rocks render with PHRR/Lit and URP/Lit, with shadows.
+* 2026-09-30: U4 step 2 - the Bistro through VGeo on PHRR-URP (its 2482 renderers converted, PHRR/Lit resolved from
+  the visibility buffer): the HDRP fork's camera frames match the MeshRenderer version (shadow edges from VGeo's
+  shadow raster). Next: PHRR GI (U5), then VGeo's native hooks (sun clipmap as URP's main light shadow).
