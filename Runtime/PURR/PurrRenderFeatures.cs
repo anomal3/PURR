@@ -90,6 +90,15 @@ namespace UnityEngine.Rendering.Universal
         [Range(32, 512)]
         int m_SkyReflectionSize = 128;
 
+        [SerializeField, InspectorName("Lamp Shadow Cache")]
+        [Tooltip("Shadow maps of point and spot lights that stay still are drawn once and kept (the HDRP fork's PHRR shadow cache): each camera keeps its additional light shadow atlas across frames, every light keeps its place in it, and a still light's maps are neither culled nor drawn again until the light moves or changes or a shadow caster within its range appears, disappears or moves (VGeo instances, MeshRenderers; skinned meshes in range count as moving). Per light: Cache Shadows (PURR). Play Mode and players; one atlas of the URP asset's additional light shadow resolution per Game / Scene view camera. Off: every map every frame (URP).")]
+        bool m_ShadowCache = true;
+
+        [SerializeField, InspectorName("Shadow Cache Still Frames")]
+        [Tooltip("Frames a light must stay unchanged before its shadow maps are cached.")]
+        [Range(1, 120)]
+        int m_ShadowCacheStillFrames = 8;
+
         #endregion
 
         #region Data Accessors
@@ -123,6 +132,12 @@ namespace UnityEngine.Rendering.Universal
 
         /// <summary>Face size of PURR Sky's reflection cubemap.</summary>
         public int skyReflectionSize { get => m_SkyReflectionSize; set => this.SetValueAndNotify(ref m_SkyReflectionSize, Mathf.Clamp(value, 32, 512)); }
+
+        /// <summary>Cached shadow maps of still point and spot lights (PURR shadow cache).</summary>
+        public bool shadowCache { get => m_ShadowCache; set => this.SetValueAndNotify(ref m_ShadowCache, value); }
+
+        /// <summary>Frames a light must stay unchanged before its shadow maps are cached.</summary>
+        public int shadowCacheStillFrames { get => m_ShadowCacheStillFrames; set => this.SetValueAndNotify(ref m_ShadowCacheStillFrames, Mathf.Clamp(value, 1, 120)); }
 
         #endregion
 

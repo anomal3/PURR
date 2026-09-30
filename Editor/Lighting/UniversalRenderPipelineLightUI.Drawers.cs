@@ -361,6 +361,10 @@ namespace UnityEditor.Rendering.Universal
                         if (lightType == LightType.Directional && serializedLight.purrContactShadowsProp != null)
                             EditorGUILayout.PropertyField(serializedLight.purrContactShadowsProp, Styles.PurrContactShadows);
 
+                        // PURR: the shadow cache keeps a still point / spot light's maps (HDRP's shadow update mode)
+                        if ((lightType == LightType.Point || lightType == LightType.Spot) && serializedLight.purrShadowCacheProp != null)
+                            EditorGUILayout.PropertyField(serializedLight.purrShadowCacheProp, Styles.PurrShadowCache);
+
                         if (isQuest)
                         {
                             EditorGUILayout.HelpBox(

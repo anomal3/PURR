@@ -431,6 +431,14 @@ namespace VGeo
             var light = Resources.InstanceIDToObject(ctx.viewID.GetInstanceID()) as Light;
 #pragma warning restore 618
             return light != null && light.TryGetComponent<HDAdditionalLightData>(out var hd) && hd.effectiveShadowUpdateMode != ShadowUpdateMode.EveryFrame;
+#elif VGEO_URP
+            // PURR's shadow cache: a still light's maps are drawn once and reused from other camera positions
+            if (ctx.viewType != BatchCullingViewType.Light)
+                return false;
+#pragma warning disable 618
+            var light = Resources.InstanceIDToObject(ctx.viewID.GetInstanceID()) as Light;
+#pragma warning restore 618
+            return UnityEngine.Rendering.Universal.PurrShadowCache.IsCached(light);
 #else
             return false;
 #endif

@@ -314,6 +314,15 @@ namespace UnityEngine.Rendering.Universal
             return m_SortedShadowResolutionRequests[sortedShadowResolutionRequestIndex + sliceIndex];
         }
 
+        // PURR: the shadow cache's place for a slice (PurrShadowCache keeps every light where its maps already are)
+        internal void PurrSetSliceOffset(int originalVisibleLightIndex, int sliceIndex, int offsetX, int offsetY)
+        {
+            int sortedShadowResolutionRequestIndex = m_VisibleLightIndexToSortedShadowResolutionRequestsFirstSliceIndex[originalVisibleLightIndex];
+            ref ShadowResolutionRequest request = ref m_SortedShadowResolutionRequests.UnsafeElementAtMutable(sortedShadowResolutionRequestIndex + sliceIndex);
+            request.offsetX = (ushort)offsetX;
+            request.offsetY = (ushort)offsetY;
+        }
+
         public static void ClearStaticCaches()
         {
             s_UnusedAtlasSquareAreas = null;

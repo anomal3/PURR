@@ -176,6 +176,37 @@ its luggage rack one solid shadow.
 3. **The café's interior** (UNaniteUnity): ORCA's interior file stands 0.24 m under the exterior (its floor 0.40 m, the
    street door's threshold 0.63 m) - lifted in BistroBuilder (`InteriorLift`), CafeLook and the café shots.
 
+## U9 — the lamps' shadow cache (2026-09-30, next on the shadow plan)
+
+The café's four ceiling lamps (point lights, soft shadows, 512 per cube face) cost 8.9 ms of GPU time at the café table
+(21.5 against 12.6 ms without their shadows): VGeo's culling of 24 shadow views 2.7 ms, drawing URP's additional light
+shadow atlas 2.5 ms, the soft shadow filter in the lighting ~1 ms, the rest around the culling. URP lays the atlas out anew
+per camera and frame, sorted by the lights' distance to the camera - maps swap places as the camera moves, so a cache per
+atlas rectangle would redraw them all along every moving shot.
+
+* **PURR shadow cache** (`Runtime/PURR/Shadows/PurrShadowCache.cs`, the HDRP fork's PHRR shadow cache): each Game / Scene
+  view camera keeps its own additional light shadow atlas (the URP asset's size) across frames and every light keeps its
+  place in it (new lights get a free place, lights not laid out give theirs up least recently used first; when nothing
+  fits, URP's own layout, drawn anew). A light unchanged for Shadow Cache Still Frames (8) keeps its maps: its casters are
+  not culled (`ShadowCulling`: the light gets no split) and its slices are not drawn (`AdditionalLightsShadowCasterPass`);
+  a slice drawn again is cleared first (`Hidden/PURR/ShadowSliceClear`, HDRP's ShadowClear). A map is reused only if it
+  was drawn while the light was cached (casters culled for any camera: VGeo draws them at the map's own texel LOD,
+  without the camera's caster frustum), with the same view, projection and bias. Invalidation: the light moves or changes
+  (position, rotation, range, angle, near plane, shadow type, culling mask, rendering layers, the per-light switch), a
+  caster changes within its range - VGeo's instance changes (`VgWorld.NotifyShadowCache`), MeshRenderers in a light's range
+  polled every frame and scanned every 60 frames (new ones count as a change), skinned meshes there as moving every frame;
+  `PurrShadowCache.RequestUpdate(light)` for what the cache cannot see. Play Mode and players.
+* Settings: Project Settings > Graphics > URP > PURR: Lamp Shadow Cache (on), Shadow Cache Still Frames (8); the light
+  inspector (point / spot): Cache Shadows (PURR) (on). Stats: `PurrShadowCache.CachedLights / SlicesRendered /
+  SlicesReused / TotalUpdates`.
+* Café table, 1080p, RTX 3060: GPU 21.1 -> 13.5 ms (12.7 without the lamps' shadows at all); VGeo's shadow view culling
+  2.96 -> 0.23 ms, the atlas 2.44 -> 0 ms. The café video's shots in real time: streets 40 -> 59, Vespa 37 -> 52, fly-in
+  42 -> 62, rack 43 -> 64 fps (the lamps' maps were drawn from the street too). Cached and uncached frames match (mean
+  difference 2.2 / 255 against 2.8 between two frames of the same mode); a cube dropped among the tables and moved
+  redrew the four lamps' maps (4 + 4 updates).
+* Fixed on the way (the HDRP fork has it too): a renderer that appears in a cached light's range was only watched from
+  the next scan on, never a change - its shadow was missing until something else redrew the light.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -226,3 +257,5 @@ its luggage rack one solid shadow.
 * 2026-09-30: U8 - PURR Sky (the skybox captured and GGX-convolved: PURR GI's sky was the stale baked default reflection -
   the street's shade dark orange, now blue-grey like the path tracer's), contact shadows as the light's opt-in (HDRP),
   the café's interior lifted 0.24 m onto the door's threshold.
+* 2026-09-30: U9 - PURR shadow cache: still lamps keep their shadow maps in a per-camera atlas where every light keeps its
+  place; the café 59 / 52 / 62 / 64 fps (was 40 / 37 / 42 / 43).

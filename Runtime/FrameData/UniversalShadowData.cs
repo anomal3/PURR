@@ -94,6 +94,7 @@ namespace UnityEngine.Rendering.Universal
 
         internal NativeArray<URPLightShadowCullingInfos> visibleLightsShadowCullingInfos;
         internal AdditionalLightsShadowAtlasLayout shadowAtlasLayout;
+        internal PurrShadowCache.View purrShadowCache; // PURR: the camera's cached additional light shadow atlas (null: URP's per-frame one)
 
         /// <inheritdoc/>
         public override void Reset()
@@ -120,6 +121,7 @@ namespace UnityEngine.Rendering.Universal
 
             visibleLightsShadowCullingInfos = default;
             shadowAtlasLayout = default;
+            purrShadowCache = null;
         }
     }
 }

@@ -15,8 +15,9 @@
 * VGeo and a pipeline created again: right after the URP asset changes (Tools > PURR > Project Setup > Lamp Shadows)
   the next Play Mode session drew the sky only (VGeo's geometry missing, blue specks); the session after it was fine.
   Reproduce and find what VGeo keeps from the old pipeline.
-* URP's additional-light shadows re-render every frame (no cache like the HDRP fork's PHRR shadow cache for static
-  lamps): the café's 4 ceiling lamps = 24 cube faces per frame.
+* PURR shadow cache (U9): mixed cached shadows (HDRP: static casters cached, dynamic ones drawn over them every frame) -
+  a skinned mesh in a lamp's range now keeps the lamp uncached; the renderer scan (every 60 frames) finds a new renderer
+  up to a second late; the HDRP fork's PhrrShadowCache has the same late / missed appearance (fixed only in PURR).
 * PURR GI's lookup runs per pixel at full resolution (the HDRP fork resolves at half resolution): measure, then decide.
 * Brightness calibration against the HDRP fork's café frames - **first re-measure**: the test project's and UNaniteUnity's
   renderers had no post-process resources (made by CreateInstance: `postProcessData` null), so URP ran no
@@ -32,3 +33,7 @@
   reflection was); HDRP projects it from its sky cubemap (SH from PURR Sky's capture).
 * Bistro in VR (later, a package of its own): the teleport floor is one plane at the street's 0.37 m - the café's floor is
   0.64 m since the interior was lifted.
+* Antialiasing (the user asked 2026-09-30, planned after the lamps' shadow cache): (1) STP (Unity 6's spatial-temporal
+  post-processing) at 100 % render scale - temporal AA without upscaling, as an option next to URP's TAA; (2) the HDRP
+  fork's TAA controls (history sharpening, anti-flicker = history strength, speed rejection) on URP's TAA. Both as
+  settings (PURR render features / the camera).

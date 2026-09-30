@@ -318,6 +318,7 @@ namespace UnityEngine.Rendering.Universal
             PurrExposureSystem.Cleanup(); // PURR
             PurrPasses.Cleanup(); // PURR
             PurrSky.Release(); // PURR
+            PurrShadowCache.Dispose(); // PURR
 
             if (apvIsEnabled)
             {
@@ -455,6 +456,7 @@ namespace UnityEngine.Rendering.Universal
             {
                 GraphicsSettings.lightsUseLinearIntensity = (QualitySettings.activeColorSpace == ColorSpace.Linear);
                 GraphicsSettings.lightsUseColorTemperature = true;
+                PurrShadowCache.Update(); // PURR: which lights' shadow maps stay cached (after VGeo's instance changes in BeginContextRendering)
                 SetupPerFrameShaderConstants();
                 XRSystem.SetDisplayMSAASamples((MSAASamples)asset.msaaSampleCount);
 
@@ -896,7 +898,10 @@ namespace UnityEngine.Rendering.Universal
                 InitializeMainLightShadowResolution(shadowData);
 
             if (shadowData.supportsAdditionalLightShadows)
+            {
                 shadowData.shadowAtlasLayout = BuildAdditionalLightsShadowAtlasLayout(lightData, shadowData, cameraData);
+                shadowData.purrShadowCache = PurrShadowCache.BeginCamera(cameraData, lightData, shadowData); // PURR: lights keep their places in the camera's cached atlas
+            }
 
             shadowData.visibleLightsShadowCullingInfos = ShadowCulling.CullShadowCasters(ref context, shadowData, ref shadowData.shadowAtlasLayout, ref cullResults);
         }

@@ -24,6 +24,7 @@ namespace UnityEditor.Rendering.Universal
         public SerializedProperty lightCookieSizeProp { get; }                       // Multi dimensional light cookie size replacing `cookieSize` in legacy light.
         public SerializedProperty lightCookieOffsetProp { get; }                     // Multi dimensional light cookie offset.
         public SerializedProperty purrContactShadowsProp { get; }                    // PURR: HDRP's per-light contact shadows.
+        public SerializedProperty purrShadowCacheProp { get; }                       // PURR: the shadow cache may keep this light's maps.
 
         // Light layers related
         public SerializedProperty renderingLayers { get; }
@@ -68,6 +69,7 @@ namespace UnityEditor.Rendering.Universal
             lightCookieSizeProp = serializedAdditionalDataObject.FindProperty("m_LightCookieSize");
             lightCookieOffsetProp = serializedAdditionalDataObject.FindProperty("m_LightCookieOffset");
             purrContactShadowsProp = serializedAdditionalDataObject.FindProperty("m_PurrContactShadows"); // PURR
+            purrShadowCacheProp = serializedAdditionalDataObject.FindProperty("m_PurrShadowCache"); // PURR
 
             renderingLayers = serializedAdditionalDataObject.FindProperty("m_RenderingLayersMask");
             customShadowLayers = serializedAdditionalDataObject.FindProperty("m_CustomShadowLayers");

@@ -165,6 +165,22 @@ namespace UnityEngine.Rendering.Universal
         }
         [SerializeField] SoftShadowQuality m_SoftShadowQuality = SoftShadowQuality.UsePipelineSettings;
 
+        // PURR: whether PURR's shadow cache may keep this light's shadow maps while it stays still (the project's Lamp Shadow
+        // Cache, Project Settings > Graphics > URP > PURR). Off: drawn every frame (a light over casters the cache cannot see
+        // change, e.g. a material animating its alpha clip).
+        [SerializeField] bool m_PurrShadowCache = true;
+
+        /// <summary>
+        /// PURR: whether PURR's shadow cache keeps this point / spot light's shadow maps while the light and the casters in its
+        /// range stay still (Lamp Shadow Cache in the project's PURR render features). Off: drawn every frame.
+        /// </summary>
+        [Tooltip("PURR: keep this light's shadow maps while it and the shadow casters in its range stay still (the project's Lamp Shadow Cache). Off: drawn every frame.")]
+        public bool purrShadowCache
+        {
+            get => m_PurrShadowCache;
+            set => m_PurrShadowCache = value;
+        }
+
         // PURR: HDRP's per-light contact shadows - the light opts in, PURR Contact Shadows (volume) holds the ray march's
         // parameters. Off by default as in HDRP: the ray march through the depth buffer thickens thin casters (a Vespa's
         // luggage rack cast one solid shadow, the scooter a blotch under it) where the sun clipmap is already sharp.

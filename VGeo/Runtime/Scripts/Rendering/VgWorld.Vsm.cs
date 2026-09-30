@@ -356,6 +356,9 @@ namespace VGeo
 #if VGEO_HDRP
                 PhrrShadowCache.NotifyCastersChanged(old);
                 PhrrShadowCache.NotifyCastersChanged(cur);
+#elif VGEO_URP
+                UnityEngine.Rendering.Universal.PurrShadowCache.NotifyCastersChanged(old);
+                UnityEngine.Rendering.Universal.PurrShadowCache.NotifyCastersChanged(cur);
 #endif
                 m_ShadowCacheSpheres[h] = cur;
             }

@@ -8,8 +8,10 @@ namespace UnityEngine.Rendering.Universal
     {
         public NativeArray<ShadowSliceData> slices;
         public uint slicesValidMask;
+        public uint purrSlicesCachedMask; // PURR: slices whose maps PURR's shadow cache holds (neither culled nor drawn)
 
         public readonly bool IsSliceValid(int i) => (slicesValidMask & (1 << i)) != 0;
+        public readonly bool IsSliceCached(int i) => (purrSlicesCachedMask & (1u << i)) != 0; // PURR
     }
 
     internal static class ShadowCulling
@@ -146,7 +148,13 @@ namespace UnityEngine.Rendering.Universal
                 infos.slices = slices;
                 infos.slicesValidMask = slicesValidMask;
 
+                // PURR: a light whose shadow maps all stay in the camera's cached atlas is not culled at all
+                if (shadowData.purrShadowCache != null && lightType != LightType.Directional)
+                    infos.purrSlicesCachedMask = shadowData.purrShadowCache.CachedSlices(visibleLight.light, slicesValidMask, slices, shadowData.bias[lightIndex]);
+
                 urpVisibleLightsShadowCullingInfos[lightIndex] = infos;
+                if (slicesValidMask != 0 && (slicesValidMask & ~infos.purrSlicesCachedMask) == 0)
+                    continue; // PURR
                 perLightInfos[lightIndex] = new LightShadowCasterCullingInfo
                 {
                     splitRange = new RangeInt(splitBufferOffset, slices.Length),

@@ -50,6 +50,7 @@ namespace UnityEditor.Rendering.Universal
 
             public static GUIContent SoftShadowQuality = EditorGUIUtility.TrTextContent("Soft Shadows Quality", "Controls the filtering quality of soft shadows. Higher quality has lower performance.");
             // PURR
+            public static GUIContent PurrShadowCache = EditorGUIUtility.TrTextContent("Cache Shadows (PURR)", "Keep this light's shadow maps while it and the shadow casters in its range stay still (Lamp Shadow Cache in Project Settings > Graphics > URP > PURR; Play Mode and players). Off: drawn every frame.");
             public static GUIContent PurrContactShadows = EditorGUIUtility.TrTextContent("Contact Shadows (PURR)", "Screen-space contact shadows for this light where a volume enables PURR Contact Shadows (HDRP's per-light Contact Shadows; the main light only). Off by default: the sun's clipmap is already sharp, and the ray march thickens thin casters.");
 
             // Bias (default or custom)

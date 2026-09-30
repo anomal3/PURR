@@ -35,6 +35,8 @@ namespace UnityEngine.Rendering.Universal.Internal
         private ShadowSliceData[] m_AdditionalLightsShadowSlices;
         private readonly List<byte> m_GlobalShadowSliceIndexToPerLightShadowSliceIndex = new(); // For each shadow slice, store its "per-light shadow slice index" in the punctual light that casts it (can be up to 5 for point lights)
         private readonly List<short> m_ShadowSliceToAdditionalLightIndex = new();               // For each shadow slice, store the "additional light indices" of the punctual light that casts it
+        private readonly List<bool> m_PurrSliceCached = new();                                   // PURR: for each shadow slice, whether the camera's cached atlas holds its map (not drawn this frame)
+        private PurrShadowCache.View m_PurrCacheView;                                            // PURR: the camera's cached atlas (null: URP's per-frame atlas)
         private readonly Dictionary<int, ulong> m_ShadowRequestsHashes = new();                 // used to keep track of changes in the shadow requests and shadow atlas configuration (per camera)
         private readonly ProfilingSampler m_ProfilingSetupSampler = new ("Setup Additional Shadows");
         private RenderTextureDescriptor m_AdditionalLightShadowDescriptor;
@@ -79,6 +81,7 @@ namespace UnityEngine.Rendering.Universal.Internal
             internal UniversalLightData lightData;
             internal UniversalShadowData shadowData;
             internal AdditionalLightsShadowCasterPass pass;
+            internal Material purrClearMaterial; // PURR: clears a slice of the cached atlas before it is drawn again
             internal readonly RendererListHandle[] shadowRendererListsHdl = new RendererListHandle[ShaderOptions.k_MaxVisibleLightCountDesktop];
         }
 
@@ -330,6 +333,7 @@ namespace UnityEngine.Rendering.Universal.Internal
         {
             using var profScope = new ProfilingScope(m_ProfilingSetupSampler);
 
+            m_PurrCacheView = null; // PURR
             bool shadowsEnabled = shadowData.additionalLightShadowsEnabled;
             if (!shadowsEnabled)
             {
@@ -345,6 +349,7 @@ namespace UnityEngine.Rendering.Universal.Internal
                 return SetupForEmptyRendering(cameraData.renderer.stripShadowsOffVariants, shadowsEnabled, lightData, shadowData);
 
             Clear();
+            m_PurrCacheView = shadowData.purrShadowCache; // PURR
 
             renderTargetWidth = shadowData.additionalLightsShadowmapWidth;
             renderTargetHeight = shadowData.additionalLightsShadowmapHeight;
@@ -492,6 +497,9 @@ namespace UnityEngine.Rendering.Universal.Internal
                     // We need to iterate the lights even though additional lights are disabled because
                     // cullResults.GetShadowCasterBounds() does the fence sync for the shadow culling jobs.
                     bool lightRangeContainsShadowCasters = renderingData.cullResults.GetShadowCasterBounds(visibleLightIndex, out Bounds _);
+                    // PURR: a light whose maps all stay in the cached atlas was not culled this frame (no caster bounds)
+                    if (!lightRangeContainsShadowCasters && m_PurrCacheView != null && shadowData.visibleLightsShadowCullingInfos[visibleLightIndex].purrSlicesCachedMask != 0)
+                        lightRangeContainsShadowCasters = true;
                     if (!shadowData.supportsAdditionalLightShadows || !isValidShadowCastingLight || !lightRangeContainsShadowCasters)
                     {
                         // Even though there are not real-time shadows, the lights might be using shadowmasks,
@@ -522,6 +530,7 @@ namespace UnityEngine.Rendering.Universal.Internal
                         if (shadowCullingInfos.IsSliceValid(0))
                         {
                             m_ShadowSliceToAdditionalLightIndex.Add(lightIndexToUse);
+                            m_PurrSliceCached.Add(shadowCullingInfos.IsSliceCached(0)); // PURR
                             m_GlobalShadowSliceIndexToPerLightShadowSliceIndex.Add(perLightShadowSlice);
                             m_AdditionalLightShadowSliceIndexTo_WorldShadowMatrix[globalShadowSliceIndex] = sliceData.shadowTransform;
                             m_AdditionalLightIndexToShadowParams[lightIndexToUse] = new Vector4(light.shadowStrength, softShadows, lightTypeIdentifierForShadowParams, perLightFirstShadowSliceIndex);
@@ -540,6 +549,7 @@ namespace UnityEngine.Rendering.Universal.Internal
                         if (shadowCullingInfos.IsSliceValid(perLightShadowSlice))
                         {
                             m_ShadowSliceToAdditionalLightIndex.Add(lightIndexToUse);
+                            m_PurrSliceCached.Add(shadowCullingInfos.IsSliceCached(perLightShadowSlice)); // PURR
                             m_GlobalShadowSliceIndexToPerLightShadowSliceIndex.Add(perLightShadowSlice);
                             m_AdditionalLightShadowSliceIndexTo_WorldShadowMatrix[globalShadowSliceIndex] = sliceData.shadowTransform;
                             m_AdditionalLightIndexToShadowParams[lightIndexToUse] = new Vector4(light.shadowStrength, softShadows, lightTypeIdentifierForShadowParams, perLightFirstShadowSliceIndex);
@@ -581,6 +591,8 @@ namespace UnityEngine.Rendering.Universal.Internal
 
             renderTargetWidth = Mathf.NextPowerOfTwo(atlasMaxX);
             renderTargetHeight = Mathf.NextPowerOfTwo(atlasMaxY);
+            if (m_PurrCacheView != null)
+                renderTargetWidth = renderTargetHeight = atlasSize; // PURR: the cached atlas keeps its full size (lights keep their places)
 
             float oneOverAtlasWidth = 1.0f / renderTargetWidth;
             float oneOverAtlasHeight = 1.0f / renderTargetHeight;
@@ -612,6 +624,16 @@ namespace UnityEngine.Rendering.Universal.Internal
                 // We bake scale and bias to each shadow map in the atlas in the matrix.
                 // saves some instructions in shader.
                 m_AdditionalLightShadowSliceIndexTo_WorldShadowMatrix[globalShadowSliceIndex] = sliceTransform * m_AdditionalLightShadowSliceIndexTo_WorldShadowMatrix[globalShadowSliceIndex];
+
+                // PURR: a slice drawn this frame is what the cached atlas holds from now on
+                if (m_PurrCacheView != null)
+                {
+                    bool cached = m_PurrSliceCached[globalShadowSliceIndex];
+                    if (!cached)
+                        m_PurrCacheView.MarkRendered(visibleLights[visibleLightIndex].light, perLightSliceIndex, m_AdditionalLightsShadowSlices[globalShadowSliceIndex].viewMatrix,
+                            m_AdditionalLightsShadowSlices[globalShadowSliceIndex].projectionMatrix, shadowData.bias[visibleLightIndex]);
+                    PurrShadowCache.CountSlice(cached);
+                }
             }
 
             UpdateTextureDescriptorIfNeeded();
@@ -746,6 +768,7 @@ namespace UnityEngine.Rendering.Universal.Internal
         {
             m_ShadowSliceToAdditionalLightIndex.Clear();
             m_GlobalShadowSliceIndexToPerLightShadowSliceIndex.Clear();
+            m_PurrSliceCached.Clear(); // PURR
         }
 
         internal static void SetShadowParamsForEmptyShadowmap(RasterCommandBuffer rasterCommandBuffer)
@@ -791,6 +814,19 @@ namespace UnityEngine.Rendering.Universal.Internal
                     int visibleLightIndex = m_AdditionalLightIndexToVisibleLightIndex[additionalLightIndex];
                     ref VisibleLight shadowLight = ref visibleLights.UnsafeElementAt(visibleLightIndex);
                     ShadowSliceData shadowSliceData = m_AdditionalLightsShadowSlices[globalShadowSliceIndex];
+
+                    // PURR: the cached atlas holds this map from an earlier frame; a map drawn again first clears its place
+                    if (m_PurrSliceCached[globalShadowSliceIndex])
+                    {
+                        additionalLightHasSoftShadows |= shadowLight.light.shadows == LightShadows.Soft;
+                        anyShadowSliceRenderer = true;
+                        continue;
+                    }
+                    if (data.purrClearMaterial != null)
+                    {
+                        cmd.SetViewport(new Rect(shadowSliceData.offsetX, shadowSliceData.offsetY, shadowSliceData.resolution, shadowSliceData.resolution));
+                        cmd.DrawProcedural(Matrix4x4.identity, data.purrClearMaterial, 0, MeshTopology.Triangles, 3, 1);
+                    }
                     Vector4 shadowBias = ShadowUtils.GetShadowBias(ref shadowLight, visibleLightIndex, data.shadowData, shadowSliceData.projectionMatrix, shadowSliceData.resolution);
 
                     // Update the bias when rendering the first slice or when the bias has changed
@@ -900,6 +936,12 @@ namespace UnityEngine.Rendering.Universal.Internal
                 int additionalLightIndex = m_ShadowSliceToAdditionalLightIndex[globalShadowSliceIndex];
                 int visibleLightIndex = m_AdditionalLightIndexToVisibleLightIndex[additionalLightIndex];
 
+                if (m_PurrSliceCached[globalShadowSliceIndex])
+                {
+                    passData.shadowRendererListsHdl[globalShadowSliceIndex] = default; // PURR: not drawn (its light was not culled)
+                    continue;
+                }
+
                 ShadowDrawingSettings settings = new (cullResults, visibleLightIndex) {
                     useRenderingLayerMaskTest = UniversalRenderPipeline.asset.useRenderingLayers
                 };
@@ -924,10 +966,21 @@ namespace UnityEngine.Rendering.Universal.Internal
                 {
                     for (int globalShadowSliceIndex = 0; globalShadowSliceIndex < m_ShadowSliceToAdditionalLightIndex.Count; ++globalShadowSliceIndex)
                     {
-                        builder.UseRendererList(passData.shadowRendererListsHdl[globalShadowSliceIndex]);
+                        if (passData.shadowRendererListsHdl[globalShadowSliceIndex].IsValid()) // PURR: none for cached slices
+                            builder.UseRendererList(passData.shadowRendererListsHdl[globalShadowSliceIndex]);
                     }
 
-                    shadowTexture = UniversalRenderer.CreateRenderGraphTexture(graph, m_AdditionalLightShadowDescriptor, k_AdditionalLightShadowMapTextureName, true,  ShadowUtils.m_ForceShadowPointSampling ? FilterMode.Point : FilterMode.Bilinear);
+                    // PURR: the camera's cached atlas (not cleared: it keeps the maps of earlier frames)
+                    if (m_PurrCacheView != null)
+                    {
+                        shadowTexture = graph.ImportTexture(m_PurrCacheView.atlas);
+                        passData.purrClearMaterial = PurrShadowCache.ClearMaterial;
+                    }
+                    else
+                    {
+                        shadowTexture = UniversalRenderer.CreateRenderGraphTexture(graph, m_AdditionalLightShadowDescriptor, k_AdditionalLightShadowMapTextureName, true,  ShadowUtils.m_ForceShadowPointSampling ? FilterMode.Point : FilterMode.Bilinear);
+                        passData.purrClearMaterial = null;
+                    }
                     builder.SetRenderAttachmentDepth(shadowTexture, AccessFlags.ReadWrite);
                 }
                 else
