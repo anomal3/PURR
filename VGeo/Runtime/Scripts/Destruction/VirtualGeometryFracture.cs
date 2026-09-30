@@ -24,7 +24,7 @@ namespace VGeo
     /// <see cref="InteriorSlot"/>) with a convex collider mesh. Produced by the .vgfracture importer;
     /// used by <see cref="VirtualGeometryDestructible"/>.
     /// </summary>
-    [Icon("Packages/com.unity.render-pipelines.high-definition/VGeo/Editor/Icons/VgFracture.png")]
+    [Icon(VgIcons.Fracture)]
     public sealed class VirtualGeometryFracture : ScriptableObject
     {
         [Serializable]

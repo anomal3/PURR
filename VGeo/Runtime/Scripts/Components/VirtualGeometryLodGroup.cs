@@ -19,7 +19,7 @@ namespace VGeo
     [DisallowMultipleComponent]
     [RequireComponent(typeof(LODGroup))]
     [AddComponentMenu("VGeo/Virtual Geometry LOD Group")]
-    [Icon("Packages/com.unity.render-pipelines.high-definition/VGeo/Editor/Icons/VgMesh.png")]
+    [Icon(VgIcons.Mesh)]
     public sealed class VirtualGeometryLodGroup : MonoBehaviour
     {
         LODGroup m_Group;

@@ -19,7 +19,7 @@ namespace VGeo
     [DisallowMultipleComponent]
     [RequireComponent(typeof(Terrain))]
     [AddComponentMenu("VGeo/Virtual Geometry Terrain")]
-    [Icon("Packages/com.unity.render-pipelines.high-definition/VGeo/Editor/Icons/VgTerrain.png")]
+    [Icon(VgIcons.Terrain)]
     public sealed partial class VirtualGeometryTerrain : MonoBehaviour
     {
         [SerializeField] VirtualGeometryTerrainData m_Data;

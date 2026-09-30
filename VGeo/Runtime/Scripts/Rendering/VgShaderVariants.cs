@@ -10,7 +10,7 @@ namespace VGeo
     /// <c>Assets/VGeo Generated/Resources/VGeoShaderVariants.asset</c>; loaded from Resources at
     /// runtime so player builds include the variants.
     /// </summary>
-    [Icon("Packages/com.unity.render-pipelines.high-definition/VGeo/Editor/Icons/VgSettings.png")]
+    [Icon(VgIcons.Settings)]
     public sealed class VgShaderVariants : ScriptableObject
     {
         [Serializable]

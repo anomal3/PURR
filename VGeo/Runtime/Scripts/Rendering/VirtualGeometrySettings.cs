@@ -52,7 +52,7 @@ namespace VGeo
     /// Resources folder to override the defaults (Assets/Create/VGeo/Settings).
     /// </summary>
     [CreateAssetMenu(menuName = "VGeo/Settings", fileName = "VirtualGeometrySettings")]
-    [Icon("Packages/com.unity.render-pipelines.high-definition/VGeo/Editor/Icons/VgSettings.png")]
+    [Icon(VgIcons.Settings)]
     public sealed class VirtualGeometrySettings : ScriptableObject
     {
         [Header("Quality")]

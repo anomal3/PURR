@@ -44,7 +44,7 @@ namespace VGeo
     /// StreamingAssets/VGeo/&lt;content hash&gt;.vgpages in players.
     /// </summary>
     [PreferBinarySerialization]
-    [Icon("Packages/com.unity.render-pipelines.high-definition/VGeo/Editor/Icons/VgMesh.png")]
+    [Icon(VgIcons.Mesh)]
     public sealed class VirtualGeometryMesh : ScriptableObject
     {
         public const string PageFileExtension = ".vgpages";

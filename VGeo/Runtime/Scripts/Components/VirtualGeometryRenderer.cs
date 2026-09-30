@@ -15,7 +15,7 @@ namespace VGeo
     [ExecuteAlways]
     [DisallowMultipleComponent]
     [AddComponentMenu("VGeo/Virtual Geometry Renderer")]
-    [Icon("Packages/com.unity.render-pipelines.high-definition/VGeo/Editor/Icons/VgMesh.png")]
+    [Icon(VgIcons.Mesh)]
     public sealed class VirtualGeometryRenderer : MonoBehaviour
     {
         [SerializeField] VirtualGeometryMesh m_Mesh;

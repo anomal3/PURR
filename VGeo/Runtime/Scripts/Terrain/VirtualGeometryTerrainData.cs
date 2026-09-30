@@ -52,7 +52,7 @@ namespace VGeo
     /// A Unity terrain converted to virtual geometry (M8): the HLOD quadtree of tile meshes. Produced
     /// by the .vgterrain importer; rendered by <see cref="VirtualGeometryTerrain"/>.
     /// </summary>
-    [Icon("Packages/com.unity.render-pipelines.high-definition/VGeo/Editor/Icons/VgTerrain.png")]
+    [Icon(VgIcons.Terrain)]
     public sealed class VirtualGeometryTerrainData : ScriptableObject
     {
         [SerializeField] VgTerrainNode[] m_Nodes = Array.Empty<VgTerrainNode>();

@@ -13,7 +13,7 @@ namespace VGeo
     /// </summary>
     [AddComponentMenu("VGeo/Virtual Geometry Destructible")]
     [RequireComponent(typeof(VirtualGeometryRenderer))]
-    [Icon("Packages/com.unity.render-pipelines.high-definition/VGeo/Editor/Icons/VgFracture.png")]
+    [Icon(VgIcons.Fracture)]
     public sealed class VirtualGeometryDestructible : MonoBehaviour
     {
         [SerializeField] VirtualGeometryFracture m_Fracture;
