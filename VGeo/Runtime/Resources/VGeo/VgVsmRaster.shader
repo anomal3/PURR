@@ -1,5 +1,6 @@
 // M13 virtual shadow maps: raster of the dirty pages of a cached shadow split (VgWorld.Vsm.cs), drawn
-// by VGeo itself in the AfterOpaqueDepthAndNormal pass, before HDRP renders its shadow maps.
+// by VGeo itself in the AfterOpaqueDepthAndNormal pass, before HDRP renders its shadow maps (PURR: the sun clipmap's
+// pages in the sun shadow provider pass).
 // Vertex pulling like Hidden/VGeo/ShadowRaster (384 vertices per record of the split's cached
 // slot) with HDRP's render matrix of the split; the render target is a dummy of the split's size
 // (colour writes off): every pixel of a dirty page writes the ordered key of its depth (anchor frame,
@@ -16,8 +17,7 @@ Shader "Hidden/VGeo/VsmRaster"
 
     SubShader
     {
-        PackageRequirements { "com.unity.render-pipelines.high-definition" }
-
+        // pipeline-independent (core only): HDRP's cached splits and the sun clipmap on HDRP and URP (PURR)
         Pass
         {
             Name "VgVsmRaster"

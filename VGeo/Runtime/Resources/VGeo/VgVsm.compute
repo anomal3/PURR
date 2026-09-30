@@ -31,6 +31,8 @@
 #pragma kernel MarkRequested
 #pragma kernel CopySlots
 
+#pragma multi_compile_local _ VG_TEXTURE_2D
+
 #include "../../ShaderLibrary/VgVsm.hlsl"
 #include "../../ShaderLibrary/VgSunClipmap.hlsl"
 
@@ -329,7 +331,14 @@ void DirtyPyramid(uint3 id : SV_DispatchThreadID)
 
 // ---- M13b sun clipmap ----------------------------------------------------------------------------
 
+// URP: Texture2D (VG_TEXTURE_2D, set by VgWorld.Urp.cs); HDRP: its XR texture arrays
+#ifdef VG_TEXTURE_2D
+Texture2D<float> _VgDepth;
+#define VG_LOAD_DEPTH(p) _VgDepth.Load(int3((p), 0))
+#else
 Texture2DArray<float> _VgDepth;  // HDRP camera depth (XR slices)
+#define VG_LOAD_DEPTH(p) _VgDepth.Load(int4((p), 0, 0))
+#endif
 float4x4 _ClipInvViewProj;   // camera clip (device depth) -> absolute world
 int4 _ClipScreen;            // xy: pixels, z: 1 = reversed Z, w: page budget (dirty pages per frame)
 float4 _ClipReach;           // x: texels around a pixel's texel whose pages it needs
@@ -347,7 +356,7 @@ void ClipmapRequest(uint3 id : SV_DispatchThreadID)
 {
     if (any((int2)id.xy >= _ClipScreen.xy))
         return;
-    float z = _VgDepth.Load(int4(id.xy, 0, 0));
+    float z = VG_LOAD_DEPTH(id.xy);
     if (_ClipScreen.z != 0 ? z <= 0.0 : z >= 1.0)
         return; // sky
     float2 ndc = float2((id.x + 0.5) / _ClipScreen.x * 2.0 - 1.0, 1.0 - (id.y + 0.5) / _ClipScreen.y * 2.0);

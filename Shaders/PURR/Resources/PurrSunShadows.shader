@@ -1,0 +1,180 @@
+// PURR Sun Shadows (Runtime/PURR/Shadows/PurrSunShadow.cs): the main light's shadow per pixel into URP's screen-space
+// shadow texture - URP's cascades (URP's own filter), the sun shadow provider's (VGeo's clipmap: its alone where it has a
+// page, or the darker of both) and PURR Contact Shadows (HDRP's contact shadows: a ray towards the light marched through the
+// depth buffer). Positions come from the camera depth; the provider's normal offset uses the geometry's normal rebuilt from
+// the depth buffer (the neighbour with the smaller depth step per axis), turned towards the light as HDRP does.
+Shader "Hidden/PURR/SunShadows"
+{
+    SubShader
+    {
+        Tags { "RenderPipeline" = "UniversalPipeline" "IgnoreProjector" = "True" }
+
+        HLSLINCLUDE
+
+        // Keep the compiler quiet about Shadows.hlsl (as URP's ScreenSpaceShadows.shader)
+        #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+        #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/EntityLighting.hlsl"
+        #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/ImageBasedLighting.hlsl"
+        #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Random.hlsl"
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        #include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+        #ifdef PURR_SUN_PROVIDER
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrSunShadow.hlsl"
+        #endif
+
+        float4 _PurrSunShadowParams;      // x: frame index of the filters' noise (0 without TAA)
+        float4 _PurrContactShadowParams0; // x: length (m), y: distance scale factor, z: fade end (m), w: 1 / fade range
+        float4 _PurrContactShadowParams1; // x: min distance (m), y: fade-in end (m), z: ray bias, w: thickness
+        float4 _PurrContactShadowParams2; // x: samples, y: opacity
+
+        // absolute world position of screen uv at a depth buffer value
+        float3 PurrPositionWS(float2 uv, float deviceDepth)
+        {
+        #if !UNITY_REVERSED_Z
+            deviceDepth = deviceDepth * 2.0 - 1.0;
+        #endif
+            return ComputeWorldSpacePosition(uv, deviceDepth, UNITY_MATRIX_I_VP);
+        }
+
+        // screen uv and depth buffer value of an absolute world position (the inverse of PurrPositionWS)
+        float3 PurrScreenPosition(float3 positionWS)
+        {
+            float3 ndc = ComputeNormalizedDeviceCoordinatesWithZ(positionWS, UNITY_MATRIX_VP);
+        #if !UNITY_REVERSED_Z
+            ndc.z = ndc.z * 0.5 + 0.5;
+        #endif
+            return ndc;
+        }
+
+        float PurrLoadDepth(int2 pixel)
+        {
+            return LoadSceneDepth((uint2)clamp(pixel, 0, (int2)_ScreenSize.xy - 1));
+        }
+
+        // the geometry's normal from the depth buffer: per axis the neighbour with the smaller depth step (not across an
+        // edge), facing the camera; duv = uv per pixel (signed)
+        float3 PurrDepthNormal(int2 pixel, float2 uv, float2 duv, float depth, float3 P)
+        {
+            float dl = PurrLoadDepth(pixel + int2(-1, 0));
+            float dr = PurrLoadDepth(pixel + int2(1, 0));
+            float du = PurrLoadDepth(pixel + int2(0, -1));
+            float dd = PurrLoadDepth(pixel + int2(0, 1));
+            float3 dx = abs(dr - depth) < abs(dl - depth) ? PurrPositionWS(uv + float2(duv.x, 0.0), dr) - P : P - PurrPositionWS(uv - float2(duv.x, 0.0), dl);
+            float3 dy = abs(dd - depth) < abs(du - depth) ? PurrPositionWS(uv + float2(0.0, duv.y), dd) - P : P - PurrPositionWS(uv - float2(0.0, duv.y), du);
+            float3 toCamera = _WorldSpaceCameraPos - P;
+            float3 n = cross(dy, dx);
+            float len = length(n);
+            if (!(len > 1e-12))
+                return normalize(toCamera);
+            n /= len;
+            return dot(n, toCamera) < 0.0 ? -n : n;
+        }
+
+        // PURR Contact Shadows: HDRP's ScreenSpaceShadowRayCast (ContactShadows.compute) on URP's depth texture, full
+        // resolution; 1 - opacity x fade where the ray hits
+        float PurrContactShadow(float3 positionWS, float linearDepth, float2 pixel)
+        {
+            float fadeEnd = _PurrContactShadowParams0.z;
+            if (linearDepth < _PurrContactShadowParams1.x || linearDepth - fadeEnd > 1.0)
+                return 1.0;
+            float3 L = _MainLightPosition.xyz;
+            float rayLength = _PurrContactShadowParams0.x * max(0.5, linearDepth * _PurrContactShadowParams0.y);
+            float3 rayStartWS = positionWS - (positionWS - _WorldSpaceCameraPos) * _PurrContactShadowParams1.z;
+            float3 start = PurrScreenPosition(rayStartWS);
+            float3 end = PurrScreenPosition(rayStartWS + L * rayLength);
+            // the depth threshold from a ray along the view axis: less dependent on the ray's slope (HDRP)
+            float3 ortho = PurrScreenPosition(rayStartWS - GetViewForwardDir() * rayLength);
+            float3 dir = end - start;
+
+            int samples = (int)_PurrContactShadowParams2.x;
+            float stepT = 1.0 / (float)samples;
+            float compareThreshold = abs(ortho.z - start.z) * _PurrContactShadowParams1.w * max(0.07, stepT);
+            float dither = InterleavedGradientNoise(pixel, (int)_PurrSunShadowParams.x) - 0.5;
+            float t = stepT * dither + stepT;
+            float occluded = 0.0;
+            [loop]
+            for (int i = 0; i < samples; ++i)
+            {
+                float3 s = start + t * dir;
+                if (any(s.xy < 0.0) || any(s.xy > 1.0))
+                    break;
+                float depthDiff = SampleSceneDepth(s.xy) - s.z;
+            #if !UNITY_REVERSED_Z
+                depthDiff = -depthDiff;
+                bool inFront = s.z < 1.0;
+            #else
+                bool inFront = s.z > 0.0;
+            #endif
+                if (depthDiff > 0.0 && abs(compareThreshold - depthDiff) < compareThreshold && inFront)
+                {
+                    occluded = 1.0;
+                    break;
+                }
+                t += stepT;
+            }
+            // off-screen masking, fade in and out
+            float2 vignette = max(6.0 * abs((start.xy + dir.xy * t) * 2.0 - 1.0) - 5.0, 0.0);
+            float fade = occluded * saturate(1.0 - dot(vignette, vignette));
+            fade *= saturate((linearDepth - _PurrContactShadowParams1.x) * rcp(_PurrContactShadowParams1.y));
+            fade *= saturate((fadeEnd - linearDepth) * _PurrContactShadowParams0.w);
+            return 1.0 - fade * _PurrContactShadowParams2.y;
+        }
+
+        half4 Fragment(Varyings input) : SV_Target
+        {
+            UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
+
+            int2 pixel = (int2)input.positionCS.xy;
+            float2 uv = input.texcoord.xy;
+            float2 duv = float2(ddx(uv.x), ddy(uv.y));
+            float depth = LoadSceneDepth((uint2)pixel);
+            if (depth == UNITY_RAW_FAR_CLIP_VALUE)
+                return 1.0;
+            float3 P = PurrPositionWS(uv, depth);
+
+            // URP's cascades
+            half visibility = MainLightRealtimeShadow(TransformWorldToShadowCoord(P));
+
+        #ifdef PURR_SUN_PROVIDER
+            float3 N = PurrDepthNormal(pixel, uv, duv, depth, P);
+            float3 L = _MainLightPosition.xyz;
+            N *= FastSign(dot(N, L)); // HDRP: the bias side of back faces is the light's
+            float providerVisibility;
+            float noise = InterleavedGradientNoise(input.positionCS.xy, (int)_PurrSunShadowParams.x);
+            if (PurrSunProviderShadow(P, N, noise, providerVisibility))
+            {
+                providerVisibility = LerpWhiteTo(providerVisibility, GetMainLightShadowParams().x); // the light's shadow strength
+                visibility = PurrSunProviderReplaces() ? providerVisibility : min(visibility, providerVisibility);
+            }
+        #endif
+
+        #ifdef PURR_CONTACT_SHADOWS
+            visibility = min(visibility, PurrContactShadow(P, LinearEyeDepth(depth, _ZBufferParams), input.positionCS.xy));
+        #endif
+            return visibility;
+        }
+
+        ENDHLSL
+
+        Pass
+        {
+            Name "PURR Sun Shadows"
+            ZTest Always
+            ZWrite Off
+            Cull Off
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma multi_compile _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            #pragma multi_compile_local_fragment _ PURR_SUN_PROVIDER
+            #pragma multi_compile_local_fragment _ PURR_CONTACT_SHADOWS
+
+            #pragma vertex   Vert
+            #pragma fragment Fragment
+            ENDHLSL
+        }
+    }
+}

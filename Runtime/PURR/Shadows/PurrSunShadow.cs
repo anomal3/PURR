@@ -1,0 +1,265 @@
+using System;
+using UnityEngine.Experimental.Rendering;
+using UnityEngine.Rendering.RenderGraphModule;
+
+namespace UnityEngine.Rendering.Universal
+{
+    /// <summary>
+    /// PURR Sun Shadows: the main light's shadow resolved per pixel into URP's screen-space shadow texture
+    /// (_ScreenSpaceShadowmapTexture, keyword _MAIN_LIGHT_SHADOWS_SCREEN - the path URP's forward, Forward+, deferred and
+    /// Deferred+ lighting already read), after the depth prepass (forward) or the GBuffer (deferred), before the opaque
+    /// lighting: the provider's shadow (VGeo's cached sun clipmap) with URP's cascades (the provider's alone where it has
+    /// pages, or the darker of both), times PURR Contact Shadows. Transparent objects keep URP's cascades (URP's rule for
+    /// screen-space shadows). The HDRP fork does the same inside GetDirectionalShadowAttenuation (PhrrSunShadow).
+    /// </summary>
+    public static class PurrSunShadow
+    {
+        /// <summary>A sun shadow of its own (VGeo's clipmap) that PURR resolves with URP's cascades.</summary>
+        public interface IProvider
+        {
+            /// <summary>
+            /// Whether the provider will have a shadow for the camera's next frame (asked when URP sets up the camera's
+            /// passes; its own pass may still decline).
+            /// </summary>
+            bool IsActive(Camera camera);
+
+            /// <summary>
+            /// Records the provider's work of the camera's frame right before PURR resolves the sun's shadow: `depth` is the
+            /// camera's complete opaque depth texture. True: the provider's lookup globals are bound for the resolve
+            /// (ShaderLibrary/PURR/PurrSunShadow.hlsl); false: URP's cascades alone this frame.
+            /// </summary>
+            bool RecordSunShadow(RenderGraph renderGraph, ContextContainer frameData, TextureHandle depth);
+        }
+
+        /// <summary>The registered provider (null: URP's cascades only).</summary>
+        public static IProvider provider;
+
+        internal static bool ProviderActive(Camera camera)
+        {
+            var p = provider;
+            if (p == null || camera == null)
+                return false;
+            try
+            {
+                return p.IsActive(camera);
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                return false;
+            }
+        }
+    }
+
+    /// <summary>PURR: PURR's own render passes, enqueued for every camera after the renderer features' passes.</summary>
+    internal static class PurrPasses
+    {
+        static PurrSunShadowPass s_SunShadowPass;
+        static PurrSunShadowPostPass s_SunShadowPostPass;
+        static Material s_SunShadowMaterial;
+
+        internal static void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
+        {
+            if (!(renderer is UniversalRenderer universal))
+                return;
+            if (UniversalRenderer.IsOffscreenDepthTexture(ref renderingData.cameraData))
+                return;
+            AddSunShadowPasses(universal, ref renderingData);
+        }
+
+        static void AddSunShadowPasses(UniversalRenderer renderer, ref RenderingData renderingData)
+        {
+            ref var cameraData = ref renderingData.cameraData;
+            var camera = cameraData.camera;
+            if (!PurrRenderFeatures.Current.sunShadows || !renderingData.shadowData.supportsMainLightShadows || renderingData.lightData.mainLightIndex == -1)
+                return;
+            if (camera.cameraType == CameraType.Preview || camera.cameraType == CameraType.Reflection || cameraData.renderType != CameraRenderType.Base)
+                return;
+
+            var contact = VolumeManager.instance.stack?.GetComponent<PurrContactShadows>();
+            bool contactOn = contact != null && contact.enable.value && contact.length.value > 0f && contact.opacity.value > 0f && !camera.orthographic;
+            bool providerOn = PurrSunShadow.ProviderActive(camera);
+            if (!contactOn && !providerOn)
+                return; // nothing to add to URP's cascades: they stay as they are
+
+            if (s_SunShadowMaterial == null)
+            {
+                var shader = Resources.Load<Shader>("PurrSunShadows");
+                if (shader == null || !shader.isSupported)
+                    return;
+                s_SunShadowMaterial = CoreUtils.CreateEngineMaterial(shader);
+            }
+            s_SunShadowPass ??= new PurrSunShadowPass();
+            s_SunShadowPostPass ??= new PurrSunShadowPostPass();
+
+            s_SunShadowPass.Setup(s_SunShadowMaterial, contactOn ? contact : null, cameraData.IsTemporalAAEnabled());
+            s_SunShadowPass.renderPassEvent = renderer.usesDeferredLighting
+                ? RenderPassEvent.AfterRenderingGbuffer
+                : RenderPassEvent.AfterRenderingPrePasses + 1; // after a depth priming copy, as URP's screen space shadows
+            s_SunShadowPostPass.renderPassEvent = RenderPassEvent.BeforeRenderingTransparents;
+            renderer.EnqueuePass(s_SunShadowPass);
+            renderer.EnqueuePass(s_SunShadowPostPass);
+        }
+
+        internal static void Cleanup()
+        {
+            CoreUtils.Destroy(s_SunShadowMaterial);
+            s_SunShadowMaterial = null;
+            s_SunShadowPass = null;
+            s_SunShadowPostPass = null;
+        }
+    }
+
+    /// <summary>PURR Sun Shadows: the provider's pass, then the resolve into URP's screen-space shadow texture.</summary>
+    sealed class PurrSunShadowPass : ScriptableRenderPass
+    {
+        static readonly int s_ShadowTextureId = Shader.PropertyToID("_ScreenSpaceShadowmapTexture");
+        static readonly int s_ParamsId = Shader.PropertyToID("_PurrSunShadowParams");
+        static readonly int s_Contact0Id = Shader.PropertyToID("_PurrContactShadowParams0");
+        static readonly int s_Contact1Id = Shader.PropertyToID("_PurrContactShadowParams1");
+        static readonly int s_Contact2Id = Shader.PropertyToID("_PurrContactShadowParams2");
+
+        Material m_Material;
+        LocalKeyword m_ProviderKeyword, m_ContactKeyword;
+        PurrContactShadows m_Contact;
+        bool m_Temporal;
+
+        public PurrSunShadowPass()
+        {
+            profilingSampler = new ProfilingSampler("PURR Sun Shadows");
+        }
+
+        public void Setup(Material material, PurrContactShadows contact, bool temporal)
+        {
+            if (m_Material != material)
+            {
+                m_Material = material;
+                m_ProviderKeyword = new LocalKeyword(material.shader, "PURR_SUN_PROVIDER");
+                m_ContactKeyword = new LocalKeyword(material.shader, "PURR_CONTACT_SHADOWS");
+            }
+            m_Contact = contact;
+            m_Temporal = temporal;
+            ConfigureInput(ScriptableRenderPassInput.Depth);
+        }
+
+        class PassData
+        {
+            public Material material;
+            public LocalKeyword providerKeyword, contactKeyword;
+            public bool provider, contact;
+            public TextureHandle target, depth;
+            public Vector4 parameters, contact0, contact1, contact2;
+        }
+
+        public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
+        {
+            var cameraData = frameData.Get<UniversalCameraData>();
+            var resourceData = frameData.Get<UniversalResourceData>();
+            TextureHandle depth = resourceData.cameraDepthTexture;
+            if (m_Material == null || !depth.IsValid())
+                return;
+
+            // the provider's own pass first (VGeo: page requests from this depth, page raster, lookup globals)
+            bool provider = false;
+            var p = PurrSunShadow.provider;
+            if (p != null)
+            {
+                try
+                {
+                    provider = p.RecordSunShadow(renderGraph, frameData, depth);
+                }
+                catch (Exception e)
+                {
+                    Debug.LogException(e);
+                }
+            }
+
+            var desc = cameraData.cameraTargetDescriptor;
+            desc.depthStencilFormat = GraphicsFormat.None;
+            desc.msaaSamples = 1;
+            desc.graphicsFormat = SystemInfo.IsFormatSupported(GraphicsFormat.R8_UNorm, GraphicsFormatUsage.Blend) ? GraphicsFormat.R8_UNorm : GraphicsFormat.B8G8R8A8_UNorm;
+            TextureHandle target = UniversalRenderer.CreateRenderGraphTexture(renderGraph, desc, "_ScreenSpaceShadowmapTexture", true);
+
+            // an unsafe pass as URP's screen space shadows: never merged into the GBuffer / deferred lighting native pass
+            using (var builder = renderGraph.AddUnsafePass<PassData>(passName, out var data, profilingSampler))
+            {
+                data.material = m_Material;
+                data.providerKeyword = m_ProviderKeyword;
+                data.contactKeyword = m_ContactKeyword;
+                data.provider = provider;
+                data.contact = m_Contact != null;
+                data.target = target;
+                data.depth = depth;
+                // frame index of the filters' noise: varies per frame for TAA to average
+                data.parameters = new Vector4(m_Temporal ? Time.frameCount % 64 : 0, 0f, 0f, 0f);
+                if (m_Contact != null)
+                {
+                    var c = m_Contact;
+                    float fadeEnd = c.maxDistance.value;
+                    float range = Mathf.Clamp(c.fadeDistance.value, 0f, fadeEnd);
+                    float minDistance = Mathf.Min(c.minDistance.value, fadeEnd);
+                    float fadeIn = Mathf.Clamp(c.fadeInDistance.value, 1e-6f, Mathf.Max(fadeEnd, 1e-6f));
+                    data.contact0 = new Vector4(c.length.value, c.distanceScaleFactor.value, fadeEnd, 1f / Mathf.Max(range, 1e-6f));
+                    data.contact1 = new Vector4(minDistance, fadeIn, c.rayBias.value * 0.01f, c.thicknessScale.value * 10f);
+                    data.contact2 = new Vector4(c.sampleCount.value, c.opacity.value, 0f, 0f);
+                }
+                builder.UseTexture(target, AccessFlags.WriteAll);
+                builder.UseTexture(depth, AccessFlags.Read);
+                builder.AllowGlobalStateModification(true);
+                builder.SetGlobalTextureAfterPass(target, s_ShadowTextureId);
+                builder.SetRenderFunc(static (PassData d, UnsafeGraphContext ctx) =>
+                {
+                    var cmd = CommandBufferHelpers.GetNativeCommandBuffer(ctx.cmd);
+                    cmd.SetKeyword(d.material, d.providerKeyword, d.provider);
+                    cmd.SetKeyword(d.material, d.contactKeyword, d.contact);
+                    cmd.SetGlobalVector(s_ParamsId, d.parameters);
+                    if (d.contact)
+                    {
+                        cmd.SetGlobalVector(s_Contact0Id, d.contact0);
+                        cmd.SetGlobalVector(s_Contact1Id, d.contact1);
+                        cmd.SetGlobalVector(s_Contact2Id, d.contact2);
+                    }
+                    cmd.SetRenderTarget(d.target);
+                    Blitter.BlitTexture(cmd, new Vector4(1f, 1f, 0f, 0f), d.material, 0);
+                    // the opaque lighting reads the screen-space shadow (the post pass restores the cascades for transparents)
+                    cmd.SetKeyword(ShaderGlobalKeywords.MainLightShadows, false);
+                    cmd.SetKeyword(ShaderGlobalKeywords.MainLightShadowCascades, false);
+                    cmd.SetKeyword(ShaderGlobalKeywords.MainLightShadowScreen, true);
+                });
+            }
+        }
+    }
+
+    /// <summary>PURR Sun Shadows: URP's cascades again for the transparent objects (as URP's ScreenSpaceShadowsPostPass).</summary>
+    sealed class PurrSunShadowPostPass : ScriptableRenderPass
+    {
+        public PurrSunShadowPostPass()
+        {
+            profilingSampler = new ProfilingSampler("PURR Sun Shadows Keywords");
+        }
+
+        class PassData
+        {
+            public UniversalShadowData shadowData;
+        }
+
+        public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
+        {
+            using (var builder = renderGraph.AddRasterRenderPass<PassData>(passName, out var passData, profilingSampler))
+            {
+                var resourceData = frameData.Get<UniversalResourceData>();
+                builder.SetRenderAttachment(resourceData.activeColorTexture, 0, AccessFlags.Write);
+                passData.shadowData = frameData.Get<UniversalShadowData>();
+                builder.AllowGlobalStateModification(true);
+                builder.SetRenderFunc(static (PassData data, RasterGraphContext ctx) =>
+                {
+                    int cascades = data.shadowData.mainLightShadowCascadesCount;
+                    bool shadows = data.shadowData.supportsMainLightShadows;
+                    ctx.cmd.SetKeyword(ShaderGlobalKeywords.MainLightShadowScreen, false);
+                    ctx.cmd.SetKeyword(ShaderGlobalKeywords.MainLightShadows, shadows && cascades == 1);
+                    ctx.cmd.SetKeyword(ShaderGlobalKeywords.MainLightShadowCascades, shadows && cascades > 1);
+                });
+            }
+        }
+    }
+}

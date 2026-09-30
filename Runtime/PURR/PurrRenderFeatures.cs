@@ -1,0 +1,92 @@
+using System;
+
+namespace UnityEngine.Rendering.Universal
+{
+    /// <summary>PURR: quality presets of PURR's render features (PURR HBAO).</summary>
+    public enum PurrQuality
+    {
+        /// <summary>Cheapest.</summary>
+        Low,
+        /// <summary>Between Low and High.</summary>
+        Medium,
+        /// <summary>The default: real-time at 1080p.</summary>
+        High,
+        /// <summary>Full resolution.</summary>
+        Ultra,
+        /// <summary>Offline shots and stills: the most samples.</summary>
+        Cinematic,
+    }
+
+    /// <summary>
+    /// PURR: the render features of the project (Project Settings > Graphics > URP, category PURR) - which of PURR's own
+    /// passes run and their project-wide settings, as the HDRP fork's PHRR render features. Volume components (PURR
+    /// Exposure, PURR Global Illumination, PURR Contact Shadows, PURR HBAO) keep the per-scene settings; a feature
+    /// switched off here is off whatever the volumes say.
+    /// </summary>
+    [Serializable]
+    [SupportedOnRenderPipeline(typeof(UniversalRenderPipelineAsset))]
+    [Categorization.CategoryInfo(Name = "PURR", Order = 0)]
+    [Categorization.ElementInfo(Order = 0)]
+    public class PurrRenderFeatures : IRenderPipelineGraphicsSettings
+    {
+        #region Version
+        internal enum Version : int
+        {
+            Initial = 0,
+        }
+
+        [SerializeField][HideInInspector]
+        Version m_Version;
+
+        /// <summary>Current version.</summary>
+        public int version => (int)m_Version;
+        #endregion
+
+        bool IRenderPipelineGraphicsSettings.isAvailableInPlayerBuild => true;
+
+        #region SerializeFields
+
+        [SerializeField, InspectorName("PURR Sun Shadows")]
+        [Tooltip("The main light's shadow resolved per pixel into URP's screen-space shadow texture before the opaque lighting (forward, Forward+, deferred): the sun shadow provider's (VGeo's clipmap) and URP's cascades together, with PURR Contact Shadows where a volume enables them. Off: URP's cascades as they are, no contact shadows.")]
+        bool m_SunShadows = true;
+
+        [SerializeField, InspectorName("Sun Shadow Detail")]
+        [Tooltip("Shadow texels per screen pixel of VGeo's sun clipmap (1: one): at 2 the sharp shadow reaches twice as far from the camera and the step to a coarser level happens farther away, for more cached pages and GPU time. The range is the URP asset's shadow distance.")]
+        [Range(0.5f, 4f)]
+        float m_SunShadowDetail = 1f;
+
+        [SerializeField, InspectorName("Sun Shadow Level Blend")]
+        [Tooltip("Smooth steps between the sun clipmap's levels (fraction of a level blended with the next coarser one; 0: off).")]
+        [Range(0f, 1f)]
+        float m_SunShadowLevelBlend = 0.35f;
+
+        [SerializeField, InspectorName("Sun Angular Diameter")]
+        [Tooltip("Angular diameter of the sun (degrees) for contact-hardening penumbrae of the sun clipmap (HDRP's directional light angular diameter; URP's lights have none). 0: hard shadows.")]
+        [Range(0f, 5f)]
+        float m_SunAngularDiameter = 0.5f;
+
+        #endregion
+
+        #region Data Accessors
+
+        /// <summary>The main light's shadow resolved per pixel (provider + cascades + contact shadows).</summary>
+        public bool sunShadows { get => m_SunShadows; set => this.SetValueAndNotify(ref m_SunShadows, value); }
+
+        /// <summary>Shadow texels per screen pixel of VGeo's sun clipmap.</summary>
+        public float sunShadowDetail { get => m_SunShadowDetail; set => this.SetValueAndNotify(ref m_SunShadowDetail, Mathf.Clamp(value, 0.5f, 4f)); }
+
+        /// <summary>Smooth steps between the sun clipmap's levels (fraction of a level).</summary>
+        public float sunShadowLevelBlend { get => m_SunShadowLevelBlend; set => this.SetValueAndNotify(ref m_SunShadowLevelBlend, Mathf.Clamp01(value)); }
+
+        /// <summary>Angular diameter of the sun (degrees) for contact-hardening penumbrae.</summary>
+        public float sunAngularDiameter { get => m_SunAngularDiameter; set => this.SetValueAndNotify(ref m_SunAngularDiameter, Mathf.Clamp(value, 0f, 5f)); }
+
+        #endregion
+
+        static readonly PurrRenderFeatures s_Default = new PurrRenderFeatures();
+
+        /// <summary>The project's PURR render features (defaults when the pipeline's graphics settings have none yet).</summary>
+        public static PurrRenderFeatures Current =>
+            GraphicsSettings.TryGetRenderPipelineSettings<PurrRenderFeatures>(out var settings) && settings != null ? settings : s_Default;
+    }
+}

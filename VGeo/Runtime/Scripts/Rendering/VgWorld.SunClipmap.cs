@@ -1,8 +1,13 @@
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Profiling;
 using UnityEngine.Rendering;
 #if VGEO_HDRP
 using UnityEngine.Rendering.HighDefinition;
+#endif
+#if VGEO_URP
+using UnityEngine.Rendering.RenderGraphModule;
+using UnityEngine.Rendering.Universal;
 #endif
 
 namespace VGeo
@@ -21,6 +26,9 @@ namespace VGeo
     //                bins over dirty pages, texel LOD) -> page raster -> globals for the HDRP patch
     //   PHRR         GetDirectionalShadowAttenuation samples the clipmap (PhrrSunShadow.hlsl includes
     //                VgSunClipmap.hlsl); in Clipmap mode PHRR skips the sun's cascades for the clipmap camera.
+    //   PURR         the clipmap is PURR's sun shadow provider (PurrSunShadow): its pass runs right before PURR Sun
+    //                Shadows resolves the main light's shadow per pixel with URP's cascades (after the depth prepass or
+    //                the GBuffer); in Clipmap mode VGeo draws nothing into URP's cascades for the clipmap camera.
     public sealed partial class VgWorld
     {
         /// <summary>GPU/CPU sampler around the clipmap upkeep (release, request, mark, clear, dirty pyramids).</summary>
@@ -97,14 +105,39 @@ namespace VGeo
         /// </summary>
         internal void RenderSunClipmap(in PhrrVirtualGeometry.Context ctx)
         {
+            m_SunShadowDistance = UnityEngine.Rendering.HighDefinition.PhrrRenderFeatures.Current.sunShadowDistance;
+            RenderSunClipmap(ctx.cmd, ctx.hdCamera.camera, ctx.hdCamera.actualWidth, ctx.hdCamera.actualHeight, ctx.cameraDepthBuffer);
+        }
+
+        // the render features of the pipeline (HDRP: PHRR's)
+        static float SunFeatureDetail => UnityEngine.Rendering.HighDefinition.PhrrRenderFeatures.Current.sunShadowDetail;
+        static float SunFeatureLevelBlend => UnityEngine.Rendering.HighDefinition.PhrrRenderFeatures.Current.sunShadowLevelBlend;
+#elif VGEO_URP
+        // the render features of the pipeline (URP: PURR's)
+        static float SunFeatureDetail => PurrRenderFeatures.Current.sunShadowDetail;
+        static float SunFeatureLevelBlend => PurrRenderFeatures.Current.sunShadowLevelBlend;
+#endif
+
+#if VGEO_HDRP || VGEO_URP
+        // the sun's shadow range of the camera being rendered (m; 0: VGeo's levels): HDRP - PHRR's render features, URP - the
+        // camera's shadow distance (URP asset)
+        float m_SunShadowDistance;
+
+        /// <summary>
+        /// Upkeep, culling and raster of the sun clipmap for the clipmap camera, and the lookup's globals (PHRR's after-depth
+        /// pass on HDRP, PURR's sun shadow provider pass on URP). Other cameras switch the lookup off. `depth`: the camera's
+        /// complete opaque depth (width x height). False: no clipmap this frame (lookup off).
+        /// </summary>
+        bool RenderSunClipmap(CommandBuffer cmd, Camera camera, int width, int height, RTHandle depth)
+        {
             if (m_SunClipmapFailed)
             {
-                ctx.cmd.SetGlobalVector(SunIds.Params, Vector4.zero);
-                return;
+                cmd.SetGlobalVector(SunIds.Params, Vector4.zero);
+                return false;
             }
             try
             {
-                RecordSunClipmap(ctx);
+                return RecordSunClipmap(cmd, camera, width, height, depth);
             }
             catch (System.Exception ex)
             {
@@ -114,21 +147,22 @@ namespace VGeo
                 LastSunClipmapDecision = "failed: " + ex.Message;
                 Debug.LogException(ex);
                 if (m_SunOpenSampler != null)
-                    ctx.cmd.EndSample(m_SunOpenSampler); // unbalanced GPU samples break the render graph
+                    cmd.EndSample(m_SunOpenSampler); // unbalanced GPU samples break the render graph
                 m_SunOpenSampler = null;
-                ctx.cmd.ClearRandomWriteTargets();
-                ctx.cmd.SetGlobalVector(SunIds.Params, Vector4.zero);
+                cmd.ClearRandomWriteTargets();
+                cmd.SetGlobalVector(SunIds.Params, Vector4.zero);
+                return false;
             }
         }
 
-        // levels of the sun clipmap: VGeo's setting, capped to the range the project's PHRR render features ask for (level k
+        // levels of the sun clipmap: VGeo's setting, capped to the range the pipeline's sun shadow distance asks for (level k
         // covers res / 2 x texel0 x 2^k around the camera)
         int SunLevels
         {
             get
             {
                 int levels = Mathf.Clamp(m_Settings.sunClipmapLevels, 1, k_SunMaxLevels);
-                float distance = UnityEngine.Rendering.HighDefinition.PhrrRenderFeatures.Current.sunShadowDistance;
+                float distance = m_SunShadowDistance;
                 if (distance > 0f)
                 {
                     int res = Mathf.Clamp(m_Settings.sunClipmapResolution / k_VsmPage * k_VsmPage, 1024, 8192);
@@ -151,16 +185,14 @@ namespace VGeo
             return (int)System.Math.Floor(origin / k_VsmPage + 0.5) * k_VsmPage;
         }
 
-        void RecordSunClipmap(in PhrrVirtualGeometry.Context ctx)
+        bool RecordSunClipmap(CommandBuffer cmd, Camera camera, int width, int height, RTHandle depth)
         {
-            var cmd = ctx.cmd;
-            var camera = ctx.hdCamera.camera;
             string why = SunClipmapBlocker(camera);
             if (why != null)
             {
                 LastSunClipmapDecision = why;
                 cmd.SetGlobalVector(SunIds.Params, Vector4.zero);
-                return;
+                return false;
             }
             var sun = m_SunLight;
             int levels = SunLevels;
@@ -256,16 +288,14 @@ namespace VGeo
 
             // globals of the lookup (also read by ClipmapRequest)
             float tanHalf = Mathf.Tan(camera.fieldOfView * 0.5f * Mathf.Deg2Rad);
-            int width = ctx.hdCamera.actualWidth, height = ctx.hdCamera.actualHeight;
-            // PHRR render features: shadow texels per screen pixel (the level of a pixel's footprint / detail)
-            var features = UnityEngine.Rendering.HighDefinition.PhrrRenderFeatures.Current;
-            float footprint = 2f * tanHalf / Mathf.Max(1, height) * m_Settings.sunClipmapLodBias / Mathf.Max(0.25f, features.sunShadowDetail);
+            // the pipeline's render features: shadow texels per screen pixel (the level of a pixel's footprint / detail)
+            float footprint = 2f * tanHalf / Mathf.Max(1, height) * m_Settings.sunClipmapLodBias / Mathf.Max(0.25f, SunFeatureDetail);
             var prm = new Vector4((float)EffectiveSunMode, levels, k_SunFirstEntry, texel0);
             var cam = new Vector4(camPos.x, camPos.y, camPos.z, footprint);
             var fwd = camera.transform.forward;
             var forward = new Vector4(fwd.x, fwd.y, fwd.z, m_Settings.sunClipmapNormalOffset);
             var bias = new Vector4(m_Settings.sunClipmapDepthBias, m_Settings.sunClipmapFilterRadius, k_SunDepthScale,
-                Mathf.Clamp01(Mathf.Max(m_Settings.sunClipmapLevelBlend, features.sunShadowLevelBlend)));
+                Mathf.Clamp01(Mathf.Max(m_Settings.sunClipmapLevelBlend, SunFeatureLevelBlend)));
             var soft = SunSoftParams(levels, texel0);
             soft.w = 1f / m_VsmPool.height; // the lookup's gathers (VgSunKeys2x2)
 
@@ -288,7 +318,7 @@ namespace VGeo
             cmd.SetComputeVectorParam(m_VsmCs, SunIds.Bias, bias);
             cmd.SetComputeVectorParam(m_VsmCs, SunIds.Soft, soft);
             cmd.SetComputeIntParams(m_VsmCs, VsmIds.Params, levels, m_VsmFrame, 0, m_VsmPoolPages);
-            cmd.SetComputeTextureParam(m_VsmCs, k_ClipRequest, OccIds.Depth, ctx.cameraDepthBuffer, 0, RenderTextureSubElement.Depth);
+            SetDepthTextureParam(cmd, m_VsmCs, k_ClipRequest, OccIds.Depth, depth);
             cmd.SetComputeBufferParam(m_VsmCs, k_ClipRequest, VsmIds.Entries, m_VsmEntries);
             cmd.SetComputeBufferParam(m_VsmCs, k_ClipRequest, SunIds.Entries, m_VsmEntries);
             cmd.SetComputeBufferParam(m_VsmCs, k_ClipRequest, VsmIds.Pages, m_VsmPages);
@@ -407,6 +437,18 @@ namespace VGeo
             int taps = Mathf.Clamp(m_Settings.sunClipmapFilterTaps, 4, 32);
             cmd.SetGlobalVector(SunIds.Filter, new Vector4(taps, 1f / taps, 0f, 0f));
             LastSunClipmapDecision = $"{levels} levels of {res}, texel {texel0 * 1000f:F1} mm .. {texel0 * (1 << (levels - 1)):F2} m, camera {camera.name}, {EffectiveSunMode}{(resetAll ? ", reset" : "")}";
+            return true;
+        }
+
+        // a camera depth texture for a compute shader: its depth plane when it is a depth-stencil texture (HDRP's buffer, URP's
+        // depth attachment / prepass target), else the texture itself (URP's depth copy in a color format)
+        static void SetDepthTextureParam(CommandBuffer cmd, ComputeShader cs, int kernel, int id, RTHandle depth)
+        {
+            var rt = depth.rt;
+            if (rt == null || rt.graphicsFormat == GraphicsFormat.None)
+                cmd.SetComputeTextureParam(cs, kernel, id, depth, 0, RenderTextureSubElement.Depth);
+            else
+                cmd.SetComputeTextureParam(cs, kernel, id, depth);
         }
 
         // PHRR P3: contact-hardening penumbra (VgSunClipmap.hlsl VgSunSoft): x tan of the sun's angular radius (its HDRP
@@ -421,6 +463,8 @@ namespace VGeo
             var hd = m_SunLight.GetComponent<HDAdditionalLightData>();
             if (hd != null)
                 angle = hd.angularDiameter;
+#elif VGEO_URP
+            angle = PurrRenderFeatures.Current.sunAngularDiameter; // URP's lights have no angular diameter
 #endif
             float tanHalf = Mathf.Tan(0.5f * Mathf.Max(angle, 0f) * Mathf.Deg2Rad);
             if (tanHalf <= 0f)
@@ -430,6 +474,10 @@ namespace VGeo
             return new Vector4(tanHalf, radius, level, 0f);
         }
 
+        // true while the pipeline reads the clipmap (HDRP: PHRR's PhrrSunShadow; URP: PURR's sun shadow provider)
+        bool m_SunProviderRegistered;
+
+#if VGEO_HDRP
         // PHRR (P2): in Clipmap mode the clipmap replaces the sun's cascades for the clipmap camera - PHRR then clears
         // the cascade atlas without drawing casters (PhrrSunShadow).
         System.Func<Camera, bool> m_PhrrProvider;
@@ -440,8 +488,9 @@ namespace VGeo
         void PhrrRegister()
         {
             PurrGIRegister();
-            m_PhrrProvider = PhrrReplacesCascades;
+            m_PhrrProvider = SunReplacesCascades;
             PhrrSunShadow.replacesCascades = m_PhrrProvider;
+            m_SunProviderRegistered = true;
         }
 
         void PhrrUnregister()
@@ -450,12 +499,91 @@ namespace VGeo
             if (m_PhrrProvider != null && ReferenceEquals(PhrrSunShadow.replacesCascades, m_PhrrProvider))
                 PhrrSunShadow.replacesCascades = null;
             m_PhrrProvider = null;
+            m_SunProviderRegistered = false;
         }
 
-        // asked when PHRR records the camera's shadow passes, before this frame's clipmap pass runs: the same
-        // conditions the pass checks, so the prediction holds (an exception in the pass turns the clipmap off)
-        bool PhrrReplacesCascades(Camera camera) =>
-            m_Valid && !m_SunClipmapFailed && EffectiveSunMode == VgSunClipmapMode.Clipmap && SunClipmapBlocker(camera) == null;
+        static bool SunPipelineReadsClipmap(Camera camera) => true;
+#elif VGEO_URP
+        VgPurrSunProvider m_PurrSunProvider;
+        static readonly ProfilingSampler s_UrpSunSampler = new ProfilingSampler("VGeo Sun Clipmap");
+
+        void PurrSunRegister()
+        {
+            m_PurrSunProvider = new VgPurrSunProvider(this);
+            PurrSunShadow.provider = m_PurrSunProvider;
+            m_SunProviderRegistered = true;
+        }
+
+        void PurrSunUnregister()
+        {
+            if (m_PurrSunProvider != null && ReferenceEquals(PurrSunShadow.provider, m_PurrSunProvider))
+                PurrSunShadow.provider = null;
+            m_PurrSunProvider = null;
+            m_SunProviderRegistered = false;
+        }
+
+        // PURR resolves the sun's shadow for the camera (its pass runs where main light shadows do; see PurrPasses)
+        static bool SunPipelineReadsClipmap(Camera camera) =>
+            PurrRenderFeatures.Current.sunShadows && camera.cameraType != CameraType.Preview && camera.cameraType != CameraType.Reflection &&
+            UniversalRenderPipeline.asset != null && UniversalRenderPipeline.asset.supportsMainLightShadows;
+
+        /// <summary>URP: VGeo's sun clipmap as PURR's sun shadow provider (PurrSunShadow.IProvider).</summary>
+        sealed class VgPurrSunProvider : PurrSunShadow.IProvider
+        {
+            readonly VgWorld m_World;
+            public VgPurrSunProvider(VgWorld world) { m_World = world; }
+            public bool IsActive(Camera camera) => m_World.m_Valid && !m_World.m_SunClipmapFailed && m_World.SunClipmapBlocker(camera) == null;
+            public bool RecordSunShadow(RenderGraph renderGraph, ContextContainer frameData, TextureHandle depth) => m_World.RecordUrpSunClipmap(renderGraph, frameData, depth);
+        }
+
+        sealed class UrpSunData
+        {
+            public VgWorld world;
+            public Camera camera;
+            public TextureHandle depth;
+            public int width, height;
+            public float distance;
+        }
+
+        // PURR's sun shadow pass: the clipmap's pass of the camera, right before the resolve (the camera's complete depth)
+        bool RecordUrpSunClipmap(RenderGraph renderGraph, ContextContainer frameData, TextureHandle depth)
+        {
+            var cameraData = frameData.Get<UniversalCameraData>();
+            var camera = cameraData.camera;
+            string why = m_SunClipmapFailed ? "failed earlier" : SunClipmapBlocker(camera);
+            if (why != null)
+            {
+                LastSunClipmapDecision = why;
+                return false;
+            }
+            var depthDesc = renderGraph.GetTextureDesc(depth);
+            using (var builder = renderGraph.AddUnsafePass<UrpSunData>("VGeo Sun Clipmap", out var data, s_UrpSunSampler))
+            {
+                data.world = this;
+                data.camera = camera;
+                data.depth = depth;
+                data.width = Mathf.Min(cameraData.cameraTargetDescriptor.width, depthDesc.width);
+                data.height = Mathf.Min(cameraData.cameraTargetDescriptor.height, depthDesc.height);
+                data.distance = cameraData.maxShadowDistance;
+                builder.UseTexture(depth, AccessFlags.Read);
+                builder.AllowPassCulling(false);
+                builder.AllowGlobalStateModification(true);
+                builder.SetRenderFunc((UrpSunData d, UnsafeGraphContext ctx) =>
+                {
+                    d.world.SetUrpTextureKeywords(true);
+                    d.world.m_SunShadowDistance = d.distance;
+                    d.world.RenderSunClipmap(CommandBufferHelpers.GetNativeCommandBuffer(ctx.cmd), d.camera, d.width, d.height, d.depth);
+                });
+            }
+            return true;
+        }
+#endif
+
+        // asked when the pipeline records (HDRP) or culls (URP) the camera's shadows, before this frame's clipmap pass runs:
+        // the same conditions the pass checks, so the prediction holds (an exception in the pass turns the clipmap off)
+        bool SunReplacesCascades(Camera camera) =>
+            m_Valid && !m_SunClipmapFailed && m_SunProviderRegistered && EffectiveSunMode == VgSunClipmapMode.Clipmap &&
+            SunClipmapBlocker(camera) == null && SunPipelineReadsClipmap(camera);
 
         /// <summary>
         /// PHRR P1: the sun-shadow mode in effect. MinWithHdrp with nothing for the cascades to draw - no opaque VG bin the
@@ -506,27 +634,28 @@ namespace VGeo
             return false;
         }
 
-        // BRG light view of the sun whose cascades PHRR skips for the owning camera: nothing to cull or draw
-        bool PhrrSkipsSunView(in BatchCullingContext ctx)
+        // BRG light view of the sun whose cascades the pipeline gets from the clipmap for the owning camera: nothing to
+        // cull or draw
+        bool SunSkipsView(in BatchCullingContext ctx)
         {
-            if (m_PhrrProvider == null || m_CullOwner == null)
+            if (!m_SunProviderRegistered || m_CullOwner == null)
                 return false;
 #pragma warning disable 618
             var light = Resources.InstanceIDToObject(ctx.viewID.GetInstanceID()) as Light;
 #pragma warning restore 618
-            return light != null && light == SunLight() && PhrrReplacesCascades(m_CullOwner);
+            return light != null && light == SunLight() && SunReplacesCascades(m_CullOwner);
         }
 
         // MinWithHdrp: the sun's cascades keep only what the clipmap does not draw (bins without the shadow raster:
         // alpha-tested and animated foliage; MeshRenderers are never VGeo's), the lighting takes the darker of both
         bool SunSplitsSkipRaster(in BatchCullingContext ctx)
         {
-            if (EffectiveSunMode != VgSunClipmapMode.MinWithHdrp || m_SunClipmapFailed || m_CullOwner == null)
+            if (EffectiveSunMode != VgSunClipmapMode.MinWithHdrp || m_SunClipmapFailed || m_CullOwner == null || !m_SunProviderRegistered)
                 return false;
 #pragma warning disable 618
             var light = Resources.InstanceIDToObject(ctx.viewID.GetInstanceID()) as Light;
 #pragma warning restore 618
-            return light != null && light == SunLight() && SunClipmapBlocker(m_CullOwner) == null;
+            return light != null && light == SunLight() && SunClipmapBlocker(m_CullOwner) == null && SunPipelineReadsClipmap(m_CullOwner);
         }
 
         // a live bin the cached pages cannot draw (MinWithHdrp keeps it in the sun's cascades): billboards, transparent or

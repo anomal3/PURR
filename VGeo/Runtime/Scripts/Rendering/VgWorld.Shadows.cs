@@ -589,6 +589,7 @@ namespace VGeo
             }
             pending.Clear();
         }
+#endif
 
         /// <summary>GPU samplers of the batched shadow-split culling stages (inside "VG.CullView").</summary>
         public static readonly CustomSampler BatchCullSampler = CustomSampler.Create("VG.ShadowBatch.Cull", true);
@@ -704,7 +705,6 @@ namespace VGeo
             cmd.DispatchCompute(m_RcvCs, k_RcvPyramid, 1, 1, count);
             cmd.EndSample(ReceiverSampler);
         }
-#endif
 
         /// <summary>
         /// Debug/tests: synchronous readback over the views of the last culled frame: shadow splits

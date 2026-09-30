@@ -55,7 +55,7 @@ namespace VGeo
 
         void SetUrpTextureKeywords(bool urp)
         {
-            foreach (var cs in new[] { m_Classify, m_HzbCs, m_RcvCs })
+            foreach (var cs in new[] { m_Classify, m_HzbCs, m_RcvCs, m_VsmCs })
                 if (cs != null && cs.IsKeywordEnabled(new LocalKeyword(cs, "VG_TEXTURE_2D")) != urp)
                     cs.SetKeyword(new LocalKeyword(cs, "VG_TEXTURE_2D"), urp);
         }

@@ -337,6 +337,7 @@ namespace VGeo
 #if VGEO_URP
             InitUrp(); // URP: the visibility-buffer and history passes, enqueued per camera
             PurrGIRegister(); // PURR: VGeo's proxies in PURR GI's ray tracing scene
+            PurrSunRegister(); // PURR: the sun clipmap as PURR's sun shadow provider
 #endif
 
             RenderPipelineManager.beginContextRendering += OnBeginContextRendering;
@@ -362,6 +363,7 @@ namespace VGeo
 #endif
 #if VGEO_URP
             PurrGIUnregister();
+            PurrSunUnregister();
 #endif
             RenderPipelineManager.beginContextRendering -= OnBeginContextRendering;
             RenderPipelineManager.endContextRendering -= OnEndContextRendering;
@@ -1096,12 +1098,10 @@ namespace VGeo
                 return result;
             }
 
-#if VGEO_HDRP
-            // PHRR: the clipmap replaces the sun's cascades for this camera - PHRR draws no casters into them;
+            // PHRR / PURR: the clipmap replaces the sun's cascades for this camera - the pipeline draws no casters into them;
             // MinWithHdrp: nothing for VGeo to draw into them when the pages draw every live bin
-            if (PhrrSkipsSunView(ctx) || (SunSplitsSkipRaster(ctx) && !AnyBinOutsidePages()))
+            if (SunSkipsView(ctx) || (SunSplitsSkipRaster(ctx) && !AnyBinOutsidePages()))
                 return result;
-#endif
             // light: one sub-view per split (cascade / cube face)
             for (int i = 0; i < ctx.cullingSplits.Length && i < 8; ++i)
             {
@@ -1130,10 +1130,8 @@ namespace VGeo
                 }
                 sv.planes = CopyPlanes(ctx.cullingPlanes, split.cullingPlaneOffset, split.cullingPlaneCount, out sv.planeCount);
                 ConfigureShadowView(ref sv, ctx, split, i);
-#if VGEO_HDRP
                 if (SunSplitsSkipRaster(ctx))
                     sv.flags |= k_ViewFlagSkipRaster; // the sun clipmap draws those bins
-#endif
                 result.Add(sv);
             }
             return result;

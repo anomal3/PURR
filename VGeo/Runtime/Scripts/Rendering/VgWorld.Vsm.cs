@@ -126,8 +126,10 @@ namespace VGeo
             var cs = Resources.Load<ComputeShader>("VGeo/VgVsm");
             var raster = Shader.Find("Hidden/VGeo/VsmRaster");
             var composite = Shader.Find("Hidden/VGeo/VsmComposite");
+            // the composite (cached splits into HDRP's shadow atlas) is HDRP's only: without it the page cache serves the sun
+            // clipmap alone (PURR on URP)
             if (!HasKernels(cs, "Begin", "Release", "Invalidate", "Mark", "Finalize", "ClearPages", "DirtyPyramid", "CopySlots") ||
-                raster == null || !raster.isSupported || composite == null || !composite.isSupported || !SystemInfo.supportsComputeShaders)
+                raster == null || !raster.isSupported || !SystemInfo.supportsComputeShaders)
                 return;
             m_VsmCs = cs;
             k_VsmBegin = cs.FindKernel("Begin");
@@ -147,8 +149,11 @@ namespace VGeo
                 m.SetFloat(VsmIds.ZClip, zClip ? 1f : 0f);
                 m_VsmRasterMaterials[i] = m;
             }
-            m_VsmComposite = new Material(composite) { hideFlags = HideFlags.HideAndDontSave, name = "VGeo VSM Composite" };
-            m_VsmCompositeId = m_BRG.RegisterMaterial(m_VsmComposite);
+            if (composite != null && composite.isSupported)
+            {
+                m_VsmComposite = new Material(composite) { hideFlags = HideFlags.HideAndDontSave, name = "VGeo VSM Composite" };
+                m_VsmCompositeId = m_BRG.RegisterMaterial(m_VsmComposite);
+            }
             m_VsmProps = new MaterialPropertyBlock();
             m_VsmSupported = true;
         }
@@ -314,7 +319,7 @@ namespace VGeo
             m_VsmSupported = false;
         }
 
-        bool VsmEnabled => m_VsmSupported && m_Settings.virtualShadowMaps
+        bool VsmEnabled => m_VsmSupported && m_VsmComposite != null && m_Settings.virtualShadowMaps
 #if VGEO_HDRP
                            && VgHdrpShadowRequests.Available
 #endif
@@ -1043,6 +1048,7 @@ namespace VGeo
                 m_VsmRasterSlots.Add(view.vsmSlot);
             RequestVsmStats(cmd);
         }
+#endif
 
         void GrowVsmTables(CommandBuffer cmd, int capacity)
         {
@@ -1249,6 +1255,5 @@ namespace VGeo
 
         /// <summary>M13 diagnostics: how the last cached shadow split was resolved.</summary>
         public string LastVsmDecision { get; private set; }
-#endif
     }
 }

@@ -1106,6 +1106,8 @@ namespace UnityEngine.Rendering.Universal
                 rendererFeatures[i].AddRenderPasses(this, ref renderingData);
             }
 
+            PurrPasses.AddRenderPasses(this, ref renderingData); // PURR: PURR's own passes (sun shadows), like a feature's
+
             // Remove any null render pass that might have been added by user by mistake
             int count = activeRenderPassQueue.Count;
             for (int i = count - 1; i >= 0; i--)

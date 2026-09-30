@@ -316,6 +316,7 @@ namespace UnityEngine.Rendering.Universal
         {
             Vrs.DisposeResources();
             PurrExposureSystem.Cleanup(); // PURR
+            PurrPasses.Cleanup(); // PURR
 
             if (apvIsEnabled)
             {
