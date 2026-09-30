@@ -17,7 +17,10 @@
 * PURR shadow cache (U9): mixed cached shadows (HDRP: static casters cached, dynamic ones drawn over them every frame) -
   a skinned mesh in a lamp's range now keeps the lamp uncached; the renderer scan (every 60 frames) finds a new renderer
   up to a second late; the HDRP fork's PhrrShadowCache has the same late / missed appearance (fixed only in PURR).
-* PURR GI's lookup runs per pixel at full resolution (the HDRP fork resolves at half resolution): measure, then decide.
+* Performance after U12: the café is CPU-bound (~14 ms CPU against ~13 ms GPU at 1080p in the editor) - profile the
+  main / render thread (VGeo's culling callbacks, URP's per-camera setup, PURR's per-frame C#). PURR GI at half
+  resolution: measure at 1440p / 4K (the HDRP fork: -0.65 ms at 4K). Depth priming is a renderer setting: a PURR
+  project setup (Tools > PURR) could set it.
 * Brightness calibration against the HDRP fork's café frames - **first re-measure**: the test project's and UNaniteUnity's
   renderers had no post-process resources (made by CreateInstance: `postProcessData` null), so URP ran no
   post-processing at all (no ACES, bloom or grading) in every comparison so far; fixed 2026-09-30. Before that note (same EV100 multiplier, same fitted ACES, the same grading and
@@ -26,8 +29,11 @@
   Disney diffuse against URP's Lambert, HDRP's multi-bounce / specular occlusion from AO. Needs an HDRP reference render
   of the same pose with GI off (the HDRP branch of UNaniteUnity or a copy of the HDRP fork's project).
 * The street's shade after PURR Sky (U8) and PURR Fog (U11) is ~0.5 EV darker than the HDRP fork's at the same frame (frame
-  510: 27 / 28 / 33 against 37 / 39 / 45; the sunlit street matches): PURR GI against PHRR GI on the same scene (probe
-  irradiance at a street point, both forks). PURR Fog: transparent objects are not fogged (HDRP fogs them in their
+  510: 27 / 28 / 33 against 37 / 39 / 45; the sunlit street matches): PURR GI gives the shade ~60 % of the HDRP fork's indirect light. Checked
+  2026-09-30: GI shaders and volume parameters identical to PHRR's (normalised diff), the sun's E / PI the same, the RT
+  scene sees the sky (PurrGI.DebugRender looking up from the street), converged (35 s = 95 s), HBAO -1.4 and PURR
+  Reflections -0.5 sRGB only; without PURR GI (URP's unoccluded ambient) the shade is 80 / 88 / 94. Next: the probe
+  irradiance at a street point in both forks (needs the HDRP fork's project running), the HDRP frames' GI settings. PURR Fog: transparent objects are not fogged (HDRP fogs them in their
   shader); volumetric fog (HDRP's VBuffer) not ported.
 * PURR Sky: the ambient probe is still Unity's (RenderSettings.ambientProbe - baked in a player build like the default
   reflection was); HDRP projects it from its sky cubemap (SH from PURR Sky's capture).

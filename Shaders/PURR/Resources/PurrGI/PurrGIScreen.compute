@@ -1,0 +1,66 @@
+// PURR GI at half resolution (Runtime/PURR/GI/PurrGIScreenPass.cs, the HDRP fork's PhrrGIScreen): the probe lookup of the
+// opaque lighting once per 2 x 2 pixels - the block's top-left pixel: diffuse irradiance / PI, the rough reflection's
+// radiance (the probes around the material's dominant reflection direction, as PurrGIApply would read them), its linear
+// depth and normal, from the depth normals prepass (normal + smoothness). The lighting interpolates them (PurrGIScreen in
+// PurrGIScreen.hlsl) and looks the probes up itself where they do not match (edges, thin parts).
+#pragma kernel PurrGIScreenResolve
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Packing.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/EntityLighting.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/ImageBasedLighting.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/CommonMaterial.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/BSDF.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrGI.hlsl"
+
+Texture2D<float> _PurrGIScreenDepth;          // the camera's device depth
+Texture2D<float4> _PurrGIScreenNormals;       // the depth normals prepass: xyz world normal, w smoothness
+RWTexture2D<float4> _PurrGIScreenDiffuseRW;   // rgb: irradiance / PI, a: linear depth (0: no GI there)
+RWTexture2D<float4> _PurrGIScreenReflRW;      // rgb: rough reflection radiance, a: 1 = valid
+RWTexture2D<float2> _PurrGIScreenNormalRW;    // octahedral normal, 0..1
+float4 _PurrGIScreenSize;                     // xy: full-resolution size, zw: half-resolution size
+float4x4 _PurrGIScreenInvViewProj;            // the camera's (GPU, into a texture)
+float4 _PurrGIScreenCamera;                   // xyz: camera position
+float4 _PurrGIScreenViewZ;                    // the view matrix's z row: linear depth = -dot(row, float4(p, 1))
+
+[numthreads(8, 8, 1)]
+void PurrGIScreenResolve(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_PurrGIScreenSize.zw))
+        return;
+    uint2 p = min(id.xy * 2, (uint2)_PurrGIScreenSize.xy - 1);
+    float depth = _PurrGIScreenDepth.Load(int3(p, 0));
+    float4 diffuseOut = 0.0, reflOut = 0.0;
+    float2 normalOut = 0.5;
+    if (depth != UNITY_RAW_FAR_CLIP_VALUE)
+    {
+        float2 uv = ((float2)p + 0.5) / _PurrGIScreenSize.xy;
+        float3 positionWS = ComputeWorldSpacePosition(uv, depth, _PurrGIScreenInvViewProj);
+        float4 normalData = _PurrGIScreenNormals.Load(int3(p, 0));
+        float3 n = normalize(normalData.xyz);
+        float3 V = normalize(_PurrGIScreenCamera.xyz - positionWS);
+        float linearDepth = -dot(_PurrGIScreenViewZ, float4(positionWS, 1.0));
+        float3 diffuse;
+        if (PurrGIIrradiance(positionWS, n, V, diffuse))
+        {
+            diffuseOut = float4(diffuse, linearDepth);
+            if (_PurrGIReflect.x > 0.5)
+            {
+                // PurrGIApply's rough reflection: the dominant direction, back towards R when rough
+                float perceptualRoughness = 1.0 - normalData.w;
+                float3 R = reflect(-V, n);
+                float3 dominant = GetSpecularDominantDir(n, R, perceptualRoughness, ClampNdotV(dot(n, V)));
+                float roughness = PerceptualRoughnessToRoughness(perceptualRoughness);
+                dominant = normalize(lerp(dominant, R, saturate(smoothstep(0.0, 1.0, roughness * roughness))));
+                float3 refl;
+                if (PurrGIIrradiance(positionWS, dominant, V, refl))
+                    reflOut = float4(refl, 1.0);
+            }
+        }
+        normalOut = PackNormalOctQuadEncode(n) * 0.5 + 0.5;
+    }
+    _PurrGIScreenDiffuseRW[id.xy] = diffuseOut;
+    _PurrGIScreenReflRW[id.xy] = reflOut;
+    _PurrGIScreenNormalRW[id.xy] = normalOut;
+}

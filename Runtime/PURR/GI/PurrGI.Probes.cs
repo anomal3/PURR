@@ -104,6 +104,12 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>The probes were updated for this frame and the lighting looks them up (the screen probes need them).</summary>
         public static bool LookupActive { get; private set; }
 
+        /// <summary>Runtime switch of the half-resolution lookup in addition to the render feature GI Half Resolution (tests, A/B).</summary>
+        public static bool halfResolutionEnabled = true;
+
+        /// <summary>Diagnostics: half-resolution resolves dispatched since the start.</summary>
+        public static int HalfResolutionDispatches { get; internal set; }
+
         static void SetLookupOff()
         {
             LookupActive = false;
@@ -391,6 +397,9 @@ namespace UnityEngine.Rendering.Universal
             cmd.SetGlobalTexture(Ids.Distance, s_Distance);
             cmd.SetGlobalVector(Ids.Params, new Vector4(1f, cascades, s.normalBias, s.viewBias));
             cmd.SetGlobalVector(Ids.Reflect, new Vector4(s.reflections ? 1f : 0f, 0f, 0f, 0f));
+            s_LookupIrradiance = present ? s_Present : s_Irradiance;
+            s_LookupParams = new Vector4(1f, cascades, s.normalBias, s.viewBias);
+            s_LookupReflect = new Vector4(s.reflections ? 1f : 0f, 0f, 0f, 0f);
             LookupActive = true;
             LastUpdateMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             return true;
@@ -478,6 +487,30 @@ namespace UnityEngine.Rendering.Universal
             cmd.SetComputeVectorArrayParam(s_RayShader, Ids.Scroll, s_ScrollData);
             cmd.SetComputeVectorParam(s_RayShader, Ids.Params, new Vector4(1f, cascades, Probes.normalBias, Probes.viewBias));
             cmd.SetComputeVectorParam(s_RayShader, Ids.Atlas, new Vector4(1f / s_Irradiance.width, 1f / s_Irradiance.height, 1f / s_Distance.width, 1f / s_Distance.height));
+            s_LookupGrid = new Vector4(g.x, g.y, g.z, perCascade);
+            s_LookupAtlas = new Vector4(1f / s_Irradiance.width, 1f / s_Irradiance.height, 1f / s_Distance.width, 1f / s_Distance.height);
+        }
+
+        // the lookup's state of this frame for other compute shaders (PurrGIIrradiance in a kernel: global vector arrays do
+        // not reach compute shaders - the cascades would read zeros)
+        static Texture s_LookupIrradiance;
+        static Vector4 s_LookupParams, s_LookupGrid, s_LookupAtlas, s_LookupReflect;
+
+        /// <summary>Binds PURR GI's probe lookup (PurrGIIrradiance) to a compute kernel; false while the lookup is off.</summary>
+        internal static bool BindLookup(CommandBuffer cmd, ComputeShader cs, int kernel)
+        {
+            if (!LookupActive || s_LookupIrradiance == null || s_Distance == null)
+                return false;
+            cmd.SetComputeVectorParam(cs, Ids.Params, s_LookupParams);
+            cmd.SetComputeVectorParam(cs, Ids.Reflect, s_LookupReflect);
+            cmd.SetComputeVectorParam(cs, Ids.Center, s_Center);
+            cmd.SetComputeVectorParam(cs, Ids.Grid, s_LookupGrid);
+            cmd.SetComputeVectorParam(cs, Ids.Atlas, s_LookupAtlas);
+            cmd.SetComputeVectorArrayParam(cs, Ids.Cascade, s_CascadeData);
+            cmd.SetComputeVectorArrayParam(cs, Ids.Scroll, s_ScrollData);
+            cmd.SetComputeTextureParam(cs, kernel, Ids.Irradiance, s_LookupIrradiance);
+            cmd.SetComputeTextureParam(cs, kernel, Ids.Distance, s_Distance);
+            return true;
         }
     }
 }

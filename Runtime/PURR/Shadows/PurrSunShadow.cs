@@ -64,6 +64,8 @@ namespace UnityEngine.Rendering.Universal
         static PurrReflectionsTransparentPass s_ReflectionsTransparentPass;
         static PurrReflectionsHistoryPass s_ReflectionsHistoryPass;
         static PurrFogPass s_FogPass;
+        static PurrGIScreenPass s_GIScreenPass;
+        static ComputeShader s_GIScreenShader;
         static Material s_FogMaterial;
         static int s_PruneFrame;
 
@@ -78,6 +80,25 @@ namespace UnityEngine.Rendering.Universal
             AddHbaoPass(universal, ref renderingData);
             AddReflectionPasses(universal, ref renderingData);
             AddFogPass(universal, ref renderingData);
+            AddGIScreenPass(universal, ref renderingData);
+        }
+
+        // PURR GI at half resolution for the forward opaque lighting (deferred: the lighting keeps its per-pixel lookup)
+        static void AddGIScreenPass(UniversalRenderer renderer, ref RenderingData renderingData)
+        {
+            var type = renderingData.cameraData.cameraType;
+            if (!PurrRenderFeatures.Current.giHalfResolution || !PurrGI.halfResolutionEnabled || !PurrGI.LookupActive || renderer.usesDeferredLighting ||
+                !SystemInfo.supportsComputeShaders || (type != CameraType.Game && type != CameraType.SceneView))
+                return;
+            if (s_GIScreenShader == null)
+            {
+                s_GIScreenShader = Resources.Load<ComputeShader>("PurrGI/PurrGIScreen");
+                if (s_GIScreenShader == null)
+                    return;
+            }
+            s_GIScreenPass ??= new PurrGIScreenPass();
+            s_GIScreenPass.Setup(s_GIScreenShader);
+            renderer.EnqueuePass(s_GIScreenPass);
         }
 
         // PURR Fog: HDRP's fog over the opaque objects and the sky, where a volume enables it
@@ -219,6 +240,8 @@ namespace UnityEngine.Rendering.Universal
             CoreUtils.Destroy(s_FogMaterial);
             s_FogMaterial = null;
             s_FogPass = null;
+            s_GIScreenPass = null;
+            s_GIScreenShader = null;
             PurrReflectionsSystem.Cleanup();
         }
     }

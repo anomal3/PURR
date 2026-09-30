@@ -7,6 +7,7 @@
 // PURR: exposure (ambient and reflections pre-exposed below)
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrExposure.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrGI.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrGIScreen.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrReflections.hlsl"
 
 #define AMBIENT_PROBE_BUFFER 0
@@ -517,7 +518,19 @@ void PurrGIApply(float3 positionWS, float3 normalWS, float3 viewDirectionWS, flo
                  inout float3 indirectSpecular)
 {
     float3 irradiance;
-    if (!PurrGIIrradiance(positionWS, normalWS, viewDirectionWS, irradiance))
+    bool found = false;
+    float3 screenReflection = 0.0;
+    bool screenReflectionValid = false;
+#if !defined(_SURFACE_TYPE_TRANSPARENT)
+    // opaque pixels: the half-resolution resolve where it matches the pixel (PurrGIScreenPass), else the probes; the pixel
+    // from the position (the inverse of the resolve's reconstruction: full-screen resolves such as VGeo's pass their own
+    // screen coordinates)
+    uint2 positionSS = (uint2)(ComputeNormalizedDeviceCoordinates(positionWS, UNITY_MATRIX_VP) * _ScaledScreenParams.xy);
+    found = PurrGIScreen(positionSS, -TransformWorldToView(positionWS).z, normalWS, irradiance, screenReflection, screenReflectionValid);
+#endif
+    if (!found)
+        found = PurrGIIrradiance(positionWS, normalWS, viewDirectionWS, irradiance);
+    if (!found)
         return;
     indirectDiffuse = irradiance;
     if (_PurrGIReflect.x > 0.5)
@@ -526,8 +539,8 @@ void PurrGIApply(float3 positionWS, float3 normalWS, float3 viewDirectionWS, flo
         float3 dominant = GetSpecularDominantDir(normalWS, R, perceptualRoughness, ClampNdotV(dot(normalWS, viewDirectionWS)));
         float roughness = PerceptualRoughnessToRoughness(perceptualRoughness);
         dominant = normalize(lerp(dominant, R, saturate(smoothstep(0.0, 1.0, roughness * roughness))));
-        float3 reflection;
-        if (PurrGIIrradiance(positionWS, dominant, viewDirectionWS, reflection))
+        float3 reflection = screenReflection;
+        if (screenReflectionValid || PurrGIIrradiance(positionWS, dominant, viewDirectionWS, reflection))
         {
             // smooth surfaces keep the sharp sky reflection, dimmed by how much of the sky the probes see around it
             // (their radiance against the ambient probe's); rough ones take the probes' radiance

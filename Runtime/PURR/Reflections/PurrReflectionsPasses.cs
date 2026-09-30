@@ -332,6 +332,9 @@ namespace UnityEngine.Rendering.Universal
             cmd.SetComputeMatrixParam(cs, Ids.InvViewProj, d.invViewProj);
             cmd.SetComputeMatrixParam(cs, Ids.PrevViewProj, d.prevViewProj);
             cmd.SetComputeIntParam(cs, Ids.Debug, d.debug);
+            // PURR GI at the hits: the lookup's cascade arrays bound explicitly (global vector arrays do not reach compute
+            // shaders - the hits' indirect light read zeros: reflected shade was lit by the sun and lights only)
+            PurrGI.BindLookup(cmd, cs, k);
             cmd.DispatchCompute(cs, k, (d.width + 7) / 8, (d.height + 7) / 8, 1);
         }
     }
@@ -377,6 +380,7 @@ namespace UnityEngine.Rendering.Universal
                     var cmd = CommandBufferHelpers.GetNativeCommandBuffer(ctx.cmd);
                     cmd.SetGlobalVector(PurrReflectionsSystem.Ids.SpecularAA, d.specularAA);
                     cmd.SetGlobalVector(PurrReflectionsSystem.Ids.ReflParams, d.reflParams);
+                    PurrGIScreenPass.SetOff(cmd); // PURR GI at half resolution: on where its pass runs for the camera
                 });
             }
         }

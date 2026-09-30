@@ -254,6 +254,30 @@ Frame 510 of the café track at the HDRP track's EV (sRGB means): sunlit street 
 122 - the same), street shade 22.7 / 23.7 / 28.6 -> 26.8 / 28.0 / 32.5 with the haze (the HDRP fork 36.8 / 39.3 / 45.2):
 the remaining 0.5 EV of the shade is the indirect light (next: PURR GI against PHRR GI at a street point).
 
+## U12 — the opaque pass: overdraw, PURR GI at half resolution (2026-09-30)
+
+After the lamps' shadow cache the café still ran at 52-64 fps (the HDRP fork 75-92). The Vespa shot at 1080p: GPU
+18.4 ms, of it URP's forward opaque pass 9.7 ms - 7 ms of them PURR GI (9.6 -> 2.6 ms with PURR GI off).
+
+* **Overdraw, not the lookup**: the renderer (Forward+) had depth priming off - the opaque pass shaded every overdrawn
+  fragment in full, PURR GI's probe lookup (2 x 8 probes in up to two cascades, diffuse and the rough reflection) and the
+  lights included, although the depth normals prepass (HBAO, PURR Reflections) had the final depth already. **Depth
+  Priming Mode Forced** on the renderer (ZTest Equal against the prepass): the opaque pass 10.35 -> 3.57 ms, the frame
+  19.4 -> 12.5 ms; frames identical (street and Vespa: mean difference 0.37 / 255, no holes, VGeo included). A URP
+  renderer setting: UNaniteUnity's PURR renderer and its project setup set it (PURR's documentation recommends it).
+* **PURR GI at half resolution** (`Runtime/PURR/GI/PurrGIScreenPass.cs`, `PurrGIScreen.compute`, `PurrGIScreen.hlsl`; the
+  HDRP fork's PhrrGIScreen): the lookup once per 2 x 2 pixels after the prepass, interpolated by depth and normal in
+  `PurrGIApply` (opaque pixels; the pixel from the world position, as full-screen resolves such as VGeo's pass their own
+  screen coordinates). With depth priming it saves ~0.1 ms at 1080p: off by default as in the HDRP fork (render feature
+  GI Half Resolution, experimental; `PurrGI.halfResolutionEnabled` for A/B).
+* **Global vector arrays do not reach compute shaders**: PURR GI's lookup (PurrGIIrradiance) reads the cascades and scroll
+  offsets from arrays - in a kernel they were zeros. `PurrGI.BindLookup` binds the lookup's state to a kernel; the
+  half-resolution resolve and **PURR Reflections' hits** use it (their indirect light was missing: reflected shade was lit
+  by the sun and the lamps only). (Global textures and vectors do reach compute shaders.)
+* The café's real-time frame rates (1080p, RTX 3060, median per shot): streets 70, Vespa 72, fly-in 69, rack 71 fps (after
+  the shadow cache 59 / 52 / 62 / 64, before it 40 / 37 / 42 / 43; the HDRP fork 92 / 89 / 80 / 75). The CPU's frame
+  (~14 ms) is now above the GPU's (~13 ms).
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -310,3 +334,6 @@ the remaining 0.5 EV of the shade is the indirect light (next: PURR GI against P
   2-3 x fewer sparkles than URP's TAA in the café's clips; STP at 100 % measured (sharper, sparkles more).
 * 2026-09-30: U11 - PURR Fog (HDRP's fog without volumetrics); the café's street haze as on the HDRP fork; the sunlit
   street now matches the HDRP fork's frame, the shade is 0.5 EV darker (GI).
+* 2026-09-30: U12 - depth priming (the opaque pass shaded overdraw with PURR GI: 7 ms), PURR GI at half resolution (off
+  by default), PurrGI.BindLookup (compute kernels read the lookup's arrays as zeros: PURR Reflections' hits had no GI);
+  the café 70 / 72 / 69 / 71 fps.
