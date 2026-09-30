@@ -63,6 +63,8 @@ namespace UnityEngine.Rendering.Universal
         static PurrReflectionsOpaquePass s_ReflectionsPass;
         static PurrReflectionsTransparentPass s_ReflectionsTransparentPass;
         static PurrReflectionsHistoryPass s_ReflectionsHistoryPass;
+        static PurrFogPass s_FogPass;
+        static Material s_FogMaterial;
         static int s_PruneFrame;
 
         internal static void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
@@ -75,6 +77,27 @@ namespace UnityEngine.Rendering.Universal
             AddSunShadowPasses(universal, ref renderingData);
             AddHbaoPass(universal, ref renderingData);
             AddReflectionPasses(universal, ref renderingData);
+            AddFogPass(universal, ref renderingData);
+        }
+
+        // PURR Fog: HDRP's fog over the opaque objects and the sky, where a volume enables it
+        static void AddFogPass(UniversalRenderer renderer, ref RenderingData renderingData)
+        {
+            if (!PurrRenderFeatures.Current.fog)
+                return;
+            var settings = VolumeManager.instance.stack.GetComponent<PurrFog>();
+            if (settings == null || !settings.IsActive() || renderingData.cameraData.cameraType == CameraType.Preview)
+                return;
+            if (s_FogMaterial == null)
+            {
+                var shader = Resources.Load<Shader>("PurrFog");
+                if (shader == null || !shader.isSupported)
+                    return;
+                s_FogMaterial = CoreUtils.CreateEngineMaterial(shader);
+            }
+            s_FogPass ??= new PurrFogPass();
+            s_FogPass.Setup(s_FogMaterial, settings);
+            renderer.EnqueuePass(s_FogPass);
         }
 
         // every camera: PURR Anti-Flicker's specular antialiasing for it, PURR Reflections off until its passes run
@@ -193,6 +216,9 @@ namespace UnityEngine.Rendering.Universal
             s_ReflectionsPass = null;
             s_ReflectionsTransparentPass = null;
             s_ReflectionsHistoryPass = null;
+            CoreUtils.Destroy(s_FogMaterial);
+            s_FogMaterial = null;
+            s_FogPass = null;
             PurrReflectionsSystem.Cleanup();
         }
     }

@@ -4,8 +4,7 @@
   normals, material types, coat, specular occlusion modes, refraction, geometric specular AA); Shader Graph: a PURR
   Lit target (HDRP-style master stack) or URP's Lit target with the same outputs.
 * Detail normal in the DepthNormals pass (SSAO's normals): URP's DepthNormals pass is reused without the detail map.
-* The HDRP fork's features still to port (U5 in `Milestones.md`): screen probes, fog (the street's haze: URP has no
-  volumetric / height fog). Done: sun clipmap, contact shadows, HBAO, cinematic depth of field, reflections (U7),
+* The HDRP fork's features still to port (U5 in `Milestones.md`): screen probes. Fog: U11 (without volumetrics). Done: sun clipmap, contact shadows, HBAO, cinematic depth of field, reflections (U7),
   anti-flicker (U7; TAA's temporal anti-flicker in U10, PURR TAA).
 * PURR Reflections: deferred / Deferred+ (the GBuffer holds normal + smoothness: trace after it, apply in the deferred
   lighting's GI); glossy reflections (the HDRP fork's P4 step 3: stochastic rays + a denoiser - now one mirror ray,
@@ -26,9 +25,10 @@
   radiance on PURR GI's rays (URP's default reflection cubemap and its mips against HDRP's sky cubemap), HDRP Lit's
   Disney diffuse against URP's Lambert, HDRP's multi-bounce / specular occlusion from AO. Needs an HDRP reference render
   of the same pose with GI off (the HDRP branch of UNaniteUnity or a copy of the HDRP fork's project).
-* The street's shade after PURR Sky (U8) is still ~0.8 EV darker than the HDRP fork's at the same frame (frame 510: 18 /
-  19 / 23 against 37 / 39 / 45; the path tracer brighter still): suspects - the HDRP fork's haze (fog in-scatter, PURR has
-  no fog), PURR GI against PHRR GI on the same scene (probe irradiance at a street point, both forks), the exposure gap.
+* The street's shade after PURR Sky (U8) and PURR Fog (U11) is ~0.5 EV darker than the HDRP fork's at the same frame (frame
+  510: 27 / 28 / 33 against 37 / 39 / 45; the sunlit street matches): PURR GI against PHRR GI on the same scene (probe
+  irradiance at a street point, both forks). PURR Fog: transparent objects are not fogged (HDRP fogs them in their
+  shader); volumetric fog (HDRP's VBuffer) not ported.
 * PURR Sky: the ambient probe is still Unity's (RenderSettings.ambientProbe - baked in a player build like the default
   reflection was); HDRP projects it from its sky cubemap (SH from PURR Sky's capture).
 * Bistro in VR (later, a package of its own): the teleport floor is one plane at the street's 0.37 m - the café's floor is

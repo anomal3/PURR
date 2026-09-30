@@ -103,6 +103,10 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("HDRP's temporal antialiasing for cameras whose anti-aliasing is Temporal Anti-aliasing (not STP): anti-flicker (flickering sub-pixel highlights and thin geometry keep their history), history sharpening, speed rejection, a Blackman-Harris filter of the jittered samples and HDRP's sharpening - settings in the PURR/Temporal Anti-aliasing volume component (defaults: HDRP's). The camera's TAA settings keep the jitter scale and mip bias. Off: URP's TAA (the camera's quality preset).")]
         bool m_TemporalAA = true;
 
+        [SerializeField, InspectorName("PURR Fog")]
+        [Tooltip("HDRP's fog without volumetrics where a volume enables PURR Fog: exponential height fog lit by the sky's colour in the view direction (or a constant colour), over the opaque objects and the sky before the transparent ones. Off: no fog, whatever the volumes say.")]
+        bool m_Fog = true;
+
         #endregion
 
         #region Data Accessors
@@ -145,6 +149,9 @@ namespace UnityEngine.Rendering.Universal
 
         /// <summary>HDRP's temporal antialiasing (PURR TAA) for cameras using TAA.</summary>
         public bool temporalAA { get => m_TemporalAA; set => this.SetValueAndNotify(ref m_TemporalAA, value); }
+
+        /// <summary>PURR Fog where a volume enables it.</summary>
+        public bool fog { get => m_Fog; set => this.SetValueAndNotify(ref m_Fog, value); }
 
         #endregion
 

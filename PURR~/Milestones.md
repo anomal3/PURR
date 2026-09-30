@@ -238,6 +238,22 @@ explain) - fly-in / rack focus / Vespa / street:
   (0.5): URP runs TAA after depth of field, where HDRP's sharpening multiplied the street's sparkle; anti-flicker 1 trails
   in the rack focus.
 
+## U11 — fog: PURR Fog (2026-09-30, the street's haze of the HDRP fork)
+
+The HDRP fork's Bistro has HDRP's fog without volumetrics (the café look: mean free path 1800 m, 60 m high, the sky's
+colour); PURR had none. **PURR Fog** (`Runtime/PURR/Fog`, `Hidden/PURR/Fog`): HDRP's distant fog - Core's
+`OpticalDepthHeightFog` along the view ray (homogeneous below Base Height, 0.1 % density at Maximum Height), in-scattered
+light = the GGX-filtered sky cubemap (PURR Sky) in the view direction at a mip that sharpens with the distance (Uncharted
+4's mip sky fog) or a constant colour, pre-exposed with PURR's exposure; one full-screen pass blended over the opaque
+objects and the sky before the transparent ones (HDRP's opaque fog pass; transparent objects are not fogged themselves).
+Settings: PURR Fog in the PURR render features (on); volume component PURR/Fog with HDRP's parameters and defaults (off
+until a volume enables it). The café look (UNaniteUnity, PURR) adds a global haze volume (1800 m, 60 m) and no haze in
+the café, as on HDRP.
+
+Frame 510 of the café track at the HDRP track's EV (sRGB means): sunlit street 160 / 142 / 119 (the HDRP fork 159 / 144 /
+122 - the same), street shade 22.7 / 23.7 / 28.6 -> 26.8 / 28.0 / 32.5 with the haze (the HDRP fork 36.8 / 39.3 / 45.2):
+the remaining 0.5 EV of the shade is the indirect light (next: PURR GI against PHRR GI at a street point).
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -292,3 +308,5 @@ explain) - fly-in / rack focus / Vespa / street:
   place; the café 59 / 52 / 62 / 64 fps (was 40 / 37 / 42 / 43).
 * 2026-09-30: U10 - PURR TAA (HDRP's temporal antialiasing on URP: anti-flicker, history sharpening, speed rejection);
   2-3 x fewer sparkles than URP's TAA in the café's clips; STP at 100 % measured (sharper, sparkles more).
+* 2026-09-30: U11 - PURR Fog (HDRP's fog without volumetrics); the café's street haze as on the HDRP fork; the sunlit
+  street now matches the HDRP fork's frame, the shade is 0.5 EV darker (GI).
