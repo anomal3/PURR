@@ -60,6 +60,14 @@ namespace UnityEngine.Rendering.Universal
         [Range(0f, 1f)]
         float m_SunShadowLevelBlend = 0.35f;
 
+        [SerializeField, InspectorName("PURR HBAO")]
+        [Tooltip("Horizon-based ambient occlusion where a volume enables PURR HBAO, in the slot of URP's SSAO (the renderer's Screen Space Ambient Occlusion feature steps aside for those cameras).")]
+        bool m_Hbao = true;
+
+        [SerializeField, InspectorName("HBAO Quality")]
+        [Tooltip("Quality of PURR HBAO for volumes whose quality is Project: Low 2 directions x 4 steps at half resolution, Medium 3 x 5, High 4 x 6, Ultra 4 x 6 at full resolution (sharper contact occlusion), Cinematic 8 x 12 at full resolution (shots and stills).")]
+        PurrQuality m_HbaoQuality = PurrQuality.High;
+
         [SerializeField, InspectorName("Sun Angular Diameter")]
         [Tooltip("Angular diameter of the sun (degrees) for contact-hardening penumbrae of the sun clipmap (HDRP's directional light angular diameter; URP's lights have none). 0: hard shadows.")]
         [Range(0f, 5f)]
@@ -77,6 +85,12 @@ namespace UnityEngine.Rendering.Universal
 
         /// <summary>Smooth steps between the sun clipmap's levels (fraction of a level).</summary>
         public float sunShadowLevelBlend { get => m_SunShadowLevelBlend; set => this.SetValueAndNotify(ref m_SunShadowLevelBlend, Mathf.Clamp01(value)); }
+
+        /// <summary>PURR HBAO where a volume enables it.</summary>
+        public bool hbao { get => m_Hbao; set => this.SetValueAndNotify(ref m_Hbao, value); }
+
+        /// <summary>Quality of PURR HBAO for volumes whose quality is Project.</summary>
+        public PurrQuality hbaoQuality { get => m_HbaoQuality; set => this.SetValueAndNotify(ref m_HbaoQuality, value); }
 
         /// <summary>Angular diameter of the sun (degrees) for contact-hardening penumbrae.</summary>
         public float sunAngularDiameter { get => m_SunAngularDiameter; set => this.SetValueAndNotify(ref m_SunAngularDiameter, Mathf.Clamp(value, 0f, 5f)); }

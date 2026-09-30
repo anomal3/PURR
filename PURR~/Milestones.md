@@ -114,8 +114,10 @@ café front and the plants stayed brighter.
    HDRP's composite; range = the camera's shadow distance; the sun's angular diameter from the PURR settings (URP's
    lights have none); Clipmap mode draws nothing into URP's cascades.
 3. **PURR Contact Shadows** (done): volume component with HDRP's parameters, HDRP's ray march on URP's depth texture.
-4. **PURR HBAO** (next): the HDRP fork's HBAO in the slot of URP's SSAO (`_ScreenSpaceOcclusionTexture`, the same
-   keyword), with its own bilateral blur and temporal accumulation.
+4. **PURR HBAO** (done): the HDRP fork's HBAO (the same horizon search, parameters and quality presets) in the slot of
+   URP's SSAO (`_ScreenSpaceOcclusionTexture`, `_SCREEN_SPACE_OCCLUSION`, `_AmbientOcclusionParam`; URP's SSAO feature
+   steps aside), filtered by PURR: bilateral blur, temporal accumulation reprojected with the camera, depth-aware
+   upsample from half resolution. The Bistro's shade: plants and recesses darken as in the HDRP fork (-0.1 .. -0.35 EV).
 5. Then screen probes (small-scale GI occlusion) - the shaded areas under awnings.
 
 Risks: the resolve rebuilds normals from depth (thin geometry at silhouettes may take a wrong neighbour); MSAA cameras
@@ -155,3 +157,5 @@ keep URP's own path; Forward+ without other depth users now pays a depth prepass
 * 2026-09-30: UNaniteUnity (the main project) moves to PURR on its branch `purr`: URP from the registry and the HDRP
   fork replaced by this package (`file:../../PURR`); HDRP-only content (the Enemies demo's code, the quarry sample)
   excluded from compilation until ported.
+* 2026-09-30: U5a step 4 - PURR HBAO. Like-for-like stills (the HDRP fork's grading and vignette in PURR's volume): the
+  remaining gap is a general +0.45 EV (sunlight too), not the shadows - TODO (calibration).

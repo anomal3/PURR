@@ -165,6 +165,9 @@ namespace UnityEngine.Rendering.Universal
         /// <inheritdoc/>
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
         {
+            if (PurrPasses.HbaoReplacesSsao(ref renderingData))
+                return; // PURR: PURR HBAO takes URP's SSAO slot for this camera
+
             if (UniversalRenderer.IsOffscreenDepthTexture(ref renderingData.cameraData))
                 return;
 

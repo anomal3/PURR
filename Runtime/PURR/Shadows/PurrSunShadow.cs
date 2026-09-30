@@ -57,6 +57,8 @@ namespace UnityEngine.Rendering.Universal
         static PurrSunShadowPass s_SunShadowPass;
         static PurrSunShadowPostPass s_SunShadowPostPass;
         static Material s_SunShadowMaterial;
+        static PurrHbaoPass s_HbaoPass;
+        static ComputeShader s_HbaoShader;
 
         internal static void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
         {
@@ -65,6 +67,40 @@ namespace UnityEngine.Rendering.Universal
             if (UniversalRenderer.IsOffscreenDepthTexture(ref renderingData.cameraData))
                 return;
             AddSunShadowPasses(universal, ref renderingData);
+            AddHbaoPass(universal, ref renderingData);
+        }
+
+        // PURR HBAO's settings for the camera being set up (its volume stack), or null where it does not run
+        static PurrHbao HbaoSettings(ref RenderingData renderingData)
+        {
+            var camera = renderingData.cameraData.camera;
+            if (!PurrRenderFeatures.Current.hbao || camera.cameraType == CameraType.Preview || renderingData.cameraData.renderType != CameraRenderType.Base)
+                return null;
+            var hbao = VolumeManager.instance.stack?.GetComponent<PurrHbao>();
+            return hbao != null && hbao.enable.value && hbao.intensity.value > 0f && !camera.orthographic ? hbao : null;
+        }
+
+        /// <summary>URP's SSAO feature steps aside for the cameras PURR HBAO runs for (ScreenSpaceAmbientOcclusion.AddRenderPasses).</summary>
+        internal static bool HbaoReplacesSsao(ref RenderingData renderingData) =>
+            !UniversalRenderer.IsOffscreenDepthTexture(ref renderingData.cameraData) && HbaoSettings(ref renderingData) != null;
+
+        static void AddHbaoPass(UniversalRenderer renderer, ref RenderingData renderingData)
+        {
+            var settings = HbaoSettings(ref renderingData);
+            if (settings == null || !SystemInfo.supportsComputeShaders)
+                return;
+            if (s_HbaoShader == null)
+            {
+                s_HbaoShader = Resources.Load<ComputeShader>("PurrHbao");
+                if (s_HbaoShader == null)
+                    return;
+            }
+            s_HbaoPass ??= new PurrHbaoPass();
+            s_HbaoPass.Setup(s_HbaoShader, settings);
+            s_HbaoPass.renderPassEvent = renderer.usesDeferredLighting
+                ? RenderPassEvent.AfterRenderingGbuffer + 1
+                : RenderPassEvent.AfterRenderingPrePasses + 2;
+            renderer.EnqueuePass(s_HbaoPass);
         }
 
         static void AddSunShadowPasses(UniversalRenderer renderer, ref RenderingData renderingData)
@@ -107,6 +143,9 @@ namespace UnityEngine.Rendering.Universal
             s_SunShadowMaterial = null;
             s_SunShadowPass = null;
             s_SunShadowPostPass = null;
+            s_HbaoPass = null;
+            s_HbaoShader = null;
+            PurrHbaoPass.Cleanup();
         }
     }
 
