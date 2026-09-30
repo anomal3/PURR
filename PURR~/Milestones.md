@@ -321,6 +321,45 @@ without culling, and culling skinned clusters is brittle").
   for URP's precomputed velocity (TAA / motion blur). The compact data bakes in Edit Mode (Play Mode may not read meshes
   without Read/Write). First run: the Starter Assets robot (33 153 vertices, 68 bones) skins and draws.
 
+## U14 - lines on walls in the shade, defocused glints, the desert's colour, skinning measured (2026-10-01)
+
+User feedback on the café v4 and desert videos: bright lines on walls in the shade ("sun glints"), glints of an out-of-focus
+bucket rim flickering, the desert looking like a drought next to the HDRP fork's yellower, more saturated light; then the
+kerb and the cornices still lit after the first fix; finish skinning, CPU / GPU time and FPS, GI in the shade, a 2 x 2
+comparison of URP and PURR with and without VGeo; own icons for PURR's components.
+
+* **Back Face Shadowing** (render feature, 0.1): geometry facing away from a light is in its own shadow whatever its normal
+  map says (UniversalFragmentPBR, main and additional lights, the tangent frame's vertex normal). The Bistro's facades facing
+  away from the sun lit the upper lips of their normal-mapped joints: a shadow map holds no occluder for a surface's own
+  back face. Proven by the sun at 0.001 x for one frame (the lines vanished, GI unchanged).
+* **Kerbs, cornices, sills** in the same shade (real geometry facing the sun): the sun clipmap's normal offset (1 texel,
+  3 cm at 40 m) stepped over the only occluder, the wall right above them (debug mode 2 without the offset: gone, but the
+  awning self-shadowed). Fixed by **PURR Contact Shadows for the sun** (per light; PurrProjectSetup.SunContactShadows, the
+  Bistro and quarry scenes): the screen-space ray finds the wall; +0.2 ms, the café's glint probe unchanged.
+* **Specular Horizon Occlusion** (render feature, 1): HDRP Lit's GetHorizonOcclusion on the indirect specular.
+* **TAA Before Depth of Field** (render feature, on): HDRP's order for PURR Cinematic depth of field - blurred before TAA,
+  each frame's aliased highlights became flickering bokeh (quarry rack shot: bucket rim sparkles 21 -> 1 per frame; café
+  rack focus 34 -> 0, fly-in blotches lower; the in-focus silhouettes' 1-pixel fringe is the price).
+* **The desert's colour**: HDRP's quarry sky was intensity mode Exposure at 0 EV (physical), not 20 000 lux - PURR's sky was
+  4.2 x too bright, its blue light filled the shade and the exposure dimmed the sunlit sand. PURR/Skybox Physical now also
+  attenuates directional lights through its atmosphere (Attenuate Sun Light: PurrSky.SunTransmittance for URP's light
+  constants, PURR GI and PURR Reflections; HDRP does the same), scatters the light's own colour and has HDRP's aerosols
+  (9 + 1 / Mm). The HDRP fork's camp / ruin frames: sand 129 / 91 / 43 vs PURR 118 / 80 / 37, sky 80 / 95 / 92 vs 76 / 89 / 81.
+* **PURR Skinning** batched: one Burst job for every instance's bones into one buffer, one command buffer in the context,
+  36-byte dynamic vertex stream (snorm16 normal / tangent) with a static uv stream, motion from last frame's bones, packed
+  16-bit atomics for blend shapes. SkinBench (64 robots, 2.1 M vertices): GPU skinning 1.6 -> 0.9 ms; frame 5.1 ms vs
+  SkinnedMeshRenderer 4.8 ms; with 64 blend shapes (16 animated) each 6.5 ms vs 10.3 ms (Unity's blend shapes cost CPU);
+  256 robots 15.5 vs 14.4 ms; images identical; motion vectors verified (TAA's motion copy: the moving robot's pixels move).
+* **Icons** for PURR's components (Editor/PURR/Icons, PURR~/Tools/make_icons.py, VGeo's style).
+* CPU: in the editor PURR's own rendering costs ~2.5 ms of the main thread (Bistro street); the editor's UI (UIR.DrawChain)
+  8-9 ms and the wait for the GPU dominate - player builds are the place to measure CPU. GPU 13 ms at 1080p (street): the
+  forward opaque pass 4 ms (PURR GI's lookup ~1.9 of it: GI off), sun shadows 1.1-1.3, GI update 0.85, depth normals 0.8,
+  HBAO 0.7, VGeo 1.6. The lookup now shares the probe weights of the diffuse and the rough reflection's irradiance (fewer
+  fetches, no measurable gain: not fetch-bound). GI in the shade: 55 % sky, 45 % bounce at the street's facade; relative to
+  the sunlit ground PURR's shade is 64 % of the HDRP fork's (both far below the path tracer's frames - open).
+* PurrRenderFeatures.stockUrp (tools: every PURR feature off - URP's own passes) for the quarry's 2 x 2 video with and without
+  VGeo (quarry_2x2.py); without VGeo PURR GI stays off: its ray tracing scene rebuilt from the raw meshes hung the GPU.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -383,3 +422,6 @@ without culling, and culling skinned clusters is brittle").
 * 2026-09-30: U13 - fog on transparents and in density between volumes, specular AA of the reflections' smoothness, Light
   Radius Specular, GI decorrelated rays, PURR/Skybox Physical, VGeo terrain resolve on URP (the desert), PURR Skinning
   (compute, compact format); videos PURR_Cafe_v4 and PURR_Desert.
+* 2026-10-01: U14 - back face shadowing, sun contact shadows (kerbs, cornices), horizon occlusion, TAA before depth of field,
+  the physical sky attenuates the sun (the desert's colour as HDRP's), PURR Skinning batched and measured, component icons,
+  stock URP switch; video PURR_Quarry_2x2.

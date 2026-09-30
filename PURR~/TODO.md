@@ -55,3 +55,15 @@
 * PURR/Skybox Physical: multiple scattering from a LUT (Hillaire 2020) instead of the isotropic term, aerial perspective
   for PURR Fog; the terrain's layer tiling shows (a stochastic / detail blend).
 * PURR GI indoors: fewer rays wasted - importance towards openings / lamps, or a variance-guided hysteresis.
+
+## After U14
+
+* GI in the shade: PURR's is 64 % of the HDRP fork's relative to the sunlit ground, both far darker than the path tracer's
+  frames - a controlled test (open box, sky only, white albedo) against an analytic result, the RT scene's albedo (mip 3),
+  the Chebyshev weights.
+* The forward pass's GI cost (~1.9 ms at 1080p with GI on) is not in the fetches: occupancy / the VGeo resolve's variant.
+* PURR without VGeo: PURR GI's ray tracing scene rebuilt from thousands of MeshRenderers at once hangs the GPU (TDR) -
+  build it incrementally (the HDRP fork's RTAS warm-up).
+* The sun clipmap's normal offset (debug modes of PurrSunShadows.shader): thin occluders right next to a receiver need
+  contact shadows today; a receiver-plane depth bias could replace part of the offset.
+* Player build FPS (the editor's UI costs 8-9 ms of CPU per frame).

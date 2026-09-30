@@ -24,7 +24,7 @@ Shader "Hidden/PURR/SunShadows"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrSunShadow.hlsl"
         #endif
 
-        float4 _PurrSunShadowParams;      // x: frame index of the filters' noise (0 without TAA)
+        float4 _PurrSunShadowParams;      // x: frame index of the filters' noise (0 without TAA), y: debug mode
         float4 _PurrContactShadowParams0; // x: length (m), y: distance scale factor, z: fade end (m), w: 1 / fade range
         float4 _PurrContactShadowParams1; // x: min distance (m), y: fade-in end (m), z: ray bias, w: thickness
         float4 _PurrContactShadowParams2; // x: samples, y: opacity
@@ -143,11 +143,16 @@ Shader "Hidden/PURR/SunShadows"
             N *= FastSign(dot(N, L)); // HDRP: the bias side of back faces is the light's
             float providerVisibility;
             float noise = InterleavedGradientNoise(input.positionCS.xy, (int)_PurrSunShadowParams.x);
-            if (PurrSunProviderShadow(P, N, noise, providerVisibility))
+            if (_PurrSunShadowParams.y > 1.5)
+                N = 0.0; // debugging (debugMode 2): no normal offset
+            bool providerHit = PurrSunProviderShadow(P, N, noise, providerVisibility);
+            if (providerHit)
             {
                 providerVisibility = LerpWhiteTo(providerVisibility, GetMainLightShadowParams().x); // the light's shadow strength
                 visibility = PurrSunProviderReplaces() ? providerVisibility : min(visibility, providerVisibility);
             }
+            if (_PurrSunShadowParams.y > 0.5 && _PurrSunShadowParams.y < 1.5) // debugging (PurrSunShadow.debugMode 1): 0.5 = no provider page, else its visibility x 0.4
+                return providerHit ? providerVisibility * 0.4 : 0.5;
         #endif
 
         #ifdef PURR_CONTACT_SHADOWS

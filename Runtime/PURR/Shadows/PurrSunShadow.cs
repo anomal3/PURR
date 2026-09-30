@@ -37,6 +37,9 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>Debugging: when set, each resolve is copied into it (the screen-space shadow of the last camera).</summary>
         public static RenderTexture debugCopy;
 
+        /// <summary>Debugging: 1 = the resolve writes the provider's hit mask (0.5: no page) and visibility x 0.4; 2 = the provider without its normal offset.</summary>
+        public static int debugMode;
+
         internal static bool ProviderActive(Camera camera)
         {
             var p = provider;
@@ -330,7 +333,7 @@ namespace UnityEngine.Rendering.Universal
                 data.target = target;
                 data.depth = depth;
                 // frame index of the filters' noise: varies per frame for TAA to average
-                data.parameters = new Vector4(m_Temporal ? Time.frameCount % 64 : 0, 0f, 0f, 0f);
+                data.parameters = new Vector4(m_Temporal ? Time.frameCount % 64 : 0, PurrSunShadow.debugMode, 0f, 0f);
                 if (m_Contact != null)
                 {
                     var c = m_Contact;

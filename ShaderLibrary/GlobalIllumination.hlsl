@@ -528,17 +528,28 @@ void PurrGIApply(float3 positionWS, float3 normalWS, float3 viewDirectionWS, flo
     uint2 positionSS = (uint2)(ComputeNormalizedDeviceCoordinates(positionWS, UNITY_MATRIX_VP) * _ScaledScreenParams.xy);
     found = PurrGIScreen(positionSS, -TransformWorldToView(positionWS).z, normalWS, irradiance, screenReflection, screenReflectionValid);
 #endif
+    bool probeReflect = _PurrGIReflect.x > 0.5;
+    float3 dominant = normalWS;
+    if (probeReflect)
+    {
+        float3 R = reflect(-viewDirectionWS, normalWS);
+        dominant = GetSpecularDominantDir(normalWS, R, perceptualRoughness, ClampNdotV(dot(normalWS, viewDirectionWS)));
+        float roughness = PerceptualRoughnessToRoughness(perceptualRoughness);
+        dominant = normalize(lerp(dominant, R, saturate(smoothstep(0.0, 1.0, roughness * roughness))));
+    }
+    // the diffuse lookup and the reflection's in one (shared probe weights)
+    if (!found && probeReflect)
+    {
+        found = PurrGIIrradianceAndReflection(positionWS, normalWS, viewDirectionWS, dominant, irradiance, screenReflection);
+        screenReflectionValid = found;
+    }
     if (!found)
         found = PurrGIIrradiance(positionWS, normalWS, viewDirectionWS, irradiance);
     if (!found)
         return;
     indirectDiffuse = irradiance;
-    if (_PurrGIReflect.x > 0.5)
+    if (probeReflect)
     {
-        float3 R = reflect(-viewDirectionWS, normalWS);
-        float3 dominant = GetSpecularDominantDir(normalWS, R, perceptualRoughness, ClampNdotV(dot(normalWS, viewDirectionWS)));
-        float roughness = PerceptualRoughnessToRoughness(perceptualRoughness);
-        dominant = normalize(lerp(dominant, R, saturate(smoothstep(0.0, 1.0, roughness * roughness))));
         float3 reflection = screenReflection;
         if (screenReflectionValid || PurrGIIrradiance(positionWS, dominant, viewDirectionWS, reflection))
         {

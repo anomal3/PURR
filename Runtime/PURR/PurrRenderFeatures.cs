@@ -213,8 +213,24 @@ namespace UnityEngine.Rendering.Universal
 
         static readonly PurrRenderFeatures s_Default = new PurrRenderFeatures();
 
+        // every PURR feature off: URP's own passes (comparisons against stock URP)
+        static readonly PurrRenderFeatures s_StockUrp = new PurrRenderFeatures
+        {
+            m_SunShadows = false, m_Hbao = false, m_Reflections = false, m_AntiFlicker = false, m_Sky = false, m_ShadowCache = false,
+            m_TemporalAA = false, m_TaaBeforeDepthOfField = false, m_Fog = false, m_LightRadiusSpecular = false, m_HorizonOcclusion = 0f,
+            m_BackFaceShadowing = 0f, m_Skinning = false, m_GIHalfResolution = false, m_SunAngularDiameter = 0f,
+        };
+
+        /// <summary>
+        /// Tools and comparisons: every PURR render feature reads as off (URP's shadows, SSAO, TAA and reflection probes; no
+        /// PURR fog, sky capture, skinning, shadow cache) whatever the project's settings say - not saved. PURR's volume
+        /// components (GI, exposure, the depth of field's PURR Cinematic mode) are the volumes' to switch.
+        /// </summary>
+        public static bool stockUrp;
+
         /// <summary>The project's PURR render features (defaults when the pipeline's graphics settings have none yet).</summary>
         public static PurrRenderFeatures Current =>
+            stockUrp ? s_StockUrp :
             GraphicsSettings.TryGetRenderPipelineSettings<PurrRenderFeatures>(out var settings) && settings != null ? settings : s_Default;
     }
 }
