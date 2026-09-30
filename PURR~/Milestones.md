@@ -159,3 +159,9 @@ keep URP's own path; Forward+ without other depth users now pays a depth prepass
   excluded from compilation until ported.
 * 2026-09-30: U5a step 4 - PURR HBAO. Like-for-like stills (the HDRP fork's grading and vignette in PURR's volume): the
   remaining gap is a general +0.45 EV (sunlight too), not the shadows - TODO (calibration).
+* 2026-09-30: U6 - the café on PURR. PURR Cinematic depth of field (the HDRP fork's PHRR Cinematic: the Depth Of Field
+  override's mode, lens from the physical camera); the quarry sample's camera rig and the café's tools (CafeLook,
+  CafeCineDirector) run on PURR in UNaniteUnity; PURR Sun Shadows for transparent surfaces and reflection-probe cameras
+  (the provider's clipmap in URP's MainLightShadow where the cascades are used: glasses glowed with sunlight through the
+  roof); Project Settings > Quality > PURR; fixes: post-processing never ran (renderer without post-process resources),
+  PURR GI's volume stack after a pipeline re-creation, VGeo icons, Shader Graphs imported empty.

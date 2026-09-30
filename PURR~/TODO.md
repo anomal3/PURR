@@ -4,11 +4,18 @@
   normals, material types, coat, specular occlusion modes, refraction, geometric specular AA); Shader Graph: a PURR
   Lit target (HDRP-style master stack) or URP's Lit target with the same outputs.
 * Detail normal in the DepthNormals pass (SSAO's normals): URP's DepthNormals pass is reused without the detail map.
-* The HDRP fork's features still to port (U5 in `Milestones.md`): shadows first (sun clipmap, contact shadows, HBAO),
-  screen probes, depth of field, fog, reflections, anti-flicker.
+* The HDRP fork's features still to port (U5 in `Milestones.md`): screen probes, fog (the street's haze: URP has no
+  volumetric / height fog), reflections (SSR; the café has a realtime probe from CafeLook), anti-flicker. Done: sun
+  clipmap, contact shadows, HBAO, cinematic depth of field.
+* VGeo and a pipeline created again: right after the URP asset changes (Tools > PURR > Project Setup > Lamp Shadows)
+  the next Play Mode session drew the sky only (VGeo's geometry missing, blue specks); the session after it was fine.
+  Reproduce and find what VGeo keeps from the old pipeline.
+* URP's additional-light shadows re-render every frame (no cache like the HDRP fork's PHRR shadow cache for static
+  lamps): the café's 4 ceiling lamps = 24 cube faces per frame.
 * PURR GI's lookup runs per pixel at full resolution (the HDRP fork resolves at half resolution): measure, then decide.
-* The café's lamps (CafeLook) in the test project; the café interior's sky leak (PHRR's TODO) applies here too.
-* Brightness calibration against the HDRP fork's café frames (same EV100 multiplier, same fitted ACES, the same grading and
+* Brightness calibration against the HDRP fork's café frames - **first re-measure**: the test project's and UNaniteUnity's
+  renderers had no post-process resources (made by CreateInstance: `postProcessData` null), so URP ran no
+  post-processing at all (no ACES, bloom or grading) in every comparison so far; fixed 2026-09-30. Before that note (same EV100 multiplier, same fitted ACES, the same grading and
   vignette): PURR is +0.4-0.5 EV brighter in sunlight and +0.5-0.9 EV in the shade (with HBAO). Suspects: the sky's
   radiance on PURR GI's rays (URP's default reflection cubemap and its mips against HDRP's sky cubemap), HDRP Lit's
   Disney diffuse against URP's Lambert, HDRP's multi-bounce / specular occlusion from AO. Needs an HDRP reference render
