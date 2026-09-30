@@ -115,3 +115,6 @@ tonemapping, APV, motion blur) unless the HDRP fork's look needs more.
   sharp reflection dimmed by the probes' sky occlusion). Test scene: bounce light, colour bleeding. Needs DX12 (batch
   mode: -force-d3d12). Next: the Bistro with PHRR GI against the HDRP fork; the lookup per pixel at full resolution (the
   HDRP fork resolves at half resolution: cost to measure); screen probes; the café's lamps (CafeLook) in the test project.
+* 2026-09-30: the Bistro on PHRR-URP with PHRR GI (through VGeo, 64 frames per camera pose, the HDRP fork's EV): the
+  orange cast and the lit shadows are gone - facades, awnings and the café's front close to the HDRP fork; the HDRP
+  fork's shadows are still a little deeper in places (screen probes, HBAO / contact shadows not ported yet).
