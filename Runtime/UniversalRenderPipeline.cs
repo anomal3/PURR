@@ -319,6 +319,7 @@ namespace UnityEngine.Rendering.Universal
             PurrPasses.Cleanup(); // PURR
             PurrSky.Release(); // PURR
             PurrShadowCache.Dispose(); // PURR
+            PurrTemporalAA.Cleanup(); // PURR
 
             if (apvIsEnabled)
             {

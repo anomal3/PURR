@@ -48,7 +48,11 @@ namespace UnityEngine.Rendering.Universal
 
             Debug.Assert(motionVectors.IsValid(), "MotionVectors are invalid. TAA requires a motion vector texture.");
 
-            TemporalAA.Render(renderGraph, m_Material, cameraData, sourceTexture, in cameraDepth, in motionVectors, destinationTexture);
+            // PURR: HDRP's temporal antialiasing where the project's PURR TAA is on
+            if (PurrTemporalAA.Active(cameraData))
+                PurrTemporalAA.Render(renderGraph, cameraData, sourceTexture, in cameraDepth, in motionVectors, destinationTexture);
+            else
+                TemporalAA.Render(renderGraph, m_Material, cameraData, sourceTexture, in cameraDepth, in motionVectors, destinationTexture);
 
             resourceData.cameraColor = destinationTexture;
         }

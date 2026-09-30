@@ -99,6 +99,10 @@ namespace UnityEngine.Rendering.Universal
         [Range(1, 120)]
         int m_ShadowCacheStillFrames = 8;
 
+        [SerializeField, InspectorName("PURR TAA")]
+        [Tooltip("HDRP's temporal antialiasing for cameras whose anti-aliasing is Temporal Anti-aliasing (not STP): anti-flicker (flickering sub-pixel highlights and thin geometry keep their history), history sharpening, speed rejection, a Blackman-Harris filter of the jittered samples and HDRP's sharpening - settings in the PURR/Temporal Anti-aliasing volume component (defaults: HDRP's). The camera's TAA settings keep the jitter scale and mip bias. Off: URP's TAA (the camera's quality preset).")]
+        bool m_TemporalAA = true;
+
         #endregion
 
         #region Data Accessors
@@ -138,6 +142,9 @@ namespace UnityEngine.Rendering.Universal
 
         /// <summary>Frames a light must stay unchanged before its shadow maps are cached.</summary>
         public int shadowCacheStillFrames { get => m_ShadowCacheStillFrames; set => this.SetValueAndNotify(ref m_ShadowCacheStillFrames, Mathf.Clamp(value, 1, 120)); }
+
+        /// <summary>HDRP's temporal antialiasing (PURR TAA) for cameras using TAA.</summary>
+        public bool temporalAA { get => m_TemporalAA; set => this.SetValueAndNotify(ref m_TemporalAA, value); }
 
         #endregion
 

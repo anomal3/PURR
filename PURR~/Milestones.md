@@ -207,6 +207,37 @@ atlas rectangle would redraw them all along every moving shot.
 * Fixed on the way (the HDRP fork has it too): a renderer that appears in a cached light's range was only watched from
   the next scan on, never a change - its shadow was missing until something else redrew the light.
 
+## U10 — antialiasing: PURR TAA (2026-09-30, the user: "better antialiasing later?" - put in the plan after the lamps)
+
+Measured with `qglint.py` (the café's clips, the same camera path; sparkles per frame = one-frame spikes motion does not
+explain) - fly-in / rack focus / Vespa / street:
+
+| | fly-in | rack | Vespa | street |
+|---|---|---|---|---|
+| URP TAA (Very High) | 19 | 62 | 39 | 27 |
+| STP at 100 % (URP asset: Upscaling Filter STP, Render Scale 1) | 95 | 12 | 152 | 266 |
+| PURR TAA, HDRP's defaults (sharpen 0.5, anti-flicker 0.5) | 22 | 42 | 31 | 69 |
+| PURR TAA, sharpen 0 | 12 | 42 | 23 | 28 |
+| PURR TAA, anti-flicker 1 | 8 | 270 | 17 | 14 |
+| **PURR TAA, sharpen 0, anti-flicker 0.75 (default)** | **7** | **35** | **19** | **14** |
+| the HDRP fork (U7 era) | 14 | 6 | 6 | 8 |
+
+* **STP** works at 100 % render scale on URP 17 already (a game camera with STP counts as upscaling even at scale 1): sharper
+  than TAA but far more sparkle in the street and at the Vespa - left as the URP asset's option, not the default.
+* **PURR TAA** (`Runtime/PURR/PostProcess/PurrTemporalAA.cs`, `ShaderLibrary/PURR/PurrTemporalAA.hlsl`, `Hidden/PURR/TemporalAA`):
+  HDRP's TAA (the High tier) in the slot of URP's TAA resolve, with URP's jitter, motion vectors and depth: YCoCg in a
+  Reinhard-weighted space, bicubic history with HDRP's history sharpening (optional anti-ringing), Blackman-Harris central
+  filter from URP's jitter, the variance box widened by anti-flicker where the temporal contrast is high (less while
+  moving), HDRP's history-contrast blend and motion-dependent blend factor, speed rejection against last frame's motion
+  length, depth-dilated motion vectors; result, history and motion length written in one pass (MRT, own ping-pong
+  history per camera - URP's TAA blits the history again). 0.22 ms at 1080p (URP's TAA 0.25 ms + its history copy).
+  XR cameras keep URP's TAA.
+* Settings: Project Settings > Graphics > URP > PURR: PURR TAA (on; off = URP's TAA and the camera's preset); volume
+  component PURR/Temporal Anti-aliasing: sharpen strength (0), history sharpening (0.35), anti-flicker (0.75), speed
+  rejection (0), anti-ringing (off), base blend factor (0.875). HDRP's defaults differ in sharpening (0.5) and anti-flicker
+  (0.5): URP runs TAA after depth of field, where HDRP's sharpening multiplied the street's sparkle; anti-flicker 1 trails
+  in the rack focus.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -259,3 +290,5 @@ atlas rectangle would redraw them all along every moving shot.
   the café's interior lifted 0.24 m onto the door's threshold.
 * 2026-09-30: U9 - PURR shadow cache: still lamps keep their shadow maps in a per-camera atlas where every light keeps its
   place; the café 59 / 52 / 62 / 64 fps (was 40 / 37 / 42 / 43).
+* 2026-09-30: U10 - PURR TAA (HDRP's temporal antialiasing on URP: anti-flicker, history sharpening, speed rejection);
+  2-3 x fewer sparkles than URP's TAA in the café's clips; STP at 100 % measured (sharper, sparkles more).

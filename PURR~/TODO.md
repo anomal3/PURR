@@ -6,7 +6,7 @@
 * Detail normal in the DepthNormals pass (SSAO's normals): URP's DepthNormals pass is reused without the detail map.
 * The HDRP fork's features still to port (U5 in `Milestones.md`): screen probes, fog (the street's haze: URP has no
   volumetric / height fog). Done: sun clipmap, contact shadows, HBAO, cinematic depth of field, reflections (U7),
-  anti-flicker (U7; the HDRP fork's temporal anti-flicker - TAA's history strength - has no URP counterpart yet).
+  anti-flicker (U7; TAA's temporal anti-flicker in U10, PURR TAA).
 * PURR Reflections: deferred / Deferred+ (the GBuffer holds normal + smoothness: trace after it, apply in the deferred
   lighting's GI); glossy reflections (the HDRP fork's P4 step 3: stochastic rays + a denoiser - now one mirror ray,
   the history's mips and the albedo mip widen it with roughness); transparent receivers only in PURR/Lit (URP Lit and
@@ -33,7 +33,6 @@
   reflection was); HDRP projects it from its sky cubemap (SH from PURR Sky's capture).
 * Bistro in VR (later, a package of its own): the teleport floor is one plane at the street's 0.37 m - the café's floor is
   0.64 m since the interior was lifted.
-* Antialiasing (the user asked 2026-09-30, planned after the lamps' shadow cache): (1) STP (Unity 6's spatial-temporal
-  post-processing) at 100 % render scale - temporal AA without upscaling, as an option next to URP's TAA; (2) the HDRP
-  fork's TAA controls (history sharpening, anti-flicker = history strength, speed rejection) on URP's TAA. Both as
-  settings (PURR render features / the camera).
+* PURR TAA (U10): the rack focus and the Vespa still sparkle 3-6 x more than in the HDRP fork (35 / 19 against 6 / 6) - the
+  HDRP fork ran TAA before depth of field (and a post-DoF TAA for its physical DoF), URP after it; HDRP's post-sharpen
+  (contrast-adaptive) mode; XR (per-eye histories).
