@@ -422,7 +422,10 @@ namespace UnityEngine.Rendering.Universal
         // per camera while it renders; the probes update before any camera)
         static PurrGlobalIllumination VolumeFor(Camera camera)
         {
-            s_Stack ??= VolumeManager.instance.CreateStack();
+            // a new stack when the pipeline was created again (VolumeManager's Deinitialize disposes every stack: its
+            // parameters are gone and every Update threw, the camera rendered nothing)
+            if (s_Stack == null || !s_Stack.isValid)
+                s_Stack = VolumeManager.instance.CreateStack();
             LayerMask mask = camera.TryGetComponent<UniversalAdditionalCameraData>(out var data) ? data.volumeLayerMask : (LayerMask)1;
             VolumeManager.instance.Update(s_Stack, camera.transform, mask);
             return s_Stack.GetComponent<PurrGlobalIllumination>();
