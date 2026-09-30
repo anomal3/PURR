@@ -20,6 +20,7 @@ namespace UnityEngine.Rendering.Universal
             public float hysteresis = 0.97f;
             public float presentFade = 0.2f;   // the lighting's step per frame from the shown irradiance towards a probe's state (1: no fade)
             public bool localLights = true;    // point / spot lights light the probe rays' hits (PurrRtLights)
+            public bool decorrelatedRays = true; // every probe turns its rays by its own random rotation (not one for the frame's probes)
             public bool interleavedOrder = false; // a frame's probes spread over the grid (PurrGIOrder) instead of a slab: no better with the presented fade, 0.15 ms (ray coherence)
             public float normalBias = 0.25f;   // x spacing
             public float viewBias = 0.1f;      // x spacing
@@ -36,6 +37,7 @@ namespace UnityEngine.Rendering.Universal
         public static double LastUpdateMs { get; private set; }
 
         static RenderTexture s_Irradiance, s_Present, s_Distance, s_Rays;
+        static int s_RayCount = 64;
         static readonly UnityEngine.Profiling.CustomSampler s_UpdateSampler = UnityEngine.Profiling.CustomSampler.Create("PURR.GI.Update", true);
         static ComputeShader s_RayShader;
         static ComputeShader s_BlendShader;
@@ -71,6 +73,7 @@ namespace UnityEngine.Rendering.Universal
             public static readonly int Update = Shader.PropertyToID("_PurrGIUpdate");
             public static readonly int Ranges = Shader.PropertyToID("_PurrGIRanges");
             public static readonly int Rotation = Shader.PropertyToID("_PurrGIRotation");
+            public static readonly int Decorrelated = Shader.PropertyToID("_PurrGIDecorrelated");
             public static readonly int Blend = Shader.PropertyToID("_PurrGIBlend");
             public static readonly int OldScroll = Shader.PropertyToID("_PurrGIOldScroll");
             public static readonly int SunDir = Shader.PropertyToID("_PurrGISunDir");
@@ -152,6 +155,7 @@ namespace UnityEngine.Rendering.Universal
                 Probes.hysteresis = volume.hysteresis.value;
                 Probes.skyIntensity = volume.skyIntensity.value;
                 Probes.localLights = volume.localLights.value;
+                Probes.decorrelatedRays = volume.decorrelatedRays.value;
             }
             var cmd = CommandBufferPool.Get("PURR GI");
             try
@@ -210,14 +214,17 @@ namespace UnityEngine.Rendering.Universal
                     s_Initialized[c] = false;
             }
             int rays = Mathf.Clamp(s.raysPerProbe, 16, 256), probes = Mathf.Max(64, s.probesPerFrame);
-            if (s_Rays == null || s_Rays.width != rays || s_Rays.height < probes)
+            // the rays' texture is as wide as the most rays per probe (256): a volume blending two ray counts (a room's volume
+            // over the street's) re-created it every frame of the blend otherwise
+            s_RayCount = rays;
+            if (s_Rays == null || s_Rays.width < 256 || s_Rays.height < probes)
             {
                 if (s_Rays != null)
                 {
                     s_Rays.Release();
                     CoreUtils.Destroy(s_Rays);
                 }
-                s_Rays = new RenderTexture(rays, probes, 0, GraphicsFormat.R32G32B32A32_SFloat) { enableRandomWrite = true, name = "PURR GI rays", hideFlags = HideFlags.HideAndDontSave };
+                s_Rays = new RenderTexture(256, probes, 0, GraphicsFormat.R32G32B32A32_SFloat) { enableRandomWrite = true, name = "PURR GI rays", hideFlags = HideFlags.HideAndDontSave };
                 s_Rays.Create();
             }
             return true;
@@ -279,7 +286,7 @@ namespace UnityEngine.Rendering.Universal
             s.grid = new Vector3Int(Mathf.NextPowerOfTwo(Mathf.Max(4, s.grid.x)), Mathf.NextPowerOfTwo(Mathf.Max(4, s.grid.y)), Mathf.NextPowerOfTwo(Mathf.Max(4, s.grid.z)));
             var grid = s.grid;
             int perCascade = grid.x * grid.y * grid.z;
-            int rays = s_Rays.width;
+            int rays = s_RayCount;
             s_Frame++;
 
             // globals first (the ray shader samples the probes for multi-bounce)
@@ -359,9 +366,11 @@ namespace UnityEngine.Rendering.Universal
                 rows += count;
             }
             cmd.SetComputeIntParams(s_RayShader, Ids.Update, 0, 0, s_Frame, rays);
+            cmd.SetComputeIntParam(s_RayShader, Ids.Decorrelated, s.decorrelatedRays ? 1 : 0);
+            cmd.SetComputeIntParam(s_BlendShader, Ids.Decorrelated, s.decorrelatedRays ? 1 : 0);
             cmd.SetComputeIntParams(s_RayShader, Ids.Ranges, s_Ranges);
             cmd.DispatchCompute(s_RayShader, s_KRays, (rays + 63) / 64, rows, 1);
-            cmd.SetComputeIntParams(s_BlendShader, Ids.Update, 0, 0, 0, rays);
+            cmd.SetComputeIntParams(s_BlendShader, Ids.Update, 0, 0, s_Frame, rays); // z: the frame (the rays' rotations)
             cmd.SetComputeIntParams(s_BlendShader, Ids.Ranges, s_Ranges);
             cmd.DispatchCompute(s_BlendShader, s_KBlendIrr, rows, 1, 1);
             cmd.DispatchCompute(s_BlendShader, s_KBlendDist, rows, 1, 1);

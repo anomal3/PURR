@@ -381,6 +381,7 @@ namespace UnityEngine.Rendering.Universal
                     cmd.SetGlobalVector(PurrReflectionsSystem.Ids.SpecularAA, d.specularAA);
                     cmd.SetGlobalVector(PurrReflectionsSystem.Ids.ReflParams, d.reflParams);
                     PurrGIScreenPass.SetOff(cmd); // PURR GI at half resolution: on where its pass runs for the camera
+                    PurrFogPass.SetOff(cmd); // PURR Fog on transparent surfaces: where its pass runs for the camera
                 });
             }
         }

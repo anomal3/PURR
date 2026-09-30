@@ -42,3 +42,16 @@
 * PURR TAA (U10): the rack focus and the Vespa still sparkle 3-6 x more than in the HDRP fork (35 / 19 against 6 / 6) - the
   HDRP fork ran TAA before depth of field (and a post-DoF TAA for its physical DoF), URP after it; HDRP's post-sharpen
   (contrast-adaptive) mode; XR (per-eye histories).
+
+## After U13
+
+* PURR Skinning: A/B frames and GPU times against SkinnedMeshRenderer (robot, Anne's 646 blend shapes), motion vectors
+  (does URP draw object motion for a still MeshRenderer with precomputed velocity?), PURR GI's ray-traced scene with the
+  deformed mesh (RayTracingMode.DynamicGeometry), baked data as an asset (a scene component holds it now), bounds from
+  the bones, dual-quaternion option, LODs; later: skinned meshes in VGeo's visibility buffer (a traditional mesh bin,
+  instance culling only - no cluster culling).
+* Single Pass Instanced XR on PC VR (a user asked): PURR's own passes (TAA, fog, GI half resolution, reflections) and
+  VGeo's visibility buffer per eye in a 2-slice array - with the VR package.
+* PURR/Skybox Physical: multiple scattering from a LUT (Hillaire 2020) instead of the isotropic term, aerial perspective
+  for PURR Fog; the terrain's layer tiling shows (a stochastic / detail blend).
+* PURR GI indoors: fewer rays wasted - importance towards openings / lamps, or a variance-guided hysteresis.

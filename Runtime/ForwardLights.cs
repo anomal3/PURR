@@ -593,6 +593,15 @@ namespace UnityEngine.Rendering.Universal.Internal
             lightLayerMask = 0;
             isSubtractive = false;
 
+            // PURR: Light Radius Specular - a point / spot light's radius (Light.shapeRadius) in the spot direction's w (unused
+            // by URP): its sphere widens the specular lobe (Lighting.hlsl, PurrWidenForSourceAngle)
+            if (lightIndex >= 0 && PurrRenderFeatures.Current.lightRadiusSpecular && PurrRenderFeatures.lightRadiusSpecularEnabled)
+            {
+                ref VisibleLight visible = ref lights.UnsafeElementAtMutable(lightIndex);
+                if ((visible.lightType == LightType.Point || visible.lightType == LightType.Spot) && visible.light != null)
+                    lightSpotDir.w = Mathf.Max(0f, visible.light.shapeRadius);
+            }
+
             // When no lights are visible, main light will be set to -1.
             // In this case we initialize it to default values and return
             if (lightIndex < 0)

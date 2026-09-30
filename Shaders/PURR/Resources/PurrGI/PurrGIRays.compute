@@ -29,7 +29,7 @@ void ProbeRays(uint3 id : SV_DispatchThreadID)
     PurrGIRow(row, c, storage);
     int3 g = PurrGILattice(c, storage);
     float3 origin = PurrGIProbePosition(c, g);
-    float3 dir = normalize(mul((float3x3)_PurrGIRotation, PurrGIFibonacci((float)r, (float)_PurrGIUpdate.w)));
+    float3 dir = normalize(mul(PurrGIRayRotation((float3x3)_PurrGIRotation, c, storage), PurrGIFibonacci((float)r, (float)_PurrGIUpdate.w)));
 
     float hitT;
     bool backFace;

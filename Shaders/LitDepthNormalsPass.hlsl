@@ -2,6 +2,7 @@
 #define UNIVERSAL_FORWARD_LIT_DEPTH_NORMALS_PASS_INCLUDED
 
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrAntiFlicker.hlsl" // PURR
 #if defined(LOD_FADE_CROSSFADE)
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/LODCrossFade.hlsl"
 #endif
@@ -117,6 +118,9 @@ void DepthNormalsFragment(
 
     #if defined(_GBUFFER_NORMALS_OCT)
         float3 normalWS = normalize(input.normalWS);
+        #if defined(PURR_DEPTH_NORMALS_SMOOTHNESS)
+            purrSmoothness = PurrSpecularAA(purrSmoothness, normalWS); // PURR: as the lighting's (PURR Anti-Flicker)
+        #endif
         float2 octNormalWS = PackNormalOctQuadEncode(normalWS);           // values between [-1, +1], must use fp32 on some platforms
         float2 remappedOctNormalWS = saturate(octNormalWS * 0.5 + 0.5);   // values between [ 0,  1]
         half3 packedNormalWS = PackFloat2To888(remappedOctNormalWS);      // values between [ 0,  1]
@@ -147,6 +151,11 @@ void DepthNormalsFragment(
             float3 normalWS = input.normalWS;
         #endif
 
+        // PURR: PURR Anti-Flicker's specular antialiasing as in the lighting - PURR Reflections trace this smoothness: thin
+        // curved glass (stemware, bottles) reflected sharp, sub-pixel lamps and highlights and sparkled with the camera's motion
+        #if defined(PURR_DEPTH_NORMALS_SMOOTHNESS)
+            purrSmoothness = PurrSpecularAA(purrSmoothness, normalWS);
+        #endif
         outNormalWS = half4(NormalizeNormalPerPixel(normalWS), purrSmoothness);
     #endif
 

@@ -16,6 +16,7 @@ struct Light
     float   distanceAttenuation; // full-float precision required on some platforms
     half    shadowAttenuation;
     uint    layerMask;
+    half    purrSourceAngle;     // PURR: the lamp's radius / distance (Light Radius Specular; 0: a punctual light)
 };
 
 #if USE_CLUSTER_LIGHT_LOOP && defined(LIGHTMAP_ON) && defined(LIGHTMAP_SHADOW_MIXING)
@@ -95,6 +96,7 @@ Light GetMainLight()
     light.color = _MainLightColor.rgb;
 
     light.layerMask = _MainLightLayerMask;
+    light.purrSourceAngle = 0.0; // PURR
 
     return light;
 }
@@ -166,6 +168,8 @@ Light GetAdditionalPerObjectLight(int perObjectLightIndex, float3 positionWS)
     light.shadowAttenuation = 1.0; // This value can later be overridden in GetAdditionalLight(uint i, float3 positionWS, half4 shadowMask)
     light.color = color;
     light.layerMask = lightLayerMask;
+    // PURR: the lamp's radius in the spot direction's w (Light Radius Specular; 0: off / punctual)
+    light.purrSourceAngle = half(min(spotDirection.w * rsqrt(distanceSqr), 1.0));
 
     return light;
 }

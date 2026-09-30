@@ -2,6 +2,7 @@
 #define UNIVERSAL_PARTICLES_FORWARD_LIT_PASS_INCLUDED
 
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrFog.hlsl" // PURR
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Particles.hlsl"
 
 void InitializeInputData(VaryingsParticle input, half3 normalTS, out InputData inputData)
@@ -135,6 +136,7 @@ half4 ParticlesLitFragment(VaryingsParticle input) : SV_Target
 
     half4 color = UniversalFragmentPBR(inputData, surfaceData);
     color.rgb = MixFog(color.rgb, inputData.fogCoord);
+    color.rgb = PurrFogTransparent(color.rgb, color.a, inputData.positionWS); // PURR: PURR Fog on transparent surfaces
     color.a = OutputAlpha(color.a, IsSurfaceTypeTransparent(_Surface));
 
     return color;

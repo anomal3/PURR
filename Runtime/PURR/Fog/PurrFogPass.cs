@@ -4,7 +4,8 @@ namespace UnityEngine.Rendering.Universal
 {
     /// <summary>
     /// PURR Fog: the fog over the camera's opaque objects and sky, blended into the camera colour before the transparent
-    /// objects (HDRP's opaque atmospheric scattering pass; <see cref="PurrFog"/>).
+    /// objects (HDRP's opaque atmospheric scattering pass; <see cref="PurrFog"/>); its parameters stay set for the transparent
+    /// objects, which fog themselves (ShaderLibrary/PURR/PurrFog.hlsl).
     /// </summary>
     sealed class PurrFogPass : ScriptableRenderPass
     {
@@ -27,6 +28,10 @@ namespace UnityEngine.Rendering.Universal
             m_Settings = settings;
             ConfigureInput(ScriptableRenderPassInput.Depth);
         }
+
+        /// <summary>No fog for the camera about to render (PurrGlobalsPass: transparent surfaces fog themselves where the pass
+        /// runs).</summary>
+        internal static void SetOff(CommandBuffer cmd) => cmd.SetGlobalVector(s_Params0Id, Vector4.zero);
 
         class PassData
         {

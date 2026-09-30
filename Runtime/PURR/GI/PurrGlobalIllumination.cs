@@ -37,5 +37,8 @@ namespace UnityEngine.Rendering.Universal
 
         [Tooltip("Point and spot lights near the camera light the surfaces the probe rays hit (one shadow ray per hit): lamp light bounces off walls, floors and ceilings.")]
         public BoolParameter localLights = new BoolParameter(true);
+
+        [Tooltip("Every probe turns its rays by a random rotation of its own (else one rotation for all the probes of a frame): the probes around a point, updated in the same frame, do not sample the same directions and share their errors. No cost. Indoors lit through a door or by lamps the indirect light still 'breathes' a few % with a still camera: more Rays Per Probe and a higher Hysteresis reduce that (the Bistro café: 128 rays / 0.98 - +0.27 ms at 1080p on an RTX 3060 - 2.6 x less than 64 / 0.97).")]
+        public BoolParameter decorrelatedRays = new BoolParameter(true);
     }
 }

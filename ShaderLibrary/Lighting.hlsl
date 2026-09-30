@@ -80,8 +80,25 @@ half3 LightingPhysicallyBased(BRDFData brdfData, BRDFData brdfDataClearCoat,
     return brdf * radiance;
 }
 
+// PURR: Light Radius Specular - a lamp's sphere (Light.shapeRadius) seen from the surface widens the GGX lobe by half the
+// angle it subtends, added in quadrature to the roughness (a mirror's reflection of a sphere of angular radius t is a disc
+// of radius t / 2 in half-vector space; the lobe stays normalised). A punctual light's highlight on smooth glass and metal
+// is a sub-pixel point: bottles and stemware under the café's lamps sparkled as the camera moved.
+void PurrWidenForSourceAngle(inout BRDFData brdfData, half sourceAngle)
+{
+    if (sourceAngle <= 0.0)
+        return;
+    half a2 = min(brdfData.roughness2 + 0.25 * sourceAngle * sourceAngle, 1.0);
+    brdfData.roughness2 = a2;
+    brdfData.roughness = sqrt(a2);
+    brdfData.roughness2MinusOne = a2 - 1.0;
+    brdfData.normalizationTerm = brdfData.roughness * 4.0 + 2.0;
+}
+
 half3 LightingPhysicallyBased(BRDFData brdfData, BRDFData brdfDataClearCoat, Light light, half3 normalWS, half3 viewDirectionWS, half clearCoatMask, bool specularHighlightsOff)
 {
+    PurrWidenForSourceAngle(brdfData, light.purrSourceAngle); // PURR
+    PurrWidenForSourceAngle(brdfDataClearCoat, light.purrSourceAngle);
     return LightingPhysicallyBased(brdfData, brdfDataClearCoat, light.color, light.direction, light.distanceAttenuation * light.shadowAttenuation, normalWS, viewDirectionWS, clearCoatMask, specularHighlightsOff);
 }
 
@@ -104,6 +121,7 @@ half3 LightingPhysicallyBased(BRDFData brdfData, half3 lightColor, half3 lightDi
     light.direction = lightDirectionWS;
     light.distanceAttenuation = lightAttenuation;
     light.shadowAttenuation   = 1;
+    light.purrSourceAngle     = 0; // PURR
     return LightingPhysicallyBased(brdfData, light, normalWS, viewDirectionWS);
 }
 
@@ -120,6 +138,7 @@ half3 LightingPhysicallyBased(BRDFData brdfData, half3 lightColor, half3 lightDi
     light.direction = lightDirectionWS;
     light.distanceAttenuation = lightAttenuation;
     light.shadowAttenuation   = 1;
+    light.purrSourceAngle     = 0; // PURR
     return LightingPhysicallyBased(brdfData, light, viewDirectionWS, specularHighlightsOff, specularHighlightsOff);
 }
 

@@ -107,6 +107,14 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("HDRP's fog without volumetrics where a volume enables PURR Fog: exponential height fog lit by the sky's colour in the view direction (or a constant colour), over the opaque objects and the sky before the transparent ones. Off: no fog, whatever the volumes say.")]
         bool m_Fog = true;
 
+        [SerializeField, InspectorName("Light Radius Specular")]
+        [Tooltip("Point and spot lights light specular highlights as spheres of their radius (the light's Radius / Baked Shadow Radius, Light.shapeRadius) instead of points: the specular lobe widens by the angle the sphere subtends (UE's source radius, HDRP's max smoothness). Highlights of small lamps on smooth glass and metal get the lamp's size and stop sparkling as the camera moves. Forward and Forward+; lights of radius 0 stay punctual.")]
+        bool m_LightRadiusSpecular = true;
+
+        [SerializeField, InspectorName("PURR Skinning")]
+        [Tooltip("Skinned meshes with a PURR Skinned Mesh component are skinned by PURR's compute shader from a compact vertex format (32 bytes per vertex, sparse blend shapes, only the active ones) and drawn as a traditional mesh with per-vertex motion vectors. Off: their SkinnedMeshRenderers render as usual.")]
+        bool m_Skinning = true;
+
         [SerializeField, InspectorName("GI Half Resolution")]
         [Tooltip("Experimental: PURR GI's probe lookup for the opaque lighting (diffuse and rough reflections) once per 2 x 2 pixels after the depth normals prepass, interpolated by depth and normal (the HDRP fork's half-resolution resolve); edges look the probes up per pixel. Forward rendering, Game and Scene view cameras. With depth priming the per-pixel lookup costs ~0.1 ms at 1080p in the Bistro (RTX 3060) - off by default, as in the HDRP fork. Without depth priming every overdrawn fragment looks the probes up (7 ms in the café's opaque pass): use Depth Priming Mode Forced on the renderer.")]
         bool m_GIHalfResolution = false;
@@ -159,6 +167,15 @@ namespace UnityEngine.Rendering.Universal
 
         /// <summary>PURR GI's lookup for the opaque lighting at half resolution.</summary>
         public bool giHalfResolution { get => m_GIHalfResolution; set => this.SetValueAndNotify(ref m_GIHalfResolution, value); }
+
+        /// <summary>PURR Skinned Mesh components skin in compute.</summary>
+        public bool skinning { get => m_Skinning; set => this.SetValueAndNotify(ref m_Skinning, value); }
+
+        /// <summary>A/B switch of Light Radius Specular for tools (the settings' setters throw in Play Mode from outside).</summary>
+        public static bool lightRadiusSpecularEnabled = true;
+
+        /// <summary>Point and spot lights' specular from spheres of their radius.</summary>
+        public bool lightRadiusSpecular { get => m_LightRadiusSpecular; set => this.SetValueAndNotify(ref m_LightRadiusSpecular, value); }
 
         #endregion
 

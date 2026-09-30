@@ -4,6 +4,7 @@
 
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Unlit.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrFog.hlsl" // PURR
 #if defined(LOD_FADE_CROSSFADE)
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/LODCrossFade.hlsl"
 #endif
@@ -161,6 +162,7 @@ void UnlitPassFragment(
     fogFactor = input.fogCoord;
 #endif // #if defined(_FOG_FRAGMENT)
     finalColor.rgb = MixFog(finalColor.rgb, fogFactor);
+    finalColor.rgb = PurrFogTransparentCS(finalColor.rgb, finalColor.a, input.positionCS); // PURR: PURR Fog on transparent surfaces
     finalColor.a = OutputAlpha(finalColor.a, IsSurfaceTypeTransparent(_Surface));
 
     outColor = finalColor;

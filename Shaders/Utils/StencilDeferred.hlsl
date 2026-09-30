@@ -139,6 +139,7 @@ Light UnityLightFromPunctualLightDataAndWorldSpacePosition(PunctualLightData pun
     }
 
     light.layerMask = punctualLightData.layerMask;
+    light.purrSourceAngle = 0.0; // PURR: Light Radius Specular is forward only
 
     return light;
 }
@@ -202,6 +203,7 @@ Light GetStencilLight(float3 posWS, float2 screen_uv, half4 shadowMask, uint mat
             unityLight.shadowAttenuation = 1.0;
             unityLight.color = _LightColor.rgb;
             unityLight.layerMask = lightLayerMask;
+            unityLight.purrSourceAngle = 0.0; // PURR
 
             if (!materialReceiveShadowsOff)
             {

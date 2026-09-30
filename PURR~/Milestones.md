@@ -278,6 +278,49 @@ After the lamps' shadow cache the café still ran at 52-64 fps (the HDRP fork 75
   the shadow cache 59 / 52 / 62 / 64, before it 40 / 37 / 42 / 43; the HDRP fork 92 / 89 / 80 / 75). The CPU's frame
   (~14 ms) is now above the GPU's (~13 ms).
 
+## U13 - the café's feedback, the desert, compute skinning (2026-09-30)
+
+User feedback on the café video v3: bottles seen through the door as black cut-outs and a veil that pops off at the door,
+bottle outlines glinting, the painting behind the vase "flickering from the light"; flythroughs of the desert too; take
+compute skinning into the plan ("skinning in compute, compact mesh format, traditional mesh; meshlets gain nothing
+without culling, and culling skinned clusters is brittle").
+
+* **PURR Fog on transparent surfaces** (`ShaderLibrary/PURR/PurrFog.hlsl`, `PurrFogTransparent` after URP's MixFog in Lit,
+  Simple Lit, Unlit, the particles' and Shader Graph's forward passes; premultiplied alpha scales the in-scatter): the
+  street's haze veiled the room behind the door (as in the HDRP fork and the path tracer: the shelf ~48 / 255), but the
+  glass bottles, drawn after the fog pass, were not fogged - black silhouettes on a grey shelf. The fog pass's globals
+  stay set for the transparents (PurrGlobalsPass resets them per camera).
+* **The fog's mean free path blends in density** (`PurrMeanFreePathParameter`): blended linearly, a room's 100 km over the
+  street's 1800 m had lost 80 % of the haze a tenth of the way in (v3: the doorway's brightness 39 -> 20 in one frame);
+  the café's fog volume blends over 3 m (CafeLook.fogBlendDistance): v4 goes 28 -> 21 over 20 frames.
+* **Specular AA of the reflections' smoothness**: PURR Reflections traced the depth normals pass's raw smoothness - thin
+  curved glass (stemware and bottles at the bar) reflected sub-pixel lamps sharp: the rack shot's sparkles 11 -> 2-3
+  per frame (qglint). PURR Anti-Flicker's specular AA now filters that smoothness too (LitDepthNormalsPass.hlsl). The
+  fly-in's bottles near the lamps (~15 / frame) are at the HDRP fork's level (25 / 25 on the same frames).
+* **Light Radius Specular** (render feature, on): point and spot lights' specular from spheres of Light.shapeRadius (the
+  GGX lobe widened by half the subtended angle, in quadrature; UE's source radius, HDRP's max smoothness). Neutral for the
+  sparkle count; the lamps' highlights get their size. Forward / Forward+ (the radius rides in the spot direction's w).
+* **PURR GI "breathing"**: with a still camera the café's indirect light wandered +-5 % over seconds (the few of 64 rays
+  that find the door and the lamp-lit walls, integrated by the hysteresis). Decorrelated Rays (a rotation per probe, the
+  GI volume's new setting, on) did not change it measurably; 128 rays / 0.98 hysteresis in the café's volume did
+  (2.6 x less, +0.27 ms). The rays' texture is allocated at the widest (256) so volumes blending ray counts do not
+  re-create it every frame.
+* **The desert** = the quarry sample on PURR (`M14_Quarry_PURR.unity`, `PurrProjectSetup.SetupQuarry`): **PURR/Skybox
+  Physical** (new: HDRP's Physically Based Sky in spirit - Rayleigh, Mie, ozone, single scattering with Schüler's Chapman
+  approximation for the sun's transmittance, an isotropic multiple-scattering term, the sun's disk outside PURR Sky's
+  capture; the sun from `_PurrSkySun*` set by PurrSky; HDRP's Lux mode as Intensity: 20 000 lux at the quarry's sun) and
+  **VGeo's terrain resolve on URP** (`Hidden/VGeo/URP/TerrainLitResolve`: the terrain was white - the resolve was
+  HDRP-only - now HDRP TerrainLit's 8-layer splat blend with height blending, mask and normal maps, the heightmap's
+  per-pixel normal, URP's forward lighting; its VgTerrainBaseMap pass bakes the fallback's base map). Shots (stool, rack
+  focus, camp, ruin, plants, a descent into and a flight through the quarry, overview) in quarry_shots.txt; qcafe.py
+  --scene; CafeCineDirector.cafeLook.
+* **PURR Skinning** (`Runtime/PURR/Skinning/PurrSkinnedMesh.cs`, `PurrSkinning.compute`, render feature PURR Skinning):
+  a SkinnedMeshRenderer skinned in compute from a compact vertex format and drawn as a traditional mesh by a MeshRenderer
+  of its own - rest vertices 32 bytes (Unity's skinned vertex with its skin ~80), sparse blend shapes (16 bytes per moved
+  vertex, only the shapes with a weight, fixed-point atomics), linear blend skinning, the draw mesh's per-vertex motion
+  for URP's precomputed velocity (TAA / motion blur). The compact data bakes in Edit Mode (Play Mode may not read meshes
+  without Read/Write). First run: the Starter Assets robot (33 153 vertices, 68 bones) skins and draws.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -337,3 +380,6 @@ After the lamps' shadow cache the café still ran at 52-64 fps (the HDRP fork 75
 * 2026-09-30: U12 - depth priming (the opaque pass shaded overdraw with PURR GI: 7 ms), PURR GI at half resolution (off
   by default), PurrGI.BindLookup (compute kernels read the lookup's arrays as zeros: PURR Reflections' hits had no GI);
   the café 70 / 72 / 69 / 71 fps.
+* 2026-09-30: U13 - fog on transparents and in density between volumes, specular AA of the reflections' smoothness, Light
+  Radius Specular, GI decorrelated rays, PURR/Skybox Physical, VGeo terrain resolve on URP (the desert), PURR Skinning
+  (compute, compact format); videos PURR_Cafe_v4 and PURR_Desert.

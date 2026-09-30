@@ -1,3 +1,4 @@
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrFog.hlsl" // PURR
 
 void InitializeInputData(Varyings input, SurfaceDescription surfaceDescription, out InputData inputData)
 {
@@ -164,6 +165,7 @@ void frag(
 
     half4 color = UniversalFragmentPBR(inputData, surface);
     color.rgb = MixFog(color.rgb, inputData.fogCoord);
+    color.rgb = PurrFogTransparent(color.rgb, color.a, inputData.positionWS); // PURR: PURR Fog on transparent surfaces
 
     color.a = OutputAlpha(color.a, isTransparent);
 

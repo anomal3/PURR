@@ -206,7 +206,11 @@ namespace VGeo
         void CreateMaterials(Terrain terrain)
         {
             var resolveShader = Shader.Find("Hidden/VGeo/TerrainLitResolve");
+            if (resolveShader == null || !resolveShader.isSupported)
+                resolveShader = Shader.Find("Hidden/VGeo/URP/TerrainLitResolve"); // PURR: the URP twin
             var lit = Shader.Find("HDRP/Lit");
+            if (lit == null)
+                lit = Shader.Find("PURR/Lit"); // PURR: HDRP Lit's properties (_BaseColorMap) on URP
             if (lit == null)
                 lit = GraphicsSettings.currentRenderPipeline != null ? GraphicsSettings.currentRenderPipeline.defaultMaterial.shader : null;
             m_Fallback = new Material(lit) { name = $"{name} (VG terrain fallback)", hideFlags = HideFlags.HideAndDontSave };
@@ -348,6 +352,17 @@ namespace VGeo
                 m_BaseMap.Create();
             }
             var shader = Shader.Find("Hidden/VGeo/TerrainBaseMap");
+            // PURR: on URP the resolve material bakes it itself (Hidden/VGeo/URP/TerrainLitResolve's VgTerrainBaseMap pass)
+            int urpPass = m_Resolve != null && (shader == null || !shader.isSupported) ? m_Resolve.FindPass("VgTerrainBaseMap") : -1;
+            if (urpPass >= 0)
+            {
+                var urpCmd = new CommandBuffer { name = "VGeo terrain base map" };
+                urpCmd.SetRenderTarget(m_BaseMap);
+                urpCmd.DrawProcedural(Matrix4x4.identity, m_Resolve, urpPass, MeshTopology.Triangles, 3);
+                Graphics.ExecuteCommandBuffer(urpCmd);
+                urpCmd.Release();
+                return;
+            }
             if (shader == null || m_Resolve == null)
             {
                 var active = RenderTexture.active;

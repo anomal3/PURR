@@ -34,21 +34,19 @@ int2 PurrGISourceTexel(int2 t, int n)
     return t;
 }
 
-float3 PurrGIRayDir(int r)
-{
-    return normalize(mul((float3x3)_PurrGIRotation, PurrGIFibonacci((float)r, (float)_PurrGIUpdate.w)));
-}
-
 // the probe's rays, loaded once per group (up to 256)
 groupshared float4 gs_Ray[256];
 groupshared float3 gs_Dir[256];
 
 void PurrGILoadRays(int slot, uint thread, uint threads)
 {
+    int c, storage;
+    PurrGIRow(slot, c, storage);
+    float3x3 rotation = PurrGIRayRotation((float3x3)_PurrGIRotation, c, storage); // as the rays were traced
     for (uint r = thread; r < (uint)_PurrGIUpdate.w; r += threads)
     {
         gs_Ray[r] = _PurrGIRays[int2(r, slot)];
-        gs_Dir[r] = PurrGIRayDir((int)r);
+        gs_Dir[r] = normalize(mul(rotation, PurrGIFibonacci((float)r, (float)_PurrGIUpdate.w)));
     }
     GroupMemoryBarrierWithGroupSync();
 }

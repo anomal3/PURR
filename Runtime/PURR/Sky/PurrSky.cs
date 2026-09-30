@@ -19,6 +19,9 @@ namespace UnityEngine.Rendering.Universal
             public static readonly int Target = Shader.PropertyToID("_PurrSkyTarget");
             public static readonly int Params = Shader.PropertyToID("_PurrSkyParams");
             public static readonly int Exposure = Shader.PropertyToID("_PurrExposureParams");
+            public static readonly int Sun = Shader.PropertyToID("_PurrSkySun");
+            public static readonly int SunColor = Shader.PropertyToID("_PurrSkySunColor");
+            public static readonly int Capture = Shader.PropertyToID("_PurrSkyCapture");
         }
 
         static RenderTexture s_Capture;   // the skybox drawn into the faces, box-filtered mips (the convolution's source)
@@ -113,6 +116,12 @@ namespace UnityEngine.Rendering.Universal
         /// </summary>
         internal static void Update(ScriptableRenderContext context)
         {
+            // the sun for procedural skies (PURR/Skybox Physical): towards it, its illuminance (lux) x colour
+            PurrGI.SunParameters(out var towardsSun, out var sunRadiance);
+            Shader.SetGlobalVector(Ids.Sun, new Vector4(towardsSun.x, towardsSun.y, towardsSun.z, towardsSun.sqrMagnitude > 0f ? 1f : 0f));
+            Shader.SetGlobalVector(Ids.SunColor, sunRadiance * Mathf.PI);
+            Shader.SetGlobalFloat(Ids.Capture, 0f);
+
             var sky = RenderSettings.skybox;
             if (!PurrRenderFeatures.Current.sky || sky == null || !SystemInfo.supportsComputeShaders)
             {
@@ -142,6 +151,7 @@ namespace UnityEngine.Rendering.Universal
             var cmd = CommandBufferPool.Get("PURR Sky");
             // the skybox unexposed: physical units as the reflection probes (PURR/Skybox HDRI multiplies by the exposure)
             cmd.SetGlobalVector(Ids.Exposure, new Vector4(1f, 1f, 0f, 0f));
+            cmd.SetGlobalFloat(Ids.Capture, 1f); // procedural skies leave the sun's disk out (the directional light is the sun)
             var proj = GL.GetGPUProjectionMatrix(Matrix4x4.Perspective(90f, 1f, 0.1f, 10f), true);
             var mesh = CubeMesh();
             for (int face = 0; face < 6; ++face)
@@ -153,6 +163,7 @@ namespace UnityEngine.Rendering.Universal
                 cmd.SetViewProjectionMatrices(worldToView, proj);
                 cmd.DrawMesh(mesh, Matrix4x4.identity, sky, 0, 0);
             }
+            cmd.SetGlobalFloat(Ids.Capture, 0f);
             cmd.GenerateMips(s_Capture);
 
             // GGX convolution per mip (URP's PerceptualRoughnessToMipmapLevel: mip = r (1.7 - 0.7 r) x 6)
