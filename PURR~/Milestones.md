@@ -93,6 +93,34 @@ HBAO / contact shadows, PHRR's depth of field, volumetric fog and haze, screen-s
 anti-flicker (probe hysteresis, TAA settings). HDRP features URP already has keep URP's version (SSAO, decals, bloom,
 tonemapping, APV, motion blur) unless the HDRP fork's look needs more.
 
+## U5a — shadows first (2026-09-30, the user's priority)
+
+Side by side with the HDRP fork (the Bistro's tracked camera frames, same EV) PURR's shadows fell short three ways:
+(1) the sun's shadow map - URP's four cascades (150 m, 4096, hard PCF) lost the chairs' and plants' fine shadows and
+drew one hard edge everywhere, where the HDRP fork has VGeo's sun clipmap (about a texel per pixel, a disk filter,
+contact-hardening penumbrae); (2) small-scale contact - no contact shadows (the HDRP fork's 0.3 m ray march) at the
+bollards' feet and chair legs; (3) ambient occlusion - URP's SSAO against PHRR HBAO (1.25, 1 m, temporal): the shaded
+café front and the plants stayed brighter.
+
+1. **PURR Sun Shadows** (done): the main light's shadow resolved per pixel into URP's screen-space shadow texture
+   (`Hidden/PURR/SunShadows`, keyword `_MAIN_LIGHT_SHADOWS_SCREEN`: the path URP's forward, Forward+, deferred and
+   Deferred+ lighting already read; transparents keep URP's cascades) = the provider's shadow with URP's cascades (its
+   alone where it has a page, or the darker of both) x PURR Contact Shadows. Enqueued with the renderer features'
+   passes (`PurrPasses`), after the prepass in forward, after the GBuffer in deferred: URP schedules the depth prepass
+   (ConfigureInput). The provider's normal offset takes the geometry's normal rebuilt from the depth buffer.
+   Project settings: `PurrRenderFeatures` (Project Settings > Graphics > URP > PURR).
+2. **VGeo's sun clipmap as the provider** (done): `PurrSunShadow.IProvider`; the clipmap's pass runs right before the
+   resolve with the camera's depth (the HDRP fork's after-depth work without HDRP's context); the page cache without
+   HDRP's composite; range = the camera's shadow distance; the sun's angular diameter from the PURR settings (URP's
+   lights have none); Clipmap mode draws nothing into URP's cascades.
+3. **PURR Contact Shadows** (done): volume component with HDRP's parameters, HDRP's ray march on URP's depth texture.
+4. **PURR HBAO** (next): the HDRP fork's HBAO in the slot of URP's SSAO (`_ScreenSpaceOcclusionTexture`, the same
+   keyword), with its own bilateral blur and temporal accumulation.
+5. Then screen probes (small-scale GI occlusion) - the shaded areas under awnings.
+
+Risks: the resolve rebuilds normals from depth (thin geometry at silhouettes may take a wrong neighbour); MSAA cameras
+keep URP's own path; Forward+ without other depth users now pays a depth prepass.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -119,3 +147,11 @@ tonemapping, APV, motion blur) unless the HDRP fork's look needs more.
 * 2026-09-30: the Bistro on PURR with PURR GI (through VGeo, 64 frames per camera pose, the HDRP fork's EV): the
   orange cast and the lit shadows are gone - facades, awnings and the café's front close to the HDRP fork; the HDRP
   fork's shadows are still a little deeper in places (screen probes, HBAO / contact shadows not ported yet).
+* 2026-09-30: the fork gets its own name - **PURR, Proper Universal-Resolution Render** (folders, types, shaders, menus,
+  globals; `.meta` GUIDs kept: materials and profiles keep their references); the test project is `PURRTest`.
+* 2026-09-30: U5a steps 1-3 - PURR Sun Shadows, VGeo's sun clipmap on URP as the provider, PURR Contact Shadows: the
+  Bistro's clipmap has 5 levels of 8192 (4 mm .. 6 cm texels); contact-hardening penumbrae and the chairs' shadows as
+  in the HDRP fork. The shaded areas are still brighter than the HDRP fork's (HBAO, screen probes: next).
+* 2026-09-30: UNaniteUnity (the main project) moves to PURR on its branch `purr`: URP from the registry and the HDRP
+  fork replaced by this package (`file:../../PURR`); HDRP-only content (the Enemies demo's code, the quarry sample)
+  excluded from compilation until ported.
