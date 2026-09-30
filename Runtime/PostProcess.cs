@@ -12,6 +12,7 @@ namespace UnityEngine.Rendering.Universal
         SmaaPostProcessPass m_SmaaPostProcessPass;
         DepthOfFieldGaussianPostProcessPass m_DepthOfFieldGaussianPass;
         DepthOfFieldBokehPostProcessPass m_DepthOfFieldBokehPass;
+        PurrDepthOfFieldPass m_PurrDepthOfFieldPass; // PURR
         UpscalerPostProcessPass m_UpscalerPostProcessPass;
         StpPostProcessPass m_StpPostProcessPass;
         TemporalAntiAliasingPostProcessPass m_TemporalAntiAliasingPass;
@@ -49,6 +50,7 @@ namespace UnityEngine.Rendering.Universal
             m_SmaaPostProcessPass      = new SmaaPostProcessPass(m_Resources.shaders.subpixelMorphologicalAntialiasingPS, m_Resources.textures.smaaAreaTex, m_Resources.textures.smaaSearchTex);
             m_DepthOfFieldGaussianPass = new DepthOfFieldGaussianPostProcessPass(m_Resources.shaders.gaussianDepthOfFieldPS);
             m_DepthOfFieldBokehPass    = new DepthOfFieldBokehPostProcessPass(m_Resources.shaders.bokehDepthOfFieldPS);
+            m_PurrDepthOfFieldPass     = new PurrDepthOfFieldPass(); // PURR
             m_UpscalerPostProcessPass  = new UpscalerPostProcessPass(m_Resources.textures.blueNoise16LTex);
             m_StpPostProcessPass       = new StpPostProcessPass(m_Resources.textures.blueNoise16LTex);
             m_TemporalAntiAliasingPass = new TemporalAntiAliasingPostProcessPass(m_Resources.shaders.temporalAntialiasingPS);
@@ -84,6 +86,7 @@ namespace UnityEngine.Rendering.Universal
             m_StpPostProcessPass?.Dispose();
             m_UpscalerPostProcessPass.Dispose();
             m_DepthOfFieldBokehPass?.Dispose();
+            m_PurrDepthOfFieldPass?.Dispose(); // PURR
             m_DepthOfFieldGaussianPass?.Dispose();
             m_SmaaPostProcessPass?.Dispose();
             m_StopNanPostProcessPass?.Dispose();
@@ -210,6 +213,11 @@ namespace UnityEngine.Rendering.Universal
                 if(depthOfField.mode.value == DepthOfFieldMode.Gaussian)
                 {
                     m_DepthOfFieldGaussianPass.RecordRenderGraph(renderGraph, frameData);
+                }
+                else if (depthOfField.mode.value == DepthOfFieldMode.PurrCinematic) // PURR: the HDRP fork's cinematic depth of field
+                {
+                    m_PurrDepthOfFieldPass.Setup(useTemporalAA);
+                    m_PurrDepthOfFieldPass.RecordRenderGraph(renderGraph, frameData);
                 }
                 else
                 {

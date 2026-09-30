@@ -1,0 +1,386 @@
+// PURR Cinematic depth of field (Runtime/PURR/PostProcess/PurrDepthOfFieldPass.cs, the Depth Of Field override's mode
+// PURR Cinematic) - the HDRP fork's PHRR Cinematic depth of field on URP: cinematic lens blur without the ring / band
+// artifacts of a sparse ring gather.
+// Own implementation after public talks: J. Jimenez, "Next Generation Post Processing in Call of Duty: Advanced
+// Warfare" (SIGGRAPH 2014) - scatter-as-gather with separate background and foreground layers, median postfilter;
+// G. Abadie, "A Life of a Bokeh" (SIGGRAPH 2018) - large kernels gathered from a prefiltered pyramid.
+//
+// Setup   full -> half res: colour + signed circle of confusion (CoC radius in half-res pixels, + far, - near) of the
+//         nearest depth around the 2x2 pixels (in-focus silhouettes stay out of the background blur); pyramid mip 0
+// Reduce  pyramid mips 1..3 (2x2 average; where the signs differ the most in-focus CoC wins)
+// Tiles   16x16-pixel tiles: max far CoC, max near CoC
+// Dilate  near CoC of the neighbour tiles whose blur reaches the tile (the foreground spreads over its background)
+// Gather  background: disc of the pixel's own CoC (uniform Vogel spiral), samples whose blur covers the pixel,
+//         weighted by 1 / CoC^2 (energy of a scattered sample); foreground: disc of the dilated tile CoC with the samples
+//         denser towards the centre (radius linear in the index), each weighted by the area it stands for - the
+//         coverage estimate stays smooth for small near CoCs - and read from the mip of its own spacing. Spirals are
+//         shaped by the aperture blades and rotated per pixel (and per frame before TAA)
+// Filter  3x3 median of the blurred background, 3x3 tent of the premultiplied foreground
+// Combine full res: "slight out of focus" - a small disc of the pixel's own CoC from the full-res colour (up to 5 px,
+//         samples whose blur reaches the pixel) - and above 4 px the CoC-aware upsampled half-res background; the
+//         foreground (near CoC from 3 px on) over it. The resolution changes only where the blur hides it
+#pragma kernel Setup
+#pragma kernel Reduce
+#pragma kernel Tiles
+#pragma kernel Dilate
+#pragma kernel Gather
+#pragma kernel Filter
+#pragma kernel Combine
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+
+float4 _PurrDofLens;       // x CoC radius at infinity (full-res px), y focus distance (m)
+float4 _PurrDofLimits;     // x max far radius, y max near radius (full-res px), w 1: before TAA
+float4 _PurrDofViewport;   // xy full-res viewport, zw tile count
+float4 _PurrDofHalfSize;   // xy half-res size, zw 1 / size
+float4 _PurrDofSampling;   // x background samples, y foreground samples, z max mip, w max near radius (half-res px)
+float4 _PurrDofAperture;   // x blade count (< 3: round), y roundness (1: circle), z blade rotation (rad),
+                           // w rotation of the sample pattern this frame (turns; before TAA)
+float4 _PurrDofReduce;     // xy output size, zw input size
+float4 _PurrDofZ;          // _ZBufferParams of the camera (linear eye depth = 1 / (z * d + w))
+
+Texture2D<float4> _PurrDofInput;   // the camera's colour
+Texture2D<float> _PurrDofDepth;    // the camera's depth (device)
+RWTexture2D<float4> _PurrDofOutput;
+SamplerState s_trilinear_clamp_sampler;
+SamplerState s_linear_clamp_sampler;
+
+Texture2D<float4> _PurrDofPyramid;
+Texture2D<float4> _PurrDofSrc;
+Texture2D<float2> _PurrDofTiles;
+Texture2D<float4> _PurrDofBg;
+Texture2D<float4> _PurrDofFg;
+RWTexture2D<float4> _PurrDofOut;
+RWTexture2D<float4> _PurrDofOut2;
+RWTexture2D<float2> _PurrDofTilesOut;
+
+static const float kGoldenAngle = 2.39996323;
+
+// Signed CoC radius (full-res px) of a device depth
+float PurrDofCoC(float deviceDepth)
+{
+    float z = LinearEyeDepth(deviceDepth, _PurrDofZ);
+    float coc = _PurrDofLens.x * (1.0 - _PurrDofLens.y / max(z, 1e-4));
+    return clamp(coc, -_PurrDofLimits.y, _PurrDofLimits.x);
+}
+
+float NearestDepth(float a, float b)
+{
+#if UNITY_REVERSED_Z
+    return max(a, b);
+#else
+    return min(a, b);
+#endif
+}
+
+float LoadDepth(int2 p)
+{
+    p = clamp(p, 0, (int2)_PurrDofViewport.xy - 1);
+    return _PurrDofDepth.Load(int3(p, 0));
+}
+
+[numthreads(8, 8, 1)]
+void Setup(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_PurrDofHalfSize.xy))
+        return;
+    int2 q = (int2)id.xy * 2;
+    int2 last = (int2)_PurrDofViewport.xy - 1;
+
+    // the nearest depth of the 2x2 pixels and a 1-pixel border: TAA-jittered silhouettes of in-focus objects stay
+    // out of the background blur
+    float nearest = LoadDepth(q);
+    [unroll] for (int y = -1; y <= 2; ++y)
+        [unroll] for (int x = -1; x <= 2; ++x)
+            nearest = NearestDepth(nearest, LoadDepth(q + int2(x, y)));
+    float cRep = PurrDofCoC(nearest);
+
+    // colour: the 2x2 pixels weighted by how close their CoC is to the representative one
+    float3 sum = 0.0;
+    float wsum = 0.0;
+    [unroll] for (int i = 0; i < 4; ++i)
+    {
+        int2 p = min(q + int2(i & 1, i >> 1), last);
+        float c = PurrDofCoC(_PurrDofDepth.Load(int3(p, 0)));
+        float w = rcp(1.0 + abs(c - cRep));
+        sum += _PurrDofInput.Load(int3(p, 0)).rgb * w;
+        wsum += w;
+    }
+    _PurrDofOut[id.xy] = float4(sum / wsum, 0.5 * cRep);
+}
+
+[numthreads(8, 8, 1)]
+void Reduce(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_PurrDofReduce.xy))
+        return;
+    int2 last = (int2)_PurrDofReduce.zw - 1;
+    int2 s = (int2)id.xy * 2;
+    float4 a = _PurrDofSrc.Load(int3(min(s, last), 0));
+    float4 b = _PurrDofSrc.Load(int3(min(s + int2(1, 0), last), 0));
+    float4 c = _PurrDofSrc.Load(int3(min(s + int2(0, 1), last), 0));
+    float4 d = _PurrDofSrc.Load(int3(min(s + int2(1, 1), last), 0));
+    float4 cocs = float4(a.a, b.a, c.a, d.a);
+    float lo = min(min(cocs.x, cocs.y), min(cocs.z, cocs.w));
+    float hi = max(max(cocs.x, cocs.y), max(cocs.z, cocs.w));
+    float coc;
+    if (lo >= 0.0 || hi <= 0.0)
+        coc = dot(cocs, 0.25);
+    else
+    {
+        coc = cocs.x;
+        coc = abs(cocs.y) < abs(coc) ? cocs.y : coc;
+        coc = abs(cocs.z) < abs(coc) ? cocs.z : coc;
+        coc = abs(cocs.w) < abs(coc) ? cocs.w : coc;
+    }
+    _PurrDofOut[id.xy] = float4(0.25 * (a.rgb + b.rgb + c.rgb + d.rgb), coc);
+}
+
+groupshared float gs_Far[64];
+groupshared float gs_Near[64];
+
+[numthreads(8, 8, 1)]
+void Tiles(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint gi : SV_GroupIndex)
+{
+    uint2 p = gid.xy * 8 + gtid.xy;
+    float c = all(p < (uint2)_PurrDofHalfSize.xy) ? _PurrDofPyramid.Load(int3(p, 0)).a : 0.0;
+    gs_Far[gi] = max(c, 0.0);
+    gs_Near[gi] = max(-c, 0.0);
+    GroupMemoryBarrierWithGroupSync();
+    [unroll] for (uint s = 32; s > 0; s >>= 1)
+    {
+        if (gi < s)
+        {
+            gs_Far[gi] = max(gs_Far[gi], gs_Far[gi + s]);
+            gs_Near[gi] = max(gs_Near[gi], gs_Near[gi + s]);
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (gi == 0)
+        _PurrDofTilesOut[gid.xy] = float2(gs_Far[0], gs_Near[0]);
+}
+
+[numthreads(8, 8, 1)]
+void Dilate(uint3 id : SV_DispatchThreadID)
+{
+    int2 t = (int2)id.xy;
+    int2 count = (int2)_PurrDofViewport.zw;
+    if (any(t >= count))
+        return;
+    float2 own = _PurrDofTiles.Load(int3(t, 0));
+    float nearMax = own.y;
+    int r = (int)ceil(_PurrDofSampling.w / 8.0);
+    for (int y = -r; y <= r; ++y)
+    {
+        for (int x = -r; x <= r; ++x)
+        {
+            int2 n = t + int2(x, y);
+            if (any(n < 0) || any(n >= count))
+                continue;
+            float c = _PurrDofTiles.Load(int3(n, 0)).y;
+            float2 gap = max(abs(float2(x, y)) - 1.0, 0.0) * 8.0; // half-res pixels between the two tiles
+            if (c > length(gap))
+                nearMax = max(nearMax, c);
+        }
+    }
+    _PurrDofTilesOut[t] = float2(own.x, nearMax);
+}
+
+// interleaved gradient noise (Jimenez 2014): per-pixel rotation of the sample pattern
+float PurrDofNoise(float2 p)
+{
+    return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
+}
+
+// Radius of the aperture's boundary at an angle (1: the circle through the blade corners)
+float PurrDofAperture(float theta)
+{
+    float blades = _PurrDofAperture.x;
+    if (blades < 3.0)
+        return 1.0;
+    float seg = TWO_PI / blades;
+    float a = theta - _PurrDofAperture.z;
+    float phi = a - seg * floor(a / seg) - 0.5 * seg; // angle from the blade edge's normal
+    return lerp(cos(0.5 * seg) / cos(phi), 1.0, _PurrDofAperture.y);
+}
+
+float PurrDofLod(float radius, float samples)
+{
+    // mip whose texel is about the spacing of the samples: every sample is a prefiltered footprint, no rings
+    return clamp(log2(max(radius * sqrt(PI / samples), 1.0)) - 0.5, 0.0, _PurrDofSampling.z);
+}
+
+[numthreads(8, 8, 1)]
+void Gather(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_PurrDofHalfSize.xy))
+        return;
+    float4 center = _PurrDofPyramid.Load(int3(id.xy, 0));
+    float2 tile = _PurrDofTiles.Load(int3(id.xy >> 3, 0));
+    float2 uv0 = ((float2)id.xy + 0.5) * _PurrDofHalfSize.zw;
+    float rotation = TWO_PI * frac(PurrDofNoise((float2)id.xy) + _PurrDofAperture.w);
+
+    // background (and in focus): gathered over the pixel's own CoC from samples whose blur covers the pixel
+    float3 bg = center.rgb;
+    float cp = center.a;
+    if (cp > 0.5)
+    {
+        float n = _PurrDofSampling.x;
+        float lod = PurrDofLod(cp, n);
+        float4 acc = float4(center.rgb, 1.0) * rcp(max(cp * cp, 1.0));
+        for (float k = 0.0; k < n; k += 1.0)
+        {
+            float theta = k * kGoldenAngle + rotation;
+            float s, c;
+            sincos(theta, s, c);
+            float d = sqrt((k + 0.5) / n) * cp; // distance in the aperture's shape
+            float2 uv = uv0 + float2(c, s) * (d * PurrDofAperture(theta)) * _PurrDofHalfSize.zw;
+            float4 v = _PurrDofPyramid.SampleLevel(s_trilinear_clamp_sampler, uv, lod);
+            float w = saturate(v.a - d + 1.0) * rcp(max(v.a * v.a, 1.0));
+            acc += float4(v.rgb, 1.0) * w;
+        }
+        bg = acc.rgb / acc.a;
+    }
+
+    // foreground: near samples whose blur covers the pixel; the covered fraction of the disc is the layer's alpha.
+    // The samples get denser towards the centre (one per ring of width rn / n): a small near CoC is covered by many of
+    // them (no jump from sharp to blurred where a surface leaves the focus), large ones by the sparse outer samples,
+    // each read from the mip of its own spacing
+    float4 fg = 0.0;
+    float rn = tile.y;
+    if (rn > 0.5)
+    {
+        float n = _PurrDofSampling.y;
+        float4 acc = 0.0;
+        for (float k = 0.0; k < n; k += 1.0)
+        {
+            float theta = k * kGoldenAngle + rotation;
+            float s, c;
+            sincos(theta, s, c);
+            float d = (k + 0.5) / n * rn;
+            float area = TWO_PI * d * rn / n; // half-res pixels this sample stands for
+            float lod = clamp(log2(max(sqrt(area), 1.0)) - 0.5, 0.0, _PurrDofSampling.z);
+            float2 uv = uv0 + float2(c, s) * (d * PurrDofAperture(theta)) * _PurrDofHalfSize.zw;
+            float4 v = _PurrDofPyramid.SampleLevel(s_trilinear_clamp_sampler, uv, lod);
+            float cn = -v.a;
+            // near blur from 3 full-res px on (below it the full-res slight blur of Combine), energy over its disc
+            float w = saturate(cn - d + 1.0) * saturate(cn - 1.5) * area * rcp(PI * max(cn * cn, 1.0));
+            acc += float4(v.rgb, 1.0) * w;
+        }
+        float alpha = saturate(acc.a);
+        fg = acc.a > 1e-6 ? float4(acc.rgb * (alpha / acc.a), alpha) : 0.0;
+    }
+    _PurrDofOut[id.xy] = float4(bg, cp);
+    _PurrDofOut2[id.xy] = fg;
+}
+
+#define PURR_S2(a, b) t = a; a = min(t, b); b = max(t, b);
+#define PURR_MN3(a, b, c) PURR_S2(a, b); PURR_S2(a, c);
+#define PURR_MX3(a, b, c) PURR_S2(b, c); PURR_S2(a, c);
+#define PURR_MNMX3(a, b, c) PURR_MX3(a, b, c); PURR_S2(a, b);
+#define PURR_MNMX4(a, b, c, d) PURR_S2(a, b); PURR_S2(c, d); PURR_S2(a, c); PURR_S2(b, d);
+#define PURR_MNMX5(a, b, c, d, e) PURR_S2(a, b); PURR_S2(c, d); PURR_MN3(a, c, e); PURR_MX3(b, d, e);
+#define PURR_MNMX6(a, b, c, d, e, f) PURR_S2(a, d); PURR_S2(b, e); PURR_S2(c, f); PURR_MN3(a, b, c); PURR_MX3(d, e, f);
+
+// Median of nine per channel: a min / max exchange network dropping the extremes of growing subsets
+float3 PurrDofMedian9(float3 v[9])
+{
+    float3 t;
+    PURR_MNMX6(v[0], v[1], v[2], v[3], v[4], v[5]);
+    PURR_MNMX5(v[1], v[2], v[3], v[4], v[6]);
+    PURR_MNMX4(v[2], v[3], v[4], v[7]);
+    PURR_MNMX3(v[3], v[4], v[8]);
+    return v[4];
+}
+
+[numthreads(8, 8, 1)]
+void Filter(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_PurrDofHalfSize.xy))
+        return;
+    int2 p = (int2)id.xy;
+    int2 last = (int2)_PurrDofHalfSize.xy - 1;
+    float4 center = _PurrDofBg.Load(int3(p, 0));
+    float3 bg = center.rgb;
+    float4 fg = 0.0;
+    float3 v[9];
+    [unroll] for (int i = 0; i < 9; ++i)
+    {
+        int2 o = int2(i % 3, i / 3) - 1;
+        int2 n = clamp(p + o, 0, last);
+        float4 b = _PurrDofBg.Load(int3(n, 0));
+        v[i] = b.a > 0.5 ? b.rgb : center.rgb; // in-focus neighbours don't pull their sharp colour into the blur
+        float w = (o.x == 0 ? 2.0 : 1.0) * (o.y == 0 ? 2.0 : 1.0);
+        fg += _PurrDofFg.Load(int3(n, 0)) * w;
+    }
+    if (center.a > 1.0)
+        bg = PurrDofMedian9(v);
+    _PurrDofOut[id.xy] = float4(bg, center.a);
+    _PurrDofOut2[id.xy] = fg * (1.0 / 16.0);
+}
+
+// "Slight out of focus" at full resolution: a disc of `radius` (px) around q from the full-res colour; samples count
+// when their own blur reaches q, so in-focus neighbours stay out of it
+float3 PurrDofSlight(int2 q, float radius, float3 center, float rotation)
+{
+    int2 last = (int2)_PurrDofViewport.xy - 1;
+    float4 acc = float4(center, 1.0);
+    for (float k = 0.0; k < 12.0; k += 1.0)
+    {
+        float theta = k * kGoldenAngle + rotation;
+        float s, c;
+        sincos(theta, s, c);
+        float d = sqrt((k + 0.5) / 12.0) * radius;
+        int2 p = clamp(q + (int2)round(float2(c, s) * (d * PurrDofAperture(theta))), 0, last);
+        float cj = abs(PurrDofCoC(_PurrDofDepth.Load(int3(p, 0))));
+        acc += float4(_PurrDofInput.Load(int3(p, 0)).rgb, 1.0) * saturate(cj - d + 1.0);
+    }
+    return acc.rgb / acc.a;
+}
+
+[numthreads(8, 8, 1)]
+void Combine(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_PurrDofViewport.xy))
+        return;
+    int2 q = (int2)id.xy;
+    float4 source = _PurrDofInput.Load(int3(q, 0));
+
+    // after TAA: the CoC of the nearest depth around the pixel, so the silhouettes of in-focus objects stay sharp and
+    // stable; before TAA: the pixel's own jittered depth - TAA resolves the silhouettes over the blur
+    float nearest = LoadDepth(q);
+    if (_PurrDofLimits.w < 0.5)
+    {
+        [unroll] for (int y = -1; y <= 1; ++y)
+            [unroll] for (int x = -1; x <= 1; ++x)
+                nearest = NearestDepth(nearest, LoadDepth(q + int2(x, y)));
+    }
+    float coc = PurrDofCoC(nearest);
+
+    // slight out of focus (both sides) at full resolution
+    float rotation = TWO_PI * frac(PurrDofNoise((float2)q) + _PurrDofAperture.w);
+    float3 color = abs(coc) > 0.5 ? PurrDofSlight(q, min(abs(coc), 5.0), source.rgb, rotation) : source.rgb;
+
+    // above 4 px the half-res background: bilinear, weighted by CoC similarity (no bleeding across silhouettes)
+    if (coc > 4.0)
+    {
+        float2 h = ((float2)q + 0.5) * 0.5 - 0.5;
+        int2 h0 = (int2)floor(h);
+        float2 f = h - (float2)h0;
+        int2 last = (int2)_PurrDofHalfSize.xy - 1;
+        float4 b00 = _PurrDofBg.Load(int3(clamp(h0, 0, last), 0));
+        float4 b10 = _PurrDofBg.Load(int3(clamp(h0 + int2(1, 0), 0, last), 0));
+        float4 b01 = _PurrDofBg.Load(int3(clamp(h0 + int2(0, 1), 0, last), 0));
+        float4 b11 = _PurrDofBg.Load(int3(clamp(h0 + int2(1, 1), 0, last), 0));
+        float4 w = float4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+        w *= rcp(1.0 + abs(2.0 * float4(b00.a, b10.a, b01.a, b11.a) - coc)) + 1e-4;
+        float3 bg = (b00.rgb * w.x + b10.rgb * w.y + b01.rgb * w.z + b11.rgb * w.w) / dot(w, 1.0);
+        color = lerp(color, bg, saturate(coc - 4.0));
+    }
+
+    // foreground over it (premultiplied)
+    float4 fg = _PurrDofFg.SampleLevel(s_linear_clamp_sampler, ((float2)q + 0.5) * 0.5 * _PurrDofHalfSize.zw, 0.0);
+    color = color * (1.0 - fg.a) + fg.rgb;
+
+    _PurrDofOutput[q] = float4(color, source.a);
+}

@@ -20,7 +20,13 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>
         /// Use this for a more realistic but slower depth of field.
         /// </summary>
-        Bokeh
+        Bokeh,
+
+        /// <summary>
+        /// PURR: the HDRP fork's cinematic depth of field - a thin lens (the camera's physical properties or the Bokeh
+        /// parameters), separate foreground and background layers gathered from a prefiltered pyramid, large blur radii.
+        /// </summary>
+        PurrCinematic,
     }
 
     /// <summary>
@@ -213,6 +219,39 @@ namespace UnityEngine.Rendering.Universal
         /// </summary>
         [Tooltip("The rotation of aperture blades in degrees.")]
         public ClampedFloatParameter bladeRotation = new ClampedFloatParameter(0f, -180f, 180f);
+
+        // PURR: PURR Cinematic's parameters
+
+        /// <summary>
+        /// PURR Cinematic: the lens (focus distance, aperture, focal length, blades) from the camera's physical properties
+        /// when the camera uses them (Cinemachine's physical lens, a focus puller's script); otherwise the parameters above.
+        /// </summary>
+        [Tooltip("PURR Cinematic: the lens (focus distance, aperture, focal length, blade count and curvature) from the camera's physical properties when the camera uses them; otherwise the Focus Distance, Focal Length, Aperture and blades above.")]
+        public BoolParameter physicalCamera = new BoolParameter(true);
+
+        /// <summary>
+        /// PURR Cinematic: largest blur radius behind the focus (pixels at 1080p; scales with the resolution).
+        /// </summary>
+        [Tooltip("PURR Cinematic: largest blur radius behind the focus, in pixels at 1080p (scales with the resolution).")]
+        public ClampedFloatParameter farMaxBlur = new ClampedFloatParameter(64f, 0f, 128f);
+
+        /// <summary>
+        /// PURR Cinematic: largest blur radius in front of the focus (pixels at 1080p; scales with the resolution).
+        /// </summary>
+        [Tooltip("PURR Cinematic: largest blur radius in front of the focus, in pixels at 1080p (scales with the resolution).")]
+        public ClampedFloatParameter nearMaxBlur = new ClampedFloatParameter(32f, 0f, 64f);
+
+        /// <summary>
+        /// PURR Cinematic: samples of the background blur per pixel (half resolution).
+        /// </summary>
+        [Tooltip("PURR Cinematic: samples of the background blur per pixel (half resolution).")]
+        public ClampedIntParameter farSampleCount = new ClampedIntParameter(48, 16, 64);
+
+        /// <summary>
+        /// PURR Cinematic: samples of the foreground blur per pixel (half resolution).
+        /// </summary>
+        [Tooltip("PURR Cinematic: samples of the foreground blur per pixel (half resolution).")]
+        public ClampedIntParameter nearSampleCount = new ClampedIntParameter(36, 16, 48);
 
         /// <summary>
         /// Tells if the post process needs to be rendered or not.
