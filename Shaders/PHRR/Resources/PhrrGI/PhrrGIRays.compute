@@ -1,0 +1,39 @@
+// PHRR GI (P3): probe rays as inline ray queries against PHRR's ray tracing scene (PhrrRtScene.hlsl). One thread per
+// (ray, probe row), the rows of every cascade updated this frame in one dispatch (PhrrGIUpdate.hlsl). The hit's radiance
+// comes from PhrrGIHitShading.hlsl (sun, local lights, emission, the sky on misses, multi-bounce through the probes);
+// written to _PhrrGIRaysRW as radiance + distance (negative: a back face - the probe may sit inside geometry).
+#pragma kernel ProbeRays
+#pragma require inlineraytracing
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/EntityLighting.hlsl"
+SamplerState s_linear_clamp_sampler;
+SamplerState s_trilinear_clamp_sampler;
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PHRR/GI/PhrrRtScene.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PHRR/GI/PhrrRtLights.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PHRR/GI/PhrrGI.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PHRR/GI/PhrrGIUpdate.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PHRR/GI/PhrrGIHitShading.hlsl"
+
+RWTexture2D<float4> _PhrrGIRaysRW;
+float4x4 _PhrrGIRotation;      // this frame's random rotation of the ray directions
+
+[numthreads(64, 1, 1)]
+void ProbeRays(uint3 id : SV_DispatchThreadID)
+{
+    int r = (int)id.x;
+    int row = (int)id.y;
+    if (r >= _PhrrGIUpdate.w)
+        return;
+    int c, storage;
+    PhrrGIRow(row, c, storage);
+    int3 g = PhrrGILattice(c, storage);
+    float3 origin = PhrrGIProbePosition(c, g);
+    float3 dir = normalize(mul((float3x3)_PhrrGIRotation, PhrrGIFibonacci((float)r, (float)_PhrrGIUpdate.w)));
+
+    float hitT;
+    bool backFace;
+    float3 radiance = PhrrGIRayRadiance(origin, dir, 0.0, (uint)r * 1973u + (uint)row * 9277u + (uint)_PhrrGIUpdate.z * 26699u, hitT, backFace);
+    // back face: the probe looks at the inside of a surface (negative distance)
+    _PhrrGIRaysRW[int2(r, row)] = backFace ? float4(0.0, 0.0, 0.0, -0.2 * hitT) : float4(radiance, hitT);
+}

@@ -6,6 +6,7 @@
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RealtimeLights.hlsl"
 // PHRR: exposure (ambient and reflections pre-exposed below)
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PHRR/PhrrExposure.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PHRR/GI/PhrrGI.hlsl"
 
 #define AMBIENT_PROBE_BUFFER 0
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/AmbientProbe.hlsl"
@@ -507,6 +508,29 @@ half3 SubtractDirectMainLightFromLightmap(Light mainLight, half3 normalWS, half3
     return min(bakedGI, realtimeShadow);
 }
 
+// PHRR on URP: GlobalIllumination()'s ambient (URP's SH / APV) and sky reflection replaced by PHRR GI where it has
+// probes - the diffuse irradiance / PI along the normal, the reflection as the probes' radiance around the material's
+// dominant reflection direction (HDRP fork: the light loop's sky branch, PHRR Reflections). Physical units: the caller
+// pre-exposes.
+void PhrrGIApply(float3 positionWS, float3 normalWS, float3 viewDirectionWS, float perceptualRoughness, inout float3 indirectDiffuse,
+                 inout float3 indirectSpecular)
+{
+    float3 irradiance;
+    if (!PhrrGIIrradiance(positionWS, normalWS, viewDirectionWS, irradiance))
+        return;
+    indirectDiffuse = irradiance;
+    if (_PhrrGIReflect.x > 0.5)
+    {
+        float3 R = reflect(-viewDirectionWS, normalWS);
+        float3 dominant = GetSpecularDominantDir(normalWS, R, perceptualRoughness, ClampNdotV(dot(normalWS, viewDirectionWS)));
+        float roughness = PerceptualRoughnessToRoughness(perceptualRoughness);
+        dominant = normalize(lerp(dominant, R, saturate(smoothstep(0.0, 1.0, roughness * roughness))));
+        float3 reflection;
+        if (PhrrGIIrradiance(positionWS, dominant, viewDirectionWS, reflection))
+            indirectSpecular = reflection;
+    }
+}
+
 half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float clearCoatMask,
     half3 bakedGI, half occlusion, float3 positionWS,
     half3 normalWS, half3 viewDirectionWS, float2 normalizedScreenSpaceUV)
@@ -515,9 +539,15 @@ half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float cl
     half NoV = saturate(dot(normalWS, viewDirectionWS));
     half fresnelTerm = Pow4(1.0 - NoV);
 
-    // PHRR: ambient and reflections in physical units, pre-exposed (PhrrExposure.hlsl)
-    half3 indirectDiffuse = bakedGI * PhrrExposure();
-    half3 indirectSpecular = GlossyEnvironmentReflection(reflectVector, positionWS, brdfData.perceptualRoughness, 1.0h, normalizedScreenSpaceUV) * PhrrExposure();
+    // PHRR: ambient and reflections in physical units - PHRR GI's probes where they are (not for lightmapped renderers) -
+    // pre-exposed (PhrrExposure.hlsl)
+    float3 indirectDiffuse = bakedGI;
+    float3 indirectSpecular = GlossyEnvironmentReflection(reflectVector, positionWS, brdfData.perceptualRoughness, 1.0h, normalizedScreenSpaceUV);
+#if !defined(LIGHTMAP_ON) && !defined(DYNAMICLIGHTMAP_ON)
+    PhrrGIApply(positionWS, normalWS, viewDirectionWS, brdfData.perceptualRoughness, indirectDiffuse, indirectSpecular);
+#endif
+    indirectDiffuse *= PhrrExposure();
+    indirectSpecular *= PhrrExposure();
 
     half3 color = EnvironmentBRDF(brdfData, indirectDiffuse, indirectSpecular, fresnelTerm);
 

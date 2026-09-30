@@ -336,6 +336,7 @@ namespace VGeo
 #endif
 #if VGEO_URP
             InitUrp(); // URP: the visibility-buffer and history passes, enqueued per camera
+            PhrrGIRegister(); // PHRR on URP: VGeo's proxies in PHRR GI's ray tracing scene
 #endif
 
             RenderPipelineManager.beginContextRendering += OnBeginContextRendering;
@@ -358,6 +359,9 @@ namespace VGeo
         {
 #if VGEO_HDRP
             PhrrUnregister();
+#endif
+#if VGEO_URP
+            PhrrGIUnregister();
 #endif
             RenderPipelineManager.beginContextRendering -= OnBeginContextRendering;
             RenderPipelineManager.endContextRendering -= OnEndContextRendering;

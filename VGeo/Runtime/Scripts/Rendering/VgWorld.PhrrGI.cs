@@ -1,8 +1,12 @@
-#if VGEO_HDRP
+#if VGEO_HDRP || VGEO_URP
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
+#if VGEO_HDRP
 using UnityEngine.Rendering.HighDefinition;
+#else
+using UnityEngine.Rendering.Universal; // PHRR on URP
+#endif
 
 namespace VGeo
 {
