@@ -108,3 +108,10 @@ tonemapping, APV, motion blur) unless the HDRP fork's look needs more.
 * 2026-09-30: U4 step 2 - the Bistro through VGeo on PHRR-URP (its 2482 renderers converted, PHRR/Lit resolved from
   the visibility buffer): the HDRP fork's camera frames match the MeshRenderer version (shadow edges from VGeo's
   shadow raster). Next: PHRR GI (U5), then VGeo's native hooks (sun clipmap as URP's main light shadow).
+* 2026-09-30: U5 step 1 - PHRR GI's world probes on URP (PhrrRtScene, PhrrRtLights, PhrrGI.Probes, the volume
+  component; compute shaders unchanged but the sky: the ambient probe packed for SampleSH9 and the reflection cubemap).
+  The lookup is in URP's GlobalIllumination(): every URP Lit based shader and VGeo's resolve get it, forward and
+  deferred; it replaces URP's SH / APV (not lightmaps) and the sky reflection (rough: the probes' radiance; smooth: the
+  sharp reflection dimmed by the probes' sky occlusion). Test scene: bounce light, colour bleeding. Needs DX12 (batch
+  mode: -force-d3d12). Next: the Bistro with PHRR GI against the HDRP fork; the lookup per pixel at full resolution (the
+  HDRP fork resolves at half resolution: cost to measure); screen probes; the café's lamps (CafeLook) in the test project.
