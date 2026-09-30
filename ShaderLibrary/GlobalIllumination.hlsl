@@ -527,7 +527,14 @@ void PhrrGIApply(float3 positionWS, float3 normalWS, float3 viewDirectionWS, flo
         dominant = normalize(lerp(dominant, R, saturate(smoothstep(0.0, 1.0, roughness * roughness))));
         float3 reflection;
         if (PhrrGIIrradiance(positionWS, dominant, viewDirectionWS, reflection))
-            indirectSpecular = reflection;
+        {
+            // smooth surfaces keep the sharp sky reflection, dimmed by how much of the sky the probes see around it
+            // (their radiance against the ambient probe's); rough ones take the probes' radiance
+            float sky = max(dot(max(SampleSH(dominant), 0.0), float3(0.2126, 0.7152, 0.0722)), 1e-4);
+            float occlusion = saturate(dot(reflection, float3(0.2126, 0.7152, 0.0722)) / sky);
+            float rough = saturate((perceptualRoughness - 0.25) / 0.35);
+            indirectSpecular = lerp(indirectSpecular * occlusion, reflection, rough);
+        }
     }
 }
 

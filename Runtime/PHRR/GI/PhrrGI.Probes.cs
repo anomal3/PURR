@@ -102,7 +102,7 @@ namespace UnityEngine.Rendering.Universal
         // dispatch whose texture is not set ("Property (_PhrrGIIrradiance) is not set" - HDRP's deferred lighting did not
         // run at all in a fresh editor session until PHRR GI had run once)
         /// <summary>The probes were updated for this frame and the lighting looks them up (the screen probes need them).</summary>
-        internal static bool LookupActive { get; private set; }
+        public static bool LookupActive { get; private set; }
 
         static void SetLookupOff()
         {
