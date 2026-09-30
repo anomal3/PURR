@@ -205,7 +205,7 @@ namespace VGeo
         {
             { "HDRP/Lit", "Hidden/VGeo/LitResolve" },
             { "Universal Render Pipeline/Lit", "Hidden/VGeo/URP/LitResolve" },
-            { "PHRR/Lit", "Hidden/VGeo/URP/PhrrLitResolve" }, // PHRR on URP: the HDRP-style main shader
+            { "PURR/Lit", "Hidden/VGeo/URP/PurrLitResolve" }, // PURR: the HDRP-style main shader
         };
 
         /// <summary>The visibility-buffer resolve shader for materials of `source` (null: none in any pipeline).</summary>

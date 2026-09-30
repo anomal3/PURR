@@ -145,8 +145,8 @@ namespace VGeo
         public bool sunClipmapSoftShadows = true;
         [Tooltip("Farthest caster distance (m) whose penumbra the soft shadows resolve (sets the blocker search radius).")]
         [Range(2f, 200f)] public float sunClipmapPenumbraRange = 40f;
-        [Tooltip("PHRR GI: triangles of the proxy mesh each VG mesh gets in PHRR GI's ray-tracing scene (the finest cut of its DAG within the budget).")]
-        [Range(64, 20000)] public int phrrGIProxyTriangles = 2000;
+        [Tooltip("PURR GI: triangles of the proxy mesh each VG mesh gets in PURR GI's ray-tracing scene (the finest cut of its DAG within the budget).")]
+        [Range(64, 20000), UnityEngine.Serialization.FormerlySerializedAs("phrrGIProxyTriangles")] public int purrGIProxyTriangles = 2000;
         [Tooltip("Alpha-tested VG casters (foliage) are drawn into the cached pages (clipmap, M13 splits) with an alpha mask of their material (HDRP/Lit and graphs with a recognised alpha-clip texture). Wind does not move their shadow in the pages.")]
         public bool pageAlphaMasks = true;
         [Tooltip("Texels per side of an alpha mask (one layer per texture of a texture array, full mip chain).")]

@@ -4,9 +4,9 @@
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/EntityLighting.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/ImageBasedLighting.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RealtimeLights.hlsl"
-// PHRR: exposure (ambient and reflections pre-exposed below)
-#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PHRR/PhrrExposure.hlsl"
-#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PHRR/GI/PhrrGI.hlsl"
+// PURR: exposure (ambient and reflections pre-exposed below)
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrExposure.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrGI.hlsl"
 
 #define AMBIENT_PROBE_BUFFER 0
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/AmbientProbe.hlsl"
@@ -508,25 +508,25 @@ half3 SubtractDirectMainLightFromLightmap(Light mainLight, half3 normalWS, half3
     return min(bakedGI, realtimeShadow);
 }
 
-// PHRR on URP: GlobalIllumination()'s ambient (URP's SH / APV) and sky reflection replaced by PHRR GI where it has
+// PURR on URP: GlobalIllumination()'s ambient (URP's SH / APV) and sky reflection replaced by PURR GI where it has
 // probes - the diffuse irradiance / PI along the normal, the reflection as the probes' radiance around the material's
 // dominant reflection direction (HDRP fork: the light loop's sky branch, PHRR Reflections). Physical units: the caller
 // pre-exposes.
-void PhrrGIApply(float3 positionWS, float3 normalWS, float3 viewDirectionWS, float perceptualRoughness, inout float3 indirectDiffuse,
+void PurrGIApply(float3 positionWS, float3 normalWS, float3 viewDirectionWS, float perceptualRoughness, inout float3 indirectDiffuse,
                  inout float3 indirectSpecular)
 {
     float3 irradiance;
-    if (!PhrrGIIrradiance(positionWS, normalWS, viewDirectionWS, irradiance))
+    if (!PurrGIIrradiance(positionWS, normalWS, viewDirectionWS, irradiance))
         return;
     indirectDiffuse = irradiance;
-    if (_PhrrGIReflect.x > 0.5)
+    if (_PurrGIReflect.x > 0.5)
     {
         float3 R = reflect(-viewDirectionWS, normalWS);
         float3 dominant = GetSpecularDominantDir(normalWS, R, perceptualRoughness, ClampNdotV(dot(normalWS, viewDirectionWS)));
         float roughness = PerceptualRoughnessToRoughness(perceptualRoughness);
         dominant = normalize(lerp(dominant, R, saturate(smoothstep(0.0, 1.0, roughness * roughness))));
         float3 reflection;
-        if (PhrrGIIrradiance(positionWS, dominant, viewDirectionWS, reflection))
+        if (PurrGIIrradiance(positionWS, dominant, viewDirectionWS, reflection))
         {
             // smooth surfaces keep the sharp sky reflection, dimmed by how much of the sky the probes see around it
             // (their radiance against the ambient probe's); rough ones take the probes' radiance
@@ -546,15 +546,15 @@ half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float cl
     half NoV = saturate(dot(normalWS, viewDirectionWS));
     half fresnelTerm = Pow4(1.0 - NoV);
 
-    // PHRR: ambient and reflections in physical units - PHRR GI's probes where they are (not for lightmapped renderers) -
-    // pre-exposed (PhrrExposure.hlsl)
+    // PURR: ambient and reflections in physical units - PURR GI's probes where they are (not for lightmapped renderers) -
+    // pre-exposed (PurrExposure.hlsl)
     float3 indirectDiffuse = bakedGI;
     float3 indirectSpecular = GlossyEnvironmentReflection(reflectVector, positionWS, brdfData.perceptualRoughness, 1.0h, normalizedScreenSpaceUV);
 #if !defined(LIGHTMAP_ON) && !defined(DYNAMICLIGHTMAP_ON)
-    PhrrGIApply(positionWS, normalWS, viewDirectionWS, brdfData.perceptualRoughness, indirectDiffuse, indirectSpecular);
+    PurrGIApply(positionWS, normalWS, viewDirectionWS, brdfData.perceptualRoughness, indirectDiffuse, indirectSpecular);
 #endif
-    indirectDiffuse *= PhrrExposure();
-    indirectSpecular *= PhrrExposure();
+    indirectDiffuse *= PurrExposure();
+    indirectSpecular *= PurrExposure();
 
     half3 color = EnvironmentBRDF(brdfData, indirectDiffuse, indirectSpecular, fresnelTerm);
 
@@ -564,7 +564,7 @@ half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float cl
     }
 
 #if defined(_CLEARCOAT) || defined(_CLEARCOATMAP)
-    half3 coatIndirectSpecular = GlossyEnvironmentReflection(reflectVector, positionWS, brdfDataClearCoat.perceptualRoughness, 1.0h, normalizedScreenSpaceUV) * PhrrExposure();
+    half3 coatIndirectSpecular = GlossyEnvironmentReflection(reflectVector, positionWS, brdfDataClearCoat.perceptualRoughness, 1.0h, normalizedScreenSpaceUV) * PurrExposure();
     // TODO: "grazing term" causes problems on full roughness
     half3 coatColor = EnvironmentBRDFClearCoat(brdfDataClearCoat, clearCoatMask, coatIndirectSpecular, fresnelTerm);
 
@@ -602,14 +602,14 @@ half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float cl
     half NoV = saturate(dot(normalWS, viewDirectionWS));
     half fresnelTerm = Pow4(1.0 - NoV);
 
-    // PHRR: ambient and reflections in physical units, pre-exposed (PhrrExposure.hlsl)
-    half3 indirectDiffuse = bakedGI * PhrrExposure();
-    half3 indirectSpecular = GlossyEnvironmentReflection(reflectVector, brdfData.perceptualRoughness, half(1.0)) * PhrrExposure();
+    // PURR: ambient and reflections in physical units, pre-exposed (PurrExposure.hlsl)
+    half3 indirectDiffuse = bakedGI * PurrExposure();
+    half3 indirectSpecular = GlossyEnvironmentReflection(reflectVector, brdfData.perceptualRoughness, half(1.0)) * PurrExposure();
 
     half3 color = EnvironmentBRDF(brdfData, indirectDiffuse, indirectSpecular, fresnelTerm);
 
 #if defined(_CLEARCOAT) || defined(_CLEARCOATMAP)
-    half3 coatIndirectSpecular = GlossyEnvironmentReflection(reflectVector, brdfDataClearCoat.perceptualRoughness, half(1.0)) * PhrrExposure();
+    half3 coatIndirectSpecular = GlossyEnvironmentReflection(reflectVector, brdfDataClearCoat.perceptualRoughness, half(1.0)) * PurrExposure();
     // TODO: "grazing term" causes problems on full roughness
     half3 coatColor = EnvironmentBRDFClearCoat(brdfDataClearCoat, clearCoatMask, coatIndirectSpecular, fresnelTerm);
 

@@ -166,7 +166,7 @@ namespace VGeo
         {
             "HDRP/Lit",
             "Universal Render Pipeline/Lit", "Universal Render Pipeline/Simple Lit", "Universal Render Pipeline/Complex Lit",
-            "PHRR/Lit", // PHRR on URP: URP's ShadowCasterPass.hlsl
+            "PURR/Lit", // PURR: URP's ShadowCasterPass.hlsl
         };
 
         /// <summary>

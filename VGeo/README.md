@@ -1,9 +1,10 @@
-# VGeo — virtual geometry of PHRR
+# VGeo — virtual geometry of PURR
 
-Part of **PHRR - Proper High-Resolution Render** (this package, folder `VGeo`). Formerly **UNanite**, a separate
-package up to 0.14.0-preview (its history: the frozen repository anomal3/UNanite, last commit ef6dc06).
-> **HDRP development moved to PHRR on 2026-09-28** (repository anomal3/PHRR, folder `VGeo`). This repository continues
-> as the standalone package for **stock HDRP and URP** (URP support: 0.15.0-preview, see *URP* below).
+Part of **PURR - Proper Universal-Resolution Render** (this package, a fork of URP; folder `VGeo`). Formerly
+**UNanite**, a separate package up to 0.14.0-preview (its history: the frozen repository anomal3/UNanite), then part
+of **PHRR** (the HDRP fork, anomal3/PHRR, from 2026-09-28); since 2026-09-30 it lives here, merged with the frozen
+repository's URP support (0.15.0-preview, see *URP* below). The HDRP code paths (`VGEO_HDRP`) are kept from PHRR but are
+not built in PURR.
 
 Formerly **UNanite** (renamed in 0.14.0-preview: namespace `VGeo`, package `com.vgeo.virtualgeometry`, menus **Tools/VGeo**).
 
@@ -15,8 +16,8 @@ milestone: [Documentation~/Milestones.md](Documentation~/Milestones.md). Design:
 
 ## Install
 
-VGeo comes with PHRR: `Packages/manifest.json` → `"com.unity.render-pipelines.high-definition": "file:<path to PHRR>"`
-(PHRR keeps HDRP's package id). Requirements: Unity 6000.4, Windows. A welcome window opens after install
+VGeo comes with PURR: `Packages/manifest.json` → `"com.unity.render-pipelines.universal": "file:<path to PURR>"`
+(PURR keeps URP's package id). Requirements: Unity 6000.4, Windows. A welcome window opens after install
 (checkbox *Show this window at every startup*; **Tools/VGeo/Welcome**). Player builds need nothing
 extra: page files go to `StreamingAssets/VGeo`, the shader variants of the runtime material twins are
 kept by temporary twin materials (`VgShaderVariantBuildStep`), the native builder is copied to the player.

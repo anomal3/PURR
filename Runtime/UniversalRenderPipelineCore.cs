@@ -1850,11 +1850,11 @@ namespace UnityEngine.Rendering.Universal
 
             // VisibleLight.finalColor already returns color in active color space
             lightColor = lightData.finalColor;
-            // PHRR: physical light units, pre-exposed (PhrrExposureSystem: exposure / pi with PHRR exposure, else 1)
-            float phrrScale = PhrrExposureSystem.lightScale;
-            lightColor.x *= phrrScale;
-            lightColor.y *= phrrScale;
-            lightColor.z *= phrrScale;
+            // PURR: physical light units, pre-exposed (PurrExposureSystem: exposure / pi with PURR exposure, else 1)
+            float purrScale = PurrExposureSystem.lightScale;
+            lightColor.x *= purrScale;
+            lightColor.y *= purrScale;
+            lightColor.z *= purrScale;
 
             if (light != null && light.bakingOutput.lightmapBakeType == LightmapBakeType.Mixed &&
                 0 <= light.bakingOutput.occlusionMaskChannel &&

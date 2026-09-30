@@ -1,0 +1,33 @@
+// PURR ray tracing scene: debug view - one inline ray per pixel from a camera, the hit's albedo lit by the sun (shadow ray)
+// and a flat ambient term, plus its emission. Checks geometry, materials, alpha test and the sun direction
+// (PurrGI.DebugRender).
+#pragma kernel CameraRays
+#pragma require inlineraytracing
+
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrRtScene.hlsl"
+
+RWTexture2D<float4> _PurrRtDebugOut;
+float4x4 _PurrRtInvViewProj;   // camera clip -> world (non-jittered, device depth)
+float4 _PurrRtCameraPos;
+float4 _PurrRtSunDir;          // xyz: direction towards the sun
+float4 _PurrRtSunColor;        // rgb: sun radiance scale for the debug view, w: ambient
+int4 _PurrRtDebugSize;         // xy: output size, z: albedo mip
+
+[numthreads(8, 8, 1)]
+void CameraRays(uint3 id : SV_DispatchThreadID)
+{
+    if (any((int2)id.xy >= _PurrRtDebugSize.xy))
+        return;
+    float2 ndc = float2((id.x + 0.5) / _PurrRtDebugSize.x * 2.0 - 1.0, (id.y + 0.5) / _PurrRtDebugSize.y * 2.0 - 1.0); // row 0 = bottom (ReadPixels)
+    float4 far = mul(_PurrRtInvViewProj, float4(ndc, 0.5, 1.0));
+    float3 dir = normalize(far.xyz / far.w - _PurrRtCameraPos.xyz);
+    float3 color = float3(0.45, 0.6, 0.85); // sky
+    PurrRtHit hit;
+    if (PurrRtTraceClosest(_PurrRtCameraPos.xyz, dir, 0.05, 10000.0, (float)_PurrRtDebugSize.z, hit))
+    {
+        float3 pos = _PurrRtCameraPos.xyz + dir * hit.t;
+        float sun = PurrRtOccluded(pos + hit.normalWS * 0.02, _PurrRtSunDir.xyz, 0.01, 10000.0) ? 0.0 : saturate(dot(hit.normalWS, _PurrRtSunDir.xyz));
+        color = hit.frontFace ? hit.albedo * (_PurrRtSunColor.rgb * sun + _PurrRtSunColor.w) + hit.emission * 0.001 : float3(1.0, 0.0, 1.0);
+    }
+    _PurrRtDebugOut[id.xy] = float4(color, 1.0);
+}

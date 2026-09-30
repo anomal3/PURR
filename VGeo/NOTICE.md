@@ -1,7 +1,7 @@
 # VGeo (formerly UNanite) - license and attribution
 
-VGeo ships inside PHRR (a fork of Unity's High Definition Render Pipeline). This license covers the files in
-this `VGeo` folder; PHRR's HDRP code stays under the Unity Companion License (`LICENSE.md` at the package root).
+VGeo ships inside PURR (a fork of Unity's Universal Render Pipeline). This license covers the files in
+this `VGeo` folder; PURR's URP code stays under the Unity Companion License (`LICENSE.md` at the package root).
 
 Copyright (C) 2026 Roman Koscheev (anomal3)
 

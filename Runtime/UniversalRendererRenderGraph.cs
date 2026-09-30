@@ -1361,8 +1361,8 @@ namespace UnityEngine.Rendering.Universal
             if (drawGizmos)
                 DrawRenderGraphGizmos(renderGraph, frameData, resourceData.activeColorTexture, resourceData.activeDepthTexture, GizmoSubset.PreImageEffects);
 
-            // PHRR: automatic exposure measures the frame before post-processing
-            PhrrExposureSystem.RecordMeasurePass(renderGraph, resourceData.activeColorTexture);
+            // PURR: automatic exposure measures the frame before post-processing
+            PurrExposureSystem.RecordMeasurePass(renderGraph, resourceData.activeColorTexture);
 
             RecordCustomRenderGraphPasses(renderGraph, RenderPassEvent.BeforeRenderingPostProcessing);
 

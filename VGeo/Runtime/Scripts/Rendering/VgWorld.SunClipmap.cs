@@ -439,14 +439,14 @@ namespace VGeo
 
         void PhrrRegister()
         {
-            PhrrGIRegister();
+            PurrGIRegister();
             m_PhrrProvider = PhrrReplacesCascades;
             PhrrSunShadow.replacesCascades = m_PhrrProvider;
         }
 
         void PhrrUnregister()
         {
-            PhrrGIUnregister();
+            PurrGIUnregister();
             if (m_PhrrProvider != null && ReferenceEquals(PhrrSunShadow.replacesCascades, m_PhrrProvider))
                 PhrrSunShadow.replacesCascades = null;
             m_PhrrProvider = null;

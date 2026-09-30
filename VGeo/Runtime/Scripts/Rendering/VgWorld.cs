@@ -336,7 +336,7 @@ namespace VGeo
 #endif
 #if VGEO_URP
             InitUrp(); // URP: the visibility-buffer and history passes, enqueued per camera
-            PhrrGIRegister(); // PHRR on URP: VGeo's proxies in PHRR GI's ray tracing scene
+            PurrGIRegister(); // PURR: VGeo's proxies in PURR GI's ray tracing scene
 #endif
 
             RenderPipelineManager.beginContextRendering += OnBeginContextRendering;
@@ -361,7 +361,7 @@ namespace VGeo
             PhrrUnregister();
 #endif
 #if VGEO_URP
-            PhrrGIUnregister();
+            PurrGIUnregister();
 #endif
             RenderPipelineManager.beginContextRendering -= OnBeginContextRendering;
             RenderPipelineManager.endContextRendering -= OnEndContextRendering;
@@ -673,7 +673,7 @@ namespace VGeo
             SetInstanceLightmap(handle, lightmapIndex, lightmapScaleOffset);
             m_InstanceMaterialCount[handle] = slots;
             m_LiveInstances++;
-            m_PhrrGIVersion++; // PHRR GI's scene is rebuilt on its next use
+            m_PurrGIVersion++; // PURR GI's scene is rebuilt on its next use
             MarkDirty(handle);
             return handle;
         }
@@ -750,7 +750,7 @@ namespace VGeo
             else
                 m_Instances[handle].flags &= ~VgInstanceGpu.FlagEnabled;
             if (before != m_Instances[handle].flags)
-                PhrrGIChanged();
+                PurrGIChanged();
             MarkDirty(handle);
         }
 
@@ -774,7 +774,7 @@ namespace VGeo
             m_InstanceMaterialCount[handle] = 0;
             m_FreeInstances.Push(handle);
             m_LiveInstances--;
-            m_PhrrGIVersion++;
+            m_PurrGIVersion++;
             MarkDirty(handle);
 
             if (m_LiveInstances == 0)

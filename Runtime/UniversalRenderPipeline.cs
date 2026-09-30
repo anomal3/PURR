@@ -315,7 +315,7 @@ namespace UnityEngine.Rendering.Universal
         protected override void Dispose(bool disposing)
         {
             Vrs.DisposeResources();
-            PhrrExposureSystem.Cleanup(); // PHRR
+            PurrExposureSystem.Cleanup(); // PURR
 
             if (apvIsEnabled)
             {
@@ -775,8 +775,8 @@ namespace UnityEngine.Rendering.Universal
                 cmd.Clear();
 
                 SetupPerCameraShaderConstants(cmd);
-                // PHRR: the camera's exposure (lights, ambient, reflections, sky and emission pre-exposed)
-                PhrrExposureSystem.BeginCamera(cmd, camera);
+                // PURR: the camera's exposure (lights, ambient, reflections, sky and emission pre-exposed)
+                PurrExposureSystem.BeginCamera(cmd, camera);
 
                 ProbeVolumesOptions apvOptions = null;
                 if (camera.TryGetComponent<UniversalAdditionalCameraData>(out var additionalCameraData))
@@ -868,7 +868,7 @@ namespace UnityEngine.Rendering.Universal
                     RenderTextureUVOriginStrategy uvOriginStrategy = UniversalRenderPipeline.renderTextureUVOriginStrategy;
                     RecordAndExecuteRenderGraph(s_RenderGraph, context, renderer, cmd, cameraData.camera, uvOriginStrategy);
                     renderer.FinishRenderGraphRendering(cmd);
-                    PhrrExposureSystem.EndCamera(cmd); // PHRR
+                    PurrExposureSystem.EndCamera(cmd); // PURR
             } // When ProfilingSample goes out of scope, an "EndSample" command is enqueued into CommandBuffer cmd
 
             context.ExecuteCommandBuffer(cmd); // Sends to ScriptableRenderContext all the commands enqueued since cmd.Clear, i.e the "EndSample" command

@@ -1,0 +1,201 @@
+// PURR GI (P3): probe texel updates from the rays of this frame (_PurrGIRays, one row per updated probe, the rows of every
+// cascade in one dispatch: PurrGIUpdate.hlsl). One group per probe; every thread of the block (interior + 1-texel
+// octahedral border) computes its source interior texel. The lighting samples a presented copy of the irradiance that
+// fades towards the probes' state (PresentIrradiance).
+#pragma kernel BlendIrradiance
+#pragma kernel BlendDistance
+#pragma kernel ResetMoved
+#pragma kernel PresentIrradiance
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrGIProbes.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrGIUpdate.hlsl"
+
+Texture2D<float4> _PurrGIRays;
+RWTexture2DArray<float4> _PurrGIIrradianceRW;  // the probes' state
+RWTexture2DArray<float4> _PurrGIPresentRW;     // what the lighting samples (_PurrGIIrradiance)
+RWTexture2DArray<float2> _PurrGIDistanceRW;
+float4x4 _PurrGIRotation;
+float4 _PurrGIBlend;        // x: hysteresis, y: max distance (x spacing), z: back-face fraction that disables a probe, w: presented fade per frame
+int4 _PurrGIOldScroll;      // ResetMoved: the grid's first lattice probe before this frame's scroll, w: 1 = reset all
+
+// interior texel (1 .. n) a block texel (0 .. n + 1) copies: itself, or its octahedral mirror across the border
+int2 PurrGISourceTexel(int2 t, int n)
+{
+    int e = n + 1;
+    if (t.x == 0 && t.y == 0) return int2(n, n);
+    if (t.x == e && t.y == 0) return int2(1, n);
+    if (t.x == 0 && t.y == e) return int2(n, 1);
+    if (t.x == e && t.y == e) return int2(1, 1);
+    if (t.y == 0) return int2(e - t.x, 1);
+    if (t.y == e) return int2(e - t.x, n);
+    if (t.x == 0) return int2(1, e - t.y);
+    if (t.x == e) return int2(n, e - t.y);
+    return t;
+}
+
+float3 PurrGIRayDir(int r)
+{
+    return normalize(mul((float3x3)_PurrGIRotation, PurrGIFibonacci((float)r, (float)_PurrGIUpdate.w)));
+}
+
+// the probe's rays, loaded once per group (up to 256)
+groupshared float4 gs_Ray[256];
+groupshared float3 gs_Dir[256];
+
+void PurrGILoadRays(int slot, uint thread, uint threads)
+{
+    for (uint r = thread; r < (uint)_PurrGIUpdate.w; r += threads)
+    {
+        gs_Ray[r] = _PurrGIRays[int2(r, slot)];
+        gs_Dir[r] = PurrGIRayDir((int)r);
+    }
+    GroupMemoryBarrierWithGroupSync();
+}
+
+[numthreads(8, 8, 1)]
+void BlendIrradiance(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID, uint gi : SV_GroupIndex)
+{
+    int slot = (int)gid.x;
+    PurrGILoadRays(slot, gi, 64u);
+    int c, storage;
+    PurrGIRow(slot, c, storage);
+    int2 src = PurrGISourceTexel((int2)tid.xy, PURR_GI_IRR);
+    float3 d = PurrOctDecode(((float2)(src - 1) + 0.5) / PURR_GI_IRR);
+    float3 sum = 0.0;
+    float wsum = 0.0;
+    int backfaces = 0;
+    for (int r = 0; r < _PurrGIUpdate.w; ++r)
+    {
+        float4 ray = gs_Ray[r];
+        if (ray.a < 0.0)
+        {
+            backfaces++;
+            continue;
+        }
+        float w = max(0.0, dot(d, gs_Dir[r]));
+        sum += ray.rgb * w;
+        wsum += w;
+    }
+    int3 texel = int3(PurrGIIrrBlock(storage) + (int2)tid.xy, c);
+    float4 old = _PurrGIIrradianceRW[texel];
+    float3 value = wsum > 0.0 ? sum / wsum : 0.0;
+    bool fresh = old.a > PURR_GI_NEW - 0.5;
+    bool wasActive = !fresh && PurrGIActive(old.a);
+    float age = fresh ? 0.0 : PurrGIAge(old.a);
+    // the first updates of a probe form a running mean (weight 1 / (age + 1)), then the hysteresis takes over: a probe
+    // converges from all of its rays so far instead of keeping the noise of its first ones. The age stopped at 8 until
+    // 2026-09-29: the history's weight stayed at 8/9 instead of the hysteresis' 0.97, every update moved a probe 11 %
+    // towards its new noisy estimate, and walls lit by GI alone (indoors: the few rays that find a window) stepped visibly
+    // with every update cycle.
+    float3 blended = lerp(value, old.rgb, min(_PurrGIBlend.x, age / (age + 1.0)));
+    // classification with hysteresis: a probe close to a wall must not flip with every random rotation of its rays
+    // (the lookup weights would jump and shadowed surfaces lit by GI alone flicker)
+    float backfaceFraction = (float)backfaces / (float)_PurrGIUpdate.w;
+    float threshold = _PurrGIBlend.z + (fresh ? 0.0 : wasActive ? 0.1 : -0.1);
+    bool active = backfaceFraction < threshold;
+    _PurrGIIrradianceRW[texel] = float4(blended, PurrGIState(active, age + 1.0));
+}
+
+[numthreads(16, 16, 1)]
+void BlendDistance(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID, uint gi : SV_GroupIndex)
+{
+    int slot = (int)gid.x;
+    PurrGILoadRays(slot, gi, 256u);
+    int c, storage;
+    PurrGIRow(slot, c, storage);
+    int2 src = PurrGISourceTexel((int2)tid.xy, PURR_GI_DIST);
+    float3 d = PurrOctDecode(((float2)(src - 1) + 0.5) / PURR_GI_DIST);
+    float maxDist = _PurrGIBlend.y * _PurrGICascade[c].w;
+    float2 sum = 0.0;
+    float wsum = 0.0;
+    for (int r = 0; r < _PurrGIUpdate.w; ++r)
+    {
+        float4 ray = gs_Ray[r];
+        float w = pow(max(0.0, dot(d, gs_Dir[r])), 50.0);
+        float dist = min(abs(ray.a), maxDist);
+        sum += float2(dist, dist * dist) * w;
+        wsum += w;
+    }
+    int3 texel = int3(PurrGIDistBlock(storage) + (int2)tid.xy, c);
+    float2 value = wsum > 0.0 ? sum / wsum : float2(maxDist, maxDist * maxDist);
+    float2 old = _PurrGIDistanceRW[texel];
+    bool fresh = old.x < 0.0 || old.y < 0.0; // set by ResetMoved (y < 0: seeded from the coarser cascade)
+    // the irradiance's running mean (its state counts this update already): the visibility converges from all rays so
+    // far too, instead of keeping most of its first 64 for a long time
+    float updates = PurrGIAge(_PurrGIIrradianceRW[int3(PurrGIIrrBlock(storage) + 1, c)].a);
+    float history = fresh ? 0.0 : min(_PurrGIBlend.x, max(updates - 1.0, 0.0) / max(updates, 1.0));
+    _PurrGIDistanceRW[texel] = lerp(value, old, history);
+}
+
+// every probe of a cascade whose lattice position changed with the scroll (or all, w = 1): seeded from the coarser
+// cascade, or new (skipped by the lookup until its first update); state and presented irradiance alike
+[numthreads(64, 1, 1)]
+void ResetMoved(uint3 id : SV_DispatchThreadID)
+{
+    int storage = (int)id.x;
+    if (storage >= (int)_PurrGIGrid.w)
+        return;
+    int c = _PurrGIUpdate.x;
+    int3 s = PurrGIStorageCoord(storage);
+    int3 before = _PurrGIOldScroll.xyz + PurrGIWrap(s - _PurrGIOldScroll.xyz);
+    int3 now = PurrGILattice(c, storage);
+    if (all(before == now) && _PurrGIOldScroll.w == 0)
+        return;
+    int2 bi = PurrGIIrrBlock(storage);
+    // seeded from the nearest usable probe of the next (coarser) cascade: the lookup uses the new probe at once instead of
+    // falling back to the coarse cascade until the update budget reaches it and then popping back (flicker while moving);
+    // the seed counts as one update of the running mean; its distance says "visible" (mean 1e4) and is marked new for the
+    // first distance update (y < 0)
+    bool seeded = false;
+    if (c + 1 < PURR_GI_MAX_CASCADES && _PurrGICascade[c + 1].w > _PurrGICascade[c].w)
+    {
+        int3 g2 = (int3)round((float3)now * (_PurrGICascade[c].w / _PurrGICascade[c + 1].w));
+        int s2 = PurrGIStorage(c + 1, g2);
+        int2 b2 = PurrGIIrrBlock(s2);
+        float a2 = _PurrGIIrradianceRW[int3(b2 + 1, c + 1)].a;
+        if (all(PurrGILattice(c + 1, s2) == g2) && PurrGIUsable(a2))
+        {
+            for (int y = 0; y < PURR_GI_IRR + 2; ++y)
+                for (int x = 0; x < PURR_GI_IRR + 2; ++x)
+                {
+                    float4 seed = float4(_PurrGIIrradianceRW[int3(b2 + int2(x, y), c + 1)].rgb, PurrGIState(true, 1.0));
+                    _PurrGIIrradianceRW[int3(bi + int2(x, y), c)] = seed;
+                    _PurrGIPresentRW[int3(bi + int2(x, y), c)] = seed;
+                }
+            seeded = true;
+        }
+    }
+    if (!seeded)
+    {
+        for (int y = 0; y < PURR_GI_IRR + 2; ++y)
+            for (int x = 0; x < PURR_GI_IRR + 2; ++x)
+            {
+                _PurrGIIrradianceRW[int3(bi + int2(x, y), c)] = float4(0.0, 0.0, 0.0, PURR_GI_NEW);
+                _PurrGIPresentRW[int3(bi + int2(x, y), c)] = float4(0.0, 0.0, 0.0, PURR_GI_NEW);
+            }
+    }
+    int2 bd = PurrGIDistBlock(storage);
+    for (int y2 = 0; y2 < PURR_GI_DIST + 2; ++y2)
+        for (int x2 = 0; x2 < PURR_GI_DIST + 2; ++x2)
+            _PurrGIDistanceRW[int3(bd + int2(x2, y2), c)] = seeded ? float2(1e4, -1.0) : float2(-1.0, 0.0);
+}
+
+// the irradiance the lighting samples, for the probes updated in the last frames (rows of _PurrGIRanges as set for this
+// dispatch, 2D groups: row = y x 32768 + x): a usable probe fades from what was shown towards its state, so an update's
+// step spreads over the frames until the probe's next update instead of showing in one frame; state changes (new,
+// inside geometry, usable again) show at once
+[numthreads(8, 8, 1)]
+void PresentIrradiance(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID)
+{
+    int row = (int)(gid.y * 32768u + gid.x);
+    if (row >= _PurrGIUpdate.y)
+        return;
+    int c, storage;
+    PurrGIRow(row, c, storage);
+    int3 texel = int3(PurrGIIrrBlock(storage) + (int2)tid.xy, c);
+    float4 state = _PurrGIIrradianceRW[texel];
+    float4 shown = _PurrGIPresentRW[texel];
+    bool fade = PurrGIUsable(state.a) && PurrGIUsable(shown.a);
+    _PurrGIPresentRW[texel] = fade ? float4(lerp(shown.rgb, state.rgb, _PurrGIBlend.w), state.a) : state;
+}

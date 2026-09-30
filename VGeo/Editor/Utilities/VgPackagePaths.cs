@@ -5,15 +5,15 @@ using UnityEditor.Compilation;
 namespace VGeo.Editor
 {
     /// <summary>
-    /// Where VGeo is installed: the VGeo folder of the PHRR package
-    /// (Packages/com.unity.render-pipelines.high-definition/VGeo), or a copy under Assets.
+    /// Where VGeo is installed: the VGeo folder of the PURR package
+    /// (Packages/com.unity.render-pipelines.universal/VGeo), or a copy under Assets.
     /// </summary>
     public static class VgPackagePaths
     {
-        const string k_DefaultRoot = "Packages/com.unity.render-pipelines.high-definition/VGeo";
+        const string k_DefaultRoot = "Packages/com.unity.render-pipelines.universal/VGeo";
         static string s_AssetRoot;
 
-        /// <summary>Project path of VGeo's root folder, e.g. "Packages/com.unity.render-pipelines.high-definition/VGeo".</summary>
+        /// <summary>Project path of VGeo's root folder, e.g. "Packages/com.unity.render-pipelines.universal/VGeo".</summary>
         public static string AssetRoot
         {
             get

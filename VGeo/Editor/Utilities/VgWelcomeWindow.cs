@@ -139,7 +139,7 @@ namespace VGeo.Editor
         static string Version()
         {
             var info = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(VgWelcomeWindow).Assembly);
-            return info != null ? $"{VgVersion.Current} (PHRR {info.version})" : VgVersion.Current;
+            return info != null ? $"{VgVersion.Current} (PURR {info.version})" : VgVersion.Current;
         }
     }
 }
