@@ -1,20 +1,21 @@
 // PURR/Skybox Physical: a physically based sky (HDRP's Physically Based Sky, UE's Sky Atmosphere) - the sun's light
-// scattered by an Earth-like atmosphere (Rayleigh, Mie - a clear day's aerosols, optical depth ~0.025 -, ozone), integrated along the view ray per pixel: single scattering
+// scattered by an Earth-like atmosphere (Rayleigh, Mie - HDRP's default aerosols, optical depth 0.012 -, ozone), integrated along the view ray per pixel: single scattering
 // with the sun's transmittance from Schüler's Chapman function approximation (GPU Pro 3) and an isotropic multiple
 // scattering term, the ground below the horizon lit by the sun, the sun's disk (not in PURR Sky's capture: the directional
 // light lights the scene, PURR GI and reflections see the sky without it). Physical units: the sun's illuminance at the
 // top of the atmosphere is the sun light's (lux, its colour and temperature: _PurrSkySun*, set by PurrSky), pre-exposed
-// by PURR's exposure while a camera renders.
+// by PURR's exposure while a camera renders. Attenuate Sun Light: directional lights reach the scene through this
+// atmosphere (PurrSky.SunTransmittance: URP's light constants, PURR GI, PURR Reflections), as HDRP's.
 Shader "PURR/Skybox Physical"
 {
     Properties
     {
         _Intensity("Intensity", Float) = 1
-        _SunColorWeight("Sun Colour Weight", Range(0, 1)) = 0
+        _SunColorWeight("Sun Colour Weight", Range(0, 1)) = 1
         _RayleighScattering("Rayleigh Scattering (1/Mm)", Vector) = (5.802, 13.558, 33.1, 0)
         _RayleighHeight("Rayleigh Scale Height (m)", Float) = 8000
-        _MieScattering("Mie Scattering (1/Mm)", Float) = 21
-        _MieAbsorption("Mie Absorption (1/Mm)", Float) = 4.4
+        _MieScattering("Mie Scattering (1/Mm)", Float) = 9
+        _MieAbsorption("Mie Absorption (1/Mm)", Float) = 1
         _MieHeight("Mie Scale Height (m)", Float) = 1200
         _MieAnisotropy("Mie Anisotropy", Range(0, 0.99)) = 0.8
         _OzoneAbsorption("Ozone Absorption (1/Mm)", Vector) = (0.65, 1.881, 0.085, 0)
@@ -23,6 +24,7 @@ Shader "PURR/Skybox Physical"
         _Altitude("Camera Altitude (m)", Float) = 50
         [Toggle] _SunDisk("Sun Disk", Float) = 1
         _SunAngularRadius("Sun Angular Radius (deg)", Float) = 0.2665
+        [Toggle] _AttenuateSun("Attenuate Sun Light", Float) = 1
     }
 
     SubShader
@@ -60,6 +62,7 @@ Shader "PURR/Skybox Physical"
             float _Altitude;
             float _SunDisk;
             float _SunAngularRadius;
+            float _AttenuateSun;
             CBUFFER_END
 
             float4 _PurrSkySun;       // xyz: towards the sun, w: 1 = set (PurrSky)
@@ -141,8 +144,8 @@ Shader "PURR/Skybox Physical"
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
                 float3 d = normalize(input.direction);
                 float3 sun = _PurrSkySun.w > 0.5 ? normalize(_PurrSkySun.xyz) : float3(0.0, 1.0, 0.0);
-                // the sun at the top of the atmosphere: the light's illuminance, white (a scene's sun is often tinted for the
-                // ground, as the atmosphere would) or its colour (Sun Colour Weight)
+                // the sun at the top of the atmosphere: the light's illuminance x its colour (HDRP), or white (Sun Colour
+                // Weight 0: a sun tinted for the ground by hand, the atmosphere not attenuating it)
                 float3 sunE = lerp(dot(_PurrSkySunColor.rgb, float3(0.2126, 0.7152, 0.0722)).xxx, _PurrSkySunColor.rgb, _SunColorWeight);
 
                 float3 o = float3(0.0, PURR_RG + max(_Altitude, 1.0), 0.0);

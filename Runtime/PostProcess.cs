@@ -211,6 +211,18 @@ namespace UnityEngine.Rendering.Universal
             // PURR: PURR Anti-Flicker's firefly filter before depth of field and TAA spread fireflies over bokeh discs and frames
             m_PurrFireflyPass.RecordRenderGraph(renderGraph, frameData);
 
+            // PURR: HDRP's order - TAA before PURR Cinematic depth of field (render feature TAA Before Depth of Field): blurred
+            // after TAA, out-of-focus highlights keep TAA's accumulation (blurred first, each frame's aliased sub-pixel
+            // highlights became flickering bokeh discs that TAA's neighbourhood clamp cannot tell from change); the depth of
+            // field then keeps its sample pattern still and takes the nearest depth around each pixel for the silhouettes
+            bool purrTaaFirst = useTemporalAA && !useSTP && useDepthOfField && depthOfField.mode.value == DepthOfFieldMode.PurrCinematic &&
+                                PurrRenderFeatures.Current.taaBeforeDepthOfField && PurrRenderFeatures.taaBeforeDepthOfFieldEnabled;
+#if ENABLE_UPSCALER_FRAMEWORK
+            purrTaaFirst &= postProcessingData.activeUpscaler == null;
+#endif
+            if (purrTaaFirst)
+                m_TemporalAntiAliasingPass.RecordRenderGraph(renderGraph, frameData);
+
             // Depth of Field
             // Adreno 3xx SystemInfo.graphicsShaderLevel is 35, but instancing support is disabled due to buggy drivers.
             // DOF shader uses #pragma target 3.5 which adds requirement for instancing support, thus marking the shader unsupported on those devices.
@@ -222,7 +234,7 @@ namespace UnityEngine.Rendering.Universal
                 }
                 else if (depthOfField.mode.value == DepthOfFieldMode.PurrCinematic) // PURR: the HDRP fork's cinematic depth of field
                 {
-                    m_PurrDepthOfFieldPass.Setup(useTemporalAA);
+                    m_PurrDepthOfFieldPass.Setup(useTemporalAA && !purrTaaFirst);
                     m_PurrDepthOfFieldPass.RecordRenderGraph(renderGraph, frameData);
                 }
                 else
@@ -234,7 +246,7 @@ namespace UnityEngine.Rendering.Universal
 
             // Temporal Anti Aliasing / Upscaling
 
-            if (useTemporalAA)
+            if (useTemporalAA && !purrTaaFirst) // PURR: unless it ran before the depth of field
             {
 #if ENABLE_UPSCALER_FRAMEWORK
                 if (postProcessingData.activeUpscaler != null)

@@ -1855,6 +1855,14 @@ namespace UnityEngine.Rendering.Universal
             lightColor.x *= purrScale;
             lightColor.y *= purrScale;
             lightColor.z *= purrScale;
+            // PURR: directional lights through PURR/Skybox Physical's atmosphere (Attenuate Sun Light; HDRP's physically based sky)
+            if (lightData.lightType == LightType.Directional)
+            {
+                var t = PurrSky.SunTransmittance(-lightLocalToWorld.GetColumn(2));
+                lightColor.x *= t.x;
+                lightColor.y *= t.y;
+                lightColor.z *= t.z;
+            }
 
             if (light != null && light.bakingOutput.lightmapBakeType == LightmapBakeType.Mixed &&
                 0 <= light.bakingOutput.occlusionMaskChannel &&

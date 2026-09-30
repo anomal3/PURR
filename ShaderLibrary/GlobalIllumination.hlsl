@@ -552,9 +552,22 @@ void PurrGIApply(float3 positionWS, float3 normalWS, float3 viewDirectionWS, flo
     }
 }
 
+// PURR: specular horizon occlusion (HDRP Lit's GetHorizonOcclusion): a normal map's normal can turn the reflection below the
+// surface's geometric horizon - the lower lips of a wall's joints mirrored the sunlit street through the wall (bright
+// warm lines on walls in the shade). Fades the reflections whose direction points into the surface (render feature
+// Specular Horizon Occlusion, _PurrHorizonFade: 0 off, 1 HDRP's default). vertexNormalWS 0 (no tangent frame): no effect.
+float _PurrHorizonFade;
+
+half PurrHorizonOcclusion(half3 viewDirectionWS, half3 normalWS, float3 vertexNormalWS)
+{
+    float3 R = reflect(-(float3)viewDirectionWS, (float3)normalWS);
+    float o = saturate(1.0 + _PurrHorizonFade * dot(R, SafeNormalize(vertexNormalWS)));
+    return half(o * o);
+}
+
 half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float clearCoatMask,
     half3 bakedGI, half occlusion, float3 positionWS,
-    half3 normalWS, half3 viewDirectionWS, float2 normalizedScreenSpaceUV)
+    half3 normalWS, half3 viewDirectionWS, float2 normalizedScreenSpaceUV, half horizonOcclusion)
 {
     half3 reflectVector = reflect(-viewDirectionWS, normalWS);
     half NoV = saturate(dot(normalWS, viewDirectionWS));
@@ -570,7 +583,7 @@ half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float cl
     // PURR: PURR Reflections' traced reflection of this pixel over the probes' (smooth surfaces)
     PurrReflectionsApply(normalizedScreenSpaceUV, positionWS, indirectSpecular);
     indirectDiffuse *= PurrExposure();
-    indirectSpecular *= PurrExposure();
+    indirectSpecular *= PurrExposure() * horizonOcclusion;
 
     half3 color = EnvironmentBRDF(brdfData, indirectDiffuse, indirectSpecular, fresnelTerm);
 
@@ -580,7 +593,7 @@ half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float cl
     }
 
 #if defined(_CLEARCOAT) || defined(_CLEARCOATMAP)
-    half3 coatIndirectSpecular = GlossyEnvironmentReflection(reflectVector, positionWS, brdfDataClearCoat.perceptualRoughness, 1.0h, normalizedScreenSpaceUV) * PurrExposure();
+    half3 coatIndirectSpecular = GlossyEnvironmentReflection(reflectVector, positionWS, brdfDataClearCoat.perceptualRoughness, 1.0h, normalizedScreenSpaceUV) * PurrExposure() * horizonOcclusion;
     // TODO: "grazing term" causes problems on full roughness
     half3 coatColor = EnvironmentBRDFClearCoat(brdfDataClearCoat, clearCoatMask, coatIndirectSpecular, fresnelTerm);
 
@@ -592,6 +605,14 @@ half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float cl
 #else
     return color * occlusion;
 #endif
+}
+
+// PURR: without horizon occlusion
+half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float clearCoatMask,
+    half3 bakedGI, half occlusion, float3 positionWS,
+    half3 normalWS, half3 viewDirectionWS, float2 normalizedScreenSpaceUV)
+{
+    return GlobalIllumination(brdfData, brdfDataClearCoat, clearCoatMask, bakedGI, occlusion, positionWS, normalWS, viewDirectionWS, normalizedScreenSpaceUV, half(1.0));
 }
 
 #if !USE_CLUSTER_LIGHT_LOOP

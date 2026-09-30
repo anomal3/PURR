@@ -34,6 +34,9 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>The registered provider (null: URP's cascades only).</summary>
         public static IProvider provider;
 
+        /// <summary>Debugging: when set, each resolve is copied into it (the screen-space shadow of the last camera).</summary>
+        public static RenderTexture debugCopy;
+
         internal static bool ProviderActive(Camera camera)
         {
             var p = provider;
@@ -357,6 +360,8 @@ namespace UnityEngine.Rendering.Universal
                     }
                     cmd.SetRenderTarget(d.target);
                     Blitter.BlitTexture(cmd, new Vector4(1f, 1f, 0f, 0f), d.material, 0);
+                    if (PurrSunShadow.debugCopy != null)
+                        cmd.Blit(d.target, PurrSunShadow.debugCopy);
                     // the opaque lighting reads the screen-space shadow (the post pass restores the cascades for transparents)
                     cmd.SetKeyword(ShaderGlobalKeywords.MainLightShadows, false);
                     cmd.SetKeyword(ShaderGlobalKeywords.MainLightShadowCascades, false);

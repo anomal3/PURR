@@ -50,6 +50,72 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>Render the sky again with the next frame (a skybox whose inputs the change detection does not see).</summary>
         public static void Invalidate() => s_Hash = default;
 
+        // PURR/Skybox Physical's atmosphere for the sun's transmittance (read once per frame; enabled: its Attenuate Sun Light)
+        struct Atmosphere
+        {
+            public bool enabled;
+            public Vector3 rayleigh;   // 1/m
+            public float rayleighHeight, mieExtinction, mieHeight, altitude;
+            public Vector3 ozone;      // 1/m
+        }
+
+        static Atmosphere s_Atmosphere;
+        static readonly int s_AttenuateSunId = Shader.PropertyToID("_AttenuateSun");
+
+        static void ReadAtmosphere(Material sky)
+        {
+            s_Atmosphere.enabled = false;
+            if (sky == null || sky.shader == null || sky.shader.name != "PURR/Skybox Physical" ||
+                !sky.HasProperty(s_AttenuateSunId) || sky.GetFloat(s_AttenuateSunId) < 0.5f)
+                return;
+            Vector4 r = sky.GetVector("_RayleighScattering"), o = sky.GetVector("_OzoneAbsorption");
+            s_Atmosphere.rayleigh = new Vector3(r.x, r.y, r.z) * 1e-6f;
+            s_Atmosphere.rayleighHeight = Mathf.Max(sky.GetFloat("_RayleighHeight"), 1f);
+            s_Atmosphere.mieExtinction = (sky.GetFloat("_MieScattering") + sky.GetFloat("_MieAbsorption")) * 1e-6f;
+            s_Atmosphere.mieHeight = Mathf.Max(sky.GetFloat("_MieHeight"), 1f);
+            s_Atmosphere.ozone = new Vector3(o.x, o.y, o.z) * 1e-6f;
+            s_Atmosphere.altitude = Mathf.Max(sky.GetFloat("_Altitude"), 1f);
+            s_Atmosphere.enabled = true;
+        }
+
+        const float k_GroundRadius = 6360000f;
+
+        // Schüler's Chapman function approximation (PurrSkyboxPhysical.shader's ChapmanDepth)
+        static float ChapmanDepth(float X, float h, float coschi)
+        {
+            float c = Mathf.Sqrt(X + h);
+            if (coschi >= 0f)
+                return c / (c * coschi + 1f) * Mathf.Exp(-h);
+            float x0 = Mathf.Sqrt(1f - coschi * coschi) * (X + h);
+            float c0 = Mathf.Sqrt(x0);
+            return 2f * c0 * Mathf.Exp(X - x0) - c / (1f - c * coschi) * Mathf.Exp(-h);
+        }
+
+        /// <summary>
+        /// The sky's transmittance towards a light at the scene (HDRP: a directional light that affects the physically based
+        /// sky is attenuated by it): white unless the skybox is PURR/Skybox Physical with Attenuate Sun Light. The
+        /// atmosphere reddens a low sun - the same light as the sky's own (the directional light's intensity and colour
+        /// are the sun's at the top of the atmosphere).
+        /// </summary>
+        public static Vector3 SunTransmittance(Vector3 towardsLight)
+        {
+            var a = s_Atmosphere;
+            if (!a.enabled || towardsLight.sqrMagnitude < 1e-8f)
+                return Vector3.one;
+            float mu = towardsLight.normalized.y;
+            float r = k_GroundRadius + a.altitude;
+            if (mu < 0f && r * r * (1f - mu * mu) < k_GroundRadius * k_GroundRadius)
+                return Vector3.zero; // below the horizon
+            float h = a.altitude;
+            float dR = a.rayleighHeight * ChapmanDepth(k_GroundRadius / a.rayleighHeight, h / a.rayleighHeight, mu);
+            float dM = a.mieHeight * ChapmanDepth(k_GroundRadius / a.mieHeight, h / a.mieHeight, mu);
+            float dO = 15000f / Mathf.Sqrt(mu * mu + 0.01f);
+            return new Vector3(
+                Mathf.Exp(-(a.rayleigh.x * dR + a.mieExtinction * dM + a.ozone.x * dO)),
+                Mathf.Exp(-(a.rayleigh.y * dR + a.mieExtinction * dM + a.ozone.y * dO)),
+                Mathf.Exp(-(a.rayleigh.z * dR + a.mieExtinction * dM + a.ozone.z * dO)));
+        }
+
         // what the sky's picture depends on: the material and its properties, the sun (procedural skies), the size
         static Hash128 SkyHash(Material sky, int size)
         {
@@ -116,8 +182,10 @@ namespace UnityEngine.Rendering.Universal
         /// </summary>
         internal static void Update(ScriptableRenderContext context)
         {
-            // the sun for procedural skies (PURR/Skybox Physical): towards it, its illuminance (lux) x colour
-            PurrGI.SunParameters(out var towardsSun, out var sunRadiance);
+            // the sun for procedural skies (PURR/Skybox Physical): towards it, its illuminance (lux) x colour at the top of
+            // the atmosphere (the sky attenuates it itself)
+            ReadAtmosphere(RenderSettings.skybox);
+            PurrGI.SunParameters(out var towardsSun, out var sunRadiance, false);
             Shader.SetGlobalVector(Ids.Sun, new Vector4(towardsSun.x, towardsSun.y, towardsSun.z, towardsSun.sqrMagnitude > 0f ? 1f : 0f));
             Shader.SetGlobalVector(Ids.SunColor, sunRadiance * Mathf.PI);
             Shader.SetGlobalFloat(Ids.Capture, 0f);

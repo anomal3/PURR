@@ -295,6 +295,21 @@ half3 CalculateBlinnPhong(Light light, InputData inputData, SurfaceData surfaceD
 //       Used by ShaderGraph and others builtin renderers                    //
 ///////////////////////////////////////////////////////////////////////////////
 
+// PURR: back face shadowing - geometry facing away from a light is in its own shadow, whatever its normal map says: a shadow
+// map holds no occluder for a surface's own back face (culled casters, nothing behind a facade shell), so the upper lips of
+// a wall's normal-mapped joints lit up in the shade of its own building (bright lines on walls facing away from the sun).
+// Faded to 0 over _PurrBackFaceShadow of N.L below 0 (render feature Back Face Shadowing, 0: off); the vertex normal is
+// the tangent frame's (none without a normal map: no effect).
+float _PurrBackFaceShadow;
+
+half PurrLightFacing(float3 vertexNormalWS, half3 lightDirectionWS)
+{
+    float len2 = dot(vertexNormalWS, vertexNormalWS);
+    if (_PurrBackFaceShadow <= 0.0 || !(len2 > 1e-8))
+        return half(1.0);
+    return half(saturate(1.0 + dot(vertexNormalWS, (float3)lightDirectionWS) * rsqrt(len2) / _PurrBackFaceShadow));
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 /// PBR lighting...
 ////////////////////////////////////////////////////////////////////////////////
@@ -325,15 +340,18 @@ half4 UniversalFragmentPBR(InputData inputData, SurfaceData surfaceData)
     AmbientOcclusionFactor aoFactor = CreateAmbientOcclusionFactor(inputData, surfaceData);
     uint meshRenderingLayers = GetMeshRenderingLayer();
     Light mainLight = GetMainLight(inputData, shadowMask, aoFactor);
+    mainLight.shadowAttenuation *= PurrLightFacing(inputData.tangentToWorld[2], mainLight.direction); // PURR
 
     // NOTE: We don't apply AO to the GI here because it's done in the lighting calculation below...
     MixRealtimeAndBakedGI(mainLight, inputData.normalWS, inputData.bakedGI);
 
     LightingData lightingData = CreateLightingData(inputData, surfaceData);
 
+    // PURR: specular horizon occlusion against the vertex normal (the tangent frame's; none without a normal map)
     lightingData.giColor = GlobalIllumination(brdfData, brdfDataClearCoat, surfaceData.clearCoatMask,
                                               inputData.bakedGI, aoFactor.indirectAmbientOcclusion, inputData.positionWS,
-                                              inputData.normalWS, inputData.viewDirectionWS, inputData.normalizedScreenSpaceUV);
+                                              inputData.normalWS, inputData.viewDirectionWS, inputData.normalizedScreenSpaceUV,
+                                              PurrHorizonOcclusion(inputData.viewDirectionWS, inputData.normalWS, inputData.tangentToWorld[2]));
 #ifdef _LIGHT_LAYERS
     if (IsMatchingLightLayer(mainLight.layerMask, meshRenderingLayers))
 #endif
@@ -353,6 +371,7 @@ half4 UniversalFragmentPBR(InputData inputData, SurfaceData surfaceData)
         CLUSTER_LIGHT_LOOP_SUBTRACTIVE_LIGHT_CHECK
 
         Light light = GetAdditionalLight(lightIndex, inputData, shadowMask, aoFactor);
+        light.shadowAttenuation *= PurrLightFacing(inputData.tangentToWorld[2], light.direction); // PURR
 
 #ifdef _LIGHT_LAYERS
         if (IsMatchingLightLayer(light.layerMask, meshRenderingLayers))
@@ -367,6 +386,7 @@ half4 UniversalFragmentPBR(InputData inputData, SurfaceData surfaceData)
 
     LIGHT_LOOP_BEGIN(pixelLightCount)
         Light light = GetAdditionalLight(lightIndex, inputData, shadowMask, aoFactor);
+        light.shadowAttenuation *= PurrLightFacing(inputData.tangentToWorld[2], light.direction); // PURR
 
 #ifdef _LIGHT_LAYERS
         if (IsMatchingLightLayer(light.layerMask, meshRenderingLayers))

@@ -103,6 +103,10 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("HDRP's temporal antialiasing for cameras whose anti-aliasing is Temporal Anti-aliasing (not STP): anti-flicker (flickering sub-pixel highlights and thin geometry keep their history), history sharpening, speed rejection, a Blackman-Harris filter of the jittered samples and HDRP's sharpening - settings in the PURR/Temporal Anti-aliasing volume component (defaults: HDRP's). The camera's TAA settings keep the jitter scale and mip bias. Off: URP's TAA (the camera's quality preset).")]
         bool m_TemporalAA = true;
 
+        [SerializeField, InspectorName("TAA Before Depth of Field")]
+        [Tooltip("HDRP's order: temporal antialiasing (PURR's or URP's, not STP) before PURR Cinematic depth of field. Blurred after TAA, out-of-focus highlights keep TAA's accumulation; blurred before it (URP's order), each frame's aliased sub-pixel highlights - a metal rim, wet glints - become bokeh discs that flicker, as TAA's neighbourhood clamp cannot tell them from change. The depth of field then keeps its sample pattern still and uses the nearest depth around each pixel at silhouettes. Off: URP's order.")]
+        bool m_TaaBeforeDepthOfField = true;
+
         [SerializeField, InspectorName("PURR Fog")]
         [Tooltip("HDRP's fog without volumetrics where a volume enables PURR Fog: exponential height fog lit by the sky's colour in the view direction (or a constant colour), over the opaque objects and the sky before the transparent ones. Off: no fog, whatever the volumes say.")]
         bool m_Fog = true;
@@ -110,6 +114,16 @@ namespace UnityEngine.Rendering.Universal
         [SerializeField, InspectorName("Light Radius Specular")]
         [Tooltip("Point and spot lights light specular highlights as spheres of their radius (the light's Radius / Baked Shadow Radius, Light.shapeRadius) instead of points: the specular lobe widens by the angle the sphere subtends (UE's source radius, HDRP's max smoothness). Highlights of small lamps on smooth glass and metal get the lamp's size and stop sparkling as the camera moves. Forward and Forward+; lights of radius 0 stay punctual.")]
         bool m_LightRadiusSpecular = true;
+
+        [SerializeField, InspectorName("Specular Horizon Occlusion")]
+        [Tooltip("Reflections (sky, PURR GI's, reflection probes, PURR Reflections) fade where a normal map turns them below the surface's geometric horizon (HDRP Lit's horizon occlusion; 1: HDRP's Horizon Fade default, 0: off). Without it the lower lips of a wall's normal-mapped joints mirror what lies behind the wall - bright lines on walls in the shade. Forward, Forward+ and deferred URP Lit, PURR/Lit, Shader Graph Lit, VGeo's resolves.")]
+        [Range(0f, 1f)]
+        float m_HorizonOcclusion = 1f;
+
+        [SerializeField, InspectorName("Back Face Shadowing")]
+        [Tooltip("Geometry facing away from a light is in its own shadow whatever its normal map says, faded out over this much of N.L below 0 (0: off). Shadow maps hold no occluder for a surface's own back face, so the normal-mapped details of a wall facing away from the sun (the upper lips of its joints) lit up in its own shade - bright lines. Main light and point / spot lights; forward, Forward+ (deferred lighting has no vertex normal).")]
+        [Range(0f, 0.5f)]
+        float m_BackFaceShadowing = 0.1f;
 
         [SerializeField, InspectorName("PURR Skinning")]
         [Tooltip("Skinned meshes with a PURR Skinned Mesh component are skinned by PURR's compute shader from a compact vertex format (32 bytes per vertex, sparse blend shapes, only the active ones) and drawn as a traditional mesh with per-vertex motion vectors. Off: their SkinnedMeshRenderers render as usual.")]
@@ -162,6 +176,12 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>HDRP's temporal antialiasing (PURR TAA) for cameras using TAA.</summary>
         public bool temporalAA { get => m_TemporalAA; set => this.SetValueAndNotify(ref m_TemporalAA, value); }
 
+        /// <summary>Temporal antialiasing before PURR Cinematic depth of field (HDRP's order).</summary>
+        public bool taaBeforeDepthOfField { get => m_TaaBeforeDepthOfField; set => this.SetValueAndNotify(ref m_TaaBeforeDepthOfField, value); }
+
+        /// <summary>A/B switch of TAA Before Depth of Field for tools (the settings' setters throw in Play Mode from outside).</summary>
+        public static bool taaBeforeDepthOfFieldEnabled = true;
+
         /// <summary>PURR Fog where a volume enables it.</summary>
         public bool fog { get => m_Fog; set => this.SetValueAndNotify(ref m_Fog, value); }
 
@@ -170,6 +190,18 @@ namespace UnityEngine.Rendering.Universal
 
         /// <summary>PURR Skinned Mesh components skin in compute.</summary>
         public bool skinning { get => m_Skinning; set => this.SetValueAndNotify(ref m_Skinning, value); }
+
+        /// <summary>Specular horizon occlusion strength (HDRP's Horizon Fade; 0: off).</summary>
+        public float horizonOcclusion { get => m_HorizonOcclusion; set => this.SetValueAndNotify(ref m_HorizonOcclusion, Mathf.Clamp01(value)); }
+
+        /// <summary>Back face shadowing: N.L range (below 0) over which geometry facing away from a light fades into shadow; 0 off.</summary>
+        public float backFaceShadowing { get => m_BackFaceShadowing; set => this.SetValueAndNotify(ref m_BackFaceShadowing, Mathf.Clamp(value, 0f, 0.5f)); }
+
+        /// <summary>A/B switch of Back Face Shadowing for tools (the settings' setters throw in Play Mode from outside).</summary>
+        public static bool backFaceShadowingEnabled = true;
+
+        /// <summary>A/B switch of Specular Horizon Occlusion for tools (the settings' setters throw in Play Mode from outside).</summary>
+        public static bool horizonOcclusionEnabled = true;
 
         /// <summary>A/B switch of Light Radius Specular for tools (the settings' setters throw in Play Mode from outside).</summary>
         public static bool lightRadiusSpecularEnabled = true;

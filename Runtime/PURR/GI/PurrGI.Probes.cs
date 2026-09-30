@@ -453,7 +453,8 @@ namespace UnityEngine.Rendering.Universal
         /// The sun (RenderSettings.sun, else the brightest directional light) for PURR's hit shading: direction towards it, and its illuminance x colour / PI in
         /// rgb - a Lambert surface of albedo a lit at N.L returns a x rgb x N.L (zero without an active sun).
         /// </summary>
-        internal static void SunParameters(out Vector4 towardsSun, out Vector4 radiance)
+        // atmosphere: the sun through the physical sky's atmosphere (PurrSky.SunTransmittance), as the scene's lighting sees it
+        internal static void SunParameters(out Vector4 towardsSun, out Vector4 radiance, bool atmosphere = true)
         {
             towardsSun = Vector4.zero;
             radiance = Vector4.zero;
@@ -471,6 +472,11 @@ namespace UnityEngine.Rendering.Universal
             var color = sun.color.linear * (sun.useColorTemperature ? Mathf.CorrelatedColorTemperatureToRGB(sun.colorTemperature) : Color.white);
             float lux = sun.intensity;
             radiance = new Vector4(color.r * lux / Mathf.PI, color.g * lux / Mathf.PI, color.b * lux / Mathf.PI, 0f);
+            if (atmosphere)
+            {
+                var t = PurrSky.SunTransmittance(towardsSun);
+                radiance = new Vector4(radiance.x * t.x, radiance.y * t.y, radiance.z * t.z, 0f);
+            }
         }
 
         // the camera position the cascade windows follow (the lookup's continuous cascade blend, PurrGI.hlsl)
