@@ -113,6 +113,9 @@ namespace UnityEngine.Rendering.Universal
             var camera = renderingData.cameraData.camera;
             if (!PurrRenderFeatures.Current.hbao || camera.cameraType == CameraType.Preview || renderingData.cameraData.renderType != CameraRenderType.Base)
                 return null;
+            // XR: the horizon search and its history take the camera's own matrices, not the eye's (URP's SSAO steps in)
+            if (renderingData.cameraData.xr.enabled)
+                return null;
             var hbao = VolumeManager.instance.stack?.GetComponent<PurrHbao>();
             return hbao != null && hbao.enable.value && hbao.intensity.value > 0f && !camera.orthographic ? hbao : null;
         }
