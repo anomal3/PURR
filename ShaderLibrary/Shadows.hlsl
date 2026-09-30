@@ -24,6 +24,16 @@
     #endif
 #endif
 
+// PURR: the sun shadow provider (VGeo's cached clipmap) where the main light's shadow comes from URP's cascades - transparent
+// surfaces (PURR's screen-space resolve holds the opaque depth only) and cameras without the resolve (reflection probes). The
+// provider's casters are not in the cascades (VGeo draws them into its clipmap): a café's glasses and a reflection probe's
+// room were lit by the sun through the roof. The lookup's globals stay from the last camera that ran the provider (world-space
+// pages); off (_VGeoSunParams.x = 0) without it.
+#if defined(MAIN_LIGHT_CALCULATE_SHADOWS) && !(defined(_MAIN_LIGHT_SHADOWS_SCREEN) && !defined(_SURFACE_TYPE_TRANSPARENT)) && (SHADER_TARGET >= 45)
+    #define PURR_SUN_PROVIDER_IN_LIGHTING
+    #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrSunShadow.hlsl"
+#endif
+
 #if defined(UNITY_DOTS_INSTANCING_ENABLED) && !defined(USE_LEGACY_LIGHTMAPS)
 // ^ GPU-driven rendering is enabled, and we haven't opted-out from lightmap
 // texture arrays. This minimizes batch breakages, but texture arrays aren't
@@ -478,6 +488,15 @@ half MainLightShadow(float4 shadowCoord, float3 positionWS, half4 shadowMask, ha
 {
     half4 shadowParams = GetMainLightShadowParams();
     half realtimeShadow = MainLightRealtimeShadow(shadowCoord, shadowParams, GetMainLightShadowSamplingData());
+#if defined(PURR_SUN_PROVIDER_IN_LIGHTING)
+    // PURR: the provider's shadow (the geometry normal is unknown here: offset towards the sun), as PURR's resolve combines it
+    float provider;
+    if (PurrSunProviderShadow(positionWS, _MainLightPosition.xyz, 0.5, provider))
+    {
+        half providerShadow = LerpWhiteTo(half(provider), shadowParams.x);
+        realtimeShadow = PurrSunProviderReplaces() ? providerShadow : min(realtimeShadow, providerShadow);
+    }
+#endif
 
     #ifdef CALCULATE_BAKED_SHADOWS
         half bakedShadow = BakedShadow(shadowMask, occlusionProbeChannels, shadowParams);
