@@ -12,6 +12,7 @@ namespace UnityEngine.Rendering.Universal
     /// </summary>
     [Serializable, VolumeComponentMenu("PURR/Temporal Anti-aliasing")]
     [SupportedOnRenderPipeline(typeof(UniversalRenderPipelineAsset))]
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrCat.png")]
     public sealed class PurrTemporalAntiAliasing : VolumeComponent
     {
         [Tooltip("Sharpening of the result (HDRP's TAA sharpen strength, low quality mode; HDRP's default 0.5 multiplies sub-pixel sparkle after URP's depth of field): 0 off.")]

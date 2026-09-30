@@ -11,6 +11,7 @@ namespace UnityEngine.Rendering.Universal
     /// </summary>
     [Serializable, VolumeComponentMenu("PURR/Anti-Flicker")]
     [SupportedOnRenderPipeline(typeof(UniversalRenderPipelineAsset))]
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrCat.png")]
     public sealed class PurrAntiFlicker : VolumeComponent
     {
         [Tooltip("Specular antialiasing and the firefly filter below.")]

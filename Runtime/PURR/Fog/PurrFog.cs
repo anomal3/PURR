@@ -20,6 +20,7 @@ namespace UnityEngine.Rendering.Universal
     /// </summary>
     [Serializable, VolumeComponentMenu("PURR/Fog")]
     [SupportedOnRenderPipeline(typeof(UniversalRenderPipelineAsset))]
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrFog.png")]
     public sealed class PurrFog : VolumeComponent
     {
         [Tooltip("Fog in this volume.")]

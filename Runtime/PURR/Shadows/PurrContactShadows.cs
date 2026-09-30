@@ -12,6 +12,7 @@ namespace UnityEngine.Rendering.Universal
     /// </summary>
     [Serializable, VolumeComponentMenu("PURR/Contact Shadows")]
     [SupportedOnRenderPipeline(typeof(UniversalRenderPipelineAsset))]
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrShadows.png")]
     public sealed class PurrContactShadows : VolumeComponent
     {
         [Tooltip("Contact shadows of the main light - where its light's Contact Shadows (PURR) toggle is on (HDRP's per-light opt-in).")]

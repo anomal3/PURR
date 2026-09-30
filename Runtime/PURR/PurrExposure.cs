@@ -30,6 +30,7 @@ namespace UnityEngine.Rendering.Universal
     /// </summary>
     [Serializable, VolumeComponentMenu("PURR/Exposure")]
     [SupportedOnRenderPipeline(typeof(UniversalRenderPipelineAsset))]
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrSky.png")]
     public sealed class PurrExposure : VolumeComponent
     {
         /// <summary>Off, Fixed or Automatic.</summary>

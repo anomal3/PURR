@@ -42,6 +42,7 @@ namespace UnityEngine.Rendering.Universal
     /// </summary>
     [Serializable, VolumeComponentMenu("PURR/HBAO")]
     [SupportedOnRenderPipeline(typeof(UniversalRenderPipelineAsset))]
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrShadows.png")]
     public sealed class PurrHbao : VolumeComponent
     {
         [Tooltip("Horizon-based ambient occlusion instead of URP's screen-space ambient occlusion.")]

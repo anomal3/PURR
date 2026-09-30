@@ -9,6 +9,7 @@ namespace UnityEngine.Rendering.Universal
     /// </summary>
     [Serializable, VolumeComponentMenu("PURR/Global Illumination")]
     [SupportedOnRenderPipeline(typeof(UniversalRenderPipelineAsset))]
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrGI.png")]
     public sealed class PurrGlobalIllumination : VolumeComponent
     {
         [Tooltip("Diffuse GI of the main camera from PURR's ray-traced probes (sun bounce, sky occlusion, multi-bounce).")]

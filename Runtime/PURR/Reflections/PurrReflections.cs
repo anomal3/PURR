@@ -12,6 +12,7 @@ namespace UnityEngine.Rendering.Universal
     /// </summary>
     [Serializable, VolumeComponentMenu("PURR/Reflections")]
     [SupportedOnRenderPipeline(typeof(UniversalRenderPipelineAsset))]
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrReflections.png")]
     public sealed class PurrReflections : VolumeComponent
     {
         [Tooltip("Reflections of the scene from the screen and PURR's ray tracing scene (over URP's reflection probes).")]

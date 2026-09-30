@@ -1,5 +1,8 @@
 using System.Collections.Generic;
+using Unity.Burst;
 using Unity.Collections;
+using Unity.Mathematics;
+using UnityEngine.Jobs;
 using UnityEngine.Rendering.RenderGraphModule;
 
 namespace UnityEngine.Rendering.Universal
@@ -11,12 +14,15 @@ namespace UnityEngine.Rendering.Universal
     /// (Unity's skinned vertex with its skin data ~80), blend shapes only the vertices they move (16 bytes each) and only
     /// the shapes with a weight run; the draw mesh carries each vertex's motion since the last frame (URP's precomputed
     /// velocity: motion vectors for TAA and motion blur). The animation keeps driving the SkinnedMeshRenderer's bones and
-    /// blend shape weights; the SkinnedMeshRenderer itself no longer renders or skins.
+    /// blend shape weights; the SkinnedMeshRenderer itself no longer renders or skins. Once per frame, before the cameras
+    /// render, one Burst job computes every instance's bone matrices into one buffer and one command buffer skins them all
+    /// (per instance on the main thread: its blend shape weights only).
     /// Project Settings > Graphics > URP > PURR: PURR Skinning (off: the SkinnedMeshRenderer renders again).
     /// </summary>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(SkinnedMeshRenderer))]
     [AddComponentMenu("Rendering/PURR Skinned Mesh")]
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrSkinnedMesh.png")]
     public sealed class PurrSkinnedMesh : MonoBehaviour
     {
         [Tooltip("Skin the mesh also while no camera (or shadow) sees it.")]
@@ -27,8 +33,8 @@ namespace UnityEngine.Rendering.Universal
 
         /// <summary>Vertex bytes of the compact rest format.</summary>
         public const int RestStride = 32;
-        /// <summary>Vertex bytes of the draw mesh (position, normal, tangent, uv, motion).</summary>
-        public const int OutputStride = 44;
+        /// <summary>Vertex bytes of the draw mesh's dynamic stream (position, normal, tangent, motion; the uv in a static stream).</summary>
+        public const int OutputStride = 36;
 
         static class Ids
         {
@@ -38,10 +44,38 @@ namespace UnityEngine.Rendering.Universal
             public static readonly int Active = Shader.PropertyToID("_PurrSkinActive");
             public static readonly int Accum = Shader.PropertyToID("_PurrSkinAccum");
             public static readonly int Out = Shader.PropertyToID("_PurrSkinOut");
-            public static readonly int Prev = Shader.PropertyToID("_PurrSkinPrev");
+            public static readonly int PrevBones = Shader.PropertyToID("_PurrSkinPrevBones");
             public static readonly int BoundsMin = Shader.PropertyToID("_PurrSkinBoundsMin");
             public static readonly int BoundsSize = Shader.PropertyToID("_PurrSkinBoundsSize");
             public static readonly int Params = Shader.PropertyToID("_PurrSkinParams");
+            public static readonly int BoneOffset = Shader.PropertyToID("_PurrSkinBoneOffset");
+        }
+
+        // every built instance's bones in one list: the job's transforms, their bind poses, the rows it writes (3 per bone)
+        // and the buffer they go to - rebuilt when an instance is built or released
+        static TransformAccessArray s_BoneAccess;
+        static NativeArray<float4x4> s_BindPoses;
+        static NativeArray<float4> s_Rows;
+        static GraphicsBuffer s_BoneBuffer, s_PrevBoneBuffer; // this frame's rows and the last frame's (swapped every frame)
+        static bool s_PrevBonesValid;
+        static bool s_BonesDirty = true;
+        static int s_DispatchFrame = -1;
+        static bool s_Hooked;
+        static readonly ProfilingSampler s_Sampler = new ProfilingSampler("PURR Skinning");
+
+        [BurstCompile]
+        struct BoneJob : IJobParallelForTransform
+        {
+            [ReadOnly] public NativeArray<float4x4> bindPoses;
+            [WriteOnly, NativeDisableParallelForRestriction] public NativeArray<float4> rows;
+
+            public void Execute(int index, TransformAccess t)
+            {
+                float4x4 m = math.mul((float4x4)t.localToWorldMatrix, bindPoses[index]);
+                rows[index * 3] = new float4(m.c0.x, m.c1.x, m.c2.x, m.c3.x);
+                rows[index * 3 + 1] = new float4(m.c0.y, m.c1.y, m.c2.y, m.c3.y);
+                rows[index * 3 + 2] = new float4(m.c0.z, m.c1.z, m.c2.z, m.c3.z);
+            }
         }
 
         static ComputeShader s_Shader;
@@ -49,30 +83,36 @@ namespace UnityEngine.Rendering.Universal
         static readonly List<PurrSkinnedMesh> s_Active = new List<PurrSkinnedMesh>();
         static readonly HashSet<Mesh> s_WarnedUnbaked = new HashSet<Mesh>();
 
+        /// <summary>Diagnostics: no bone job, no dispatch (the meshes keep their last pose) - the cost of the rest.</summary>
+        public static bool debugSkipDispatch;
+
+        /// <summary>Diagnostics: the dispatches run but skin nothing - their overhead alone.</summary>
+        public static bool debugEmptyKernel;
+
         /// <summary>Skinned meshes PURR skinned this frame (diagnostics).</summary>
         public static int SkinnedThisFrame { get; private set; }
         /// <summary>Vertices PURR skinned this frame (diagnostics).</summary>
         public static int VerticesThisFrame { get; private set; }
-        static int s_CountFrame = -1;
 
         SkinnedMeshRenderer m_Source;
         Mesh m_SourceMesh;
         GameObject m_Draw;
         MeshRenderer m_Renderer;
         Mesh m_Output;
-        GraphicsBuffer m_Rest, m_Bones, m_Shapes, m_Active, m_Accum, m_Prev;
+        GraphicsBuffer m_Rest, m_Shapes, m_Active, m_Accum;
         GraphicsBuffer m_OutputBuffer;
         Material[] m_Materials;
         Transform[] m_BoneTransforms;
         Matrix4x4[] m_BindPoses;
-        Vector4[] m_BoneRows;
+        int m_BoneOffset;
         int m_Vertices;
         Vector3 m_BoundsMin, m_BoundsSize;
         // blend shapes: per shape its first entry and entry count (the last frame's)
         int[] m_ShapeFirst, m_ShapeCount;
         float[] m_ShapeFrameWeight;
         Vector4[] m_ActiveData;
-        bool m_Valid, m_ResetMotion = true;
+        int m_ActiveShapes, m_ActiveEntries;
+        bool m_Valid, m_ResetMotion = true, m_SkinThisFrame;
 
         /// <summary>The MeshRenderer that draws the skinned mesh (null while PURR Skinning is off).</summary>
         public MeshRenderer DrawRenderer => m_Renderer;
@@ -84,12 +124,34 @@ namespace UnityEngine.Rendering.Universal
         {
             m_Source = GetComponent<SkinnedMeshRenderer>();
             s_Active.Add(this);
+            if (!s_Hooked)
+            {
+                s_Hooked = true;
+                RenderPipelineManager.beginContextRendering += DispatchAll;
+            }
         }
 
         void OnDisable()
         {
             s_Active.Remove(this);
             Release();
+            if (s_Active.Count == 0)
+                ReleaseShared();
+        }
+
+        // the last instance gone: the shared bone list and buffer
+        static void ReleaseShared()
+        {
+            if (s_BoneAccess.isCreated)
+                s_BoneAccess.Dispose();
+            if (s_BindPoses.IsCreated)
+                s_BindPoses.Dispose();
+            if (s_Rows.IsCreated)
+                s_Rows.Dispose();
+            s_BoneBuffer?.Release();
+            s_PrevBoneBuffer?.Release();
+            s_BoneBuffer = s_PrevBoneBuffer = null;
+            s_BonesDirty = true;
         }
 
         void Release()
@@ -110,10 +172,13 @@ namespace UnityEngine.Rendering.Universal
             m_Materials = null;
             m_OutputBuffer?.Dispose();
             m_OutputBuffer = null;
-            foreach (var b in new[] { m_Rest, m_Bones, m_Shapes, m_Active, m_Accum, m_Prev })
+            foreach (var b in new[] { m_Rest, m_Shapes, m_Active, m_Accum })
                 b?.Release();
-            m_Rest = m_Bones = m_Shapes = m_Active = m_Accum = m_Prev = null;
+            m_Rest = m_Shapes = m_Active = m_Accum = null;
+            if (m_Valid)
+                s_BonesDirty = true;
             m_Valid = false;
+            m_SkinThisFrame = false;
             m_SourceMesh = null;
         }
 
@@ -372,9 +437,10 @@ namespace UnityEngine.Rendering.Universal
             bool skin = d.hasSkin && m_Source.bones.Length > 0;
             m_BoneTransforms = skin ? m_Source.bones : new[] { transform };
             m_BindPoses = skin ? d.bindPoses : new[] { Matrix4x4.identity };
-            int bones = Mathf.Max(1, m_BoneTransforms.Length);
-            m_BoneRows = new Vector4[bones * 3];
-            m_Bones = new GraphicsBuffer(GraphicsBuffer.Target.Structured, bones * 3, 16) { name = "PURR skinning bones" };
+            for (int i = 0; i < m_BoneTransforms.Length; ++i)
+                if (m_BoneTransforms[i] == null)
+                    m_BoneTransforms[i] = transform; // a missing bone: the object's transform
+            s_BonesDirty = true;
 
             int shapes = d.shapeCount.Length;
             m_ShapeFirst = d.shapeFirst;
@@ -386,20 +452,22 @@ namespace UnityEngine.Rendering.Universal
                 m_Shapes.SetData(d.shapeEntries);
             m_ActiveData = new Vector4[Mathf.Max(1, shapes)];
             m_Active = new GraphicsBuffer(GraphicsBuffer.Target.Structured, m_ActiveData.Length, 16) { name = "PURR skinning active shapes" };
-            m_Accum = new GraphicsBuffer(GraphicsBuffer.Target.Structured, shapes > 0 ? m_Vertices * 6 : 6, 4) { name = "PURR skinning shape deltas" };
-            m_Accum.SetData(new int[shapes > 0 ? m_Vertices * 6 : 6]);
-            m_Prev = new GraphicsBuffer(GraphicsBuffer.Target.Structured, m_Vertices, 16) { name = "PURR skinning previous positions" };
-            m_Prev.SetData(new Vector4[m_Vertices]);
-
-            // the draw mesh: the source's topology over a vertex buffer the compute shader writes
+            m_Accum = new GraphicsBuffer(GraphicsBuffer.Target.Structured, shapes > 0 ? m_Vertices * 3 : 3, 4) { name = "PURR skinning shape deltas" };
+            m_Accum.SetData(new int[shapes > 0 ? m_Vertices * 3 : 3]);
+            // the draw mesh: the source's topology over a dynamic vertex stream the compute shader writes and a static one
+            // with the uv (the rest vertices' halves)
             m_Output = new Mesh { name = mesh.name + " (PURR skinned)", hideFlags = HideFlags.HideAndDontSave };
             m_Output.vertexBufferTarget |= GraphicsBuffer.Target.Raw;
             m_Output.SetVertexBufferParams(m_Vertices,
-                new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3),
-                new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.Float32, 3),
-                new VertexAttributeDescriptor(VertexAttribute.Tangent, VertexAttributeFormat.Float16, 4),
-                new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float16, 2),
-                new VertexAttributeDescriptor(VertexAttribute.TexCoord5, VertexAttributeFormat.Float16, 4));
+                new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3, 0),
+                new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.SNorm16, 4, 0),
+                new VertexAttributeDescriptor(VertexAttribute.Tangent, VertexAttributeFormat.SNorm16, 4, 0),
+                new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float16, 2, 1),
+                new VertexAttributeDescriptor(VertexAttribute.TexCoord5, VertexAttributeFormat.Float16, 4, 0));
+            var uv = new uint[m_Vertices];
+            for (int v = 0; v < m_Vertices; ++v)
+                uv[v] = (d.rest[v * 8 + 1] >> 16) | (d.rest[v * 8 + 2] << 16);
+            m_Output.SetVertexBufferData(uv, 0, 0, m_Vertices, 1, MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices);
             m_Output.SetIndexBufferParams(d.indices.Length, IndexFormat.UInt32);
             m_Output.SetIndexBufferData(d.indices, 0, 0, d.indices.Length, MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontRecalculateBounds);
             m_Output.subMeshCount = d.subMeshStart.Length;
@@ -441,6 +509,89 @@ namespace UnityEngine.Rendering.Universal
             return true;
         }
 
+        // the bone list of all built instances (their offsets into it) for the job
+        static void RebuildBones()
+        {
+            s_BonesDirty = false;
+            if (s_BoneAccess.isCreated)
+                s_BoneAccess.Dispose();
+            if (s_BindPoses.IsCreated)
+                s_BindPoses.Dispose();
+            if (s_Rows.IsCreated)
+                s_Rows.Dispose();
+            int total = 0;
+            foreach (var s in s_Active)
+                if (s.m_Valid)
+                    total += s.m_BoneTransforms.Length;
+            var transforms = new Transform[total];
+            s_BindPoses = new NativeArray<float4x4>(Mathf.Max(total, 1), Allocator.Persistent);
+            s_Rows = new NativeArray<float4>(Mathf.Max(total, 1) * 3, Allocator.Persistent);
+            int offset = 0;
+            foreach (var s in s_Active)
+            {
+                if (!s.m_Valid)
+                    continue;
+                s.m_BoneOffset = offset;
+                for (int i = 0; i < s.m_BoneTransforms.Length; ++i)
+                {
+                    transforms[offset + i] = s.m_BoneTransforms[i];
+                    s_BindPoses[offset + i] = s.m_BindPoses[Mathf.Min(i, s.m_BindPoses.Length - 1)];
+                }
+                offset += s.m_BoneTransforms.Length;
+            }
+            s_BoneAccess = new TransformAccessArray(transforms);
+            if (s_BoneBuffer == null || s_BoneBuffer.count < s_Rows.Length)
+            {
+                s_BoneBuffer?.Release();
+                s_PrevBoneBuffer?.Release();
+                s_BoneBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, Mathf.NextPowerOfTwo(s_Rows.Length), 16) { name = "PURR skinning bones" };
+                s_PrevBoneBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, s_BoneBuffer.count, 16) { name = "PURR skinning bones" };
+            }
+            s_PrevBonesValid = false; // the offsets moved: no motion this frame
+        }
+
+        // once per frame before the cameras: every instance's bones by one job into one buffer, one command buffer skins all
+        static void DispatchAll(ScriptableRenderContext context, List<Camera> cameras)
+        {
+            if (s_DispatchFrame == Time.frameCount || !Application.isPlaying)
+                return;
+            s_DispatchFrame = Time.frameCount;
+            bool any = false;
+            foreach (var s in s_Active)
+                any |= s.m_Valid && s.m_SkinThisFrame;
+            if (!any)
+                return;
+            if (s_BonesDirty || !s_BoneAccess.isCreated)
+                RebuildBones();
+            if (s_BoneAccess.length == 0 || debugSkipDispatch)
+                return;
+            new BoneJob { bindPoses = s_BindPoses, rows = s_Rows }.Schedule(s_BoneAccess).Complete();
+            (s_BoneBuffer, s_PrevBoneBuffer) = (s_PrevBoneBuffer, s_BoneBuffer); // last frame's rows stay for the motion
+            s_BoneBuffer.SetData(s_Rows, 0, 0, s_BoneAccess.length * 3);
+            bool prevValid = s_PrevBonesValid;
+            s_PrevBonesValid = true;
+
+            var cmd = CommandBufferPool.Get();
+            int skinned = 0, vertices = 0;
+            using (new ProfilingScope(cmd, s_Sampler))
+            {
+                foreach (var s in s_Active)
+                {
+                    if (!s.m_Valid || !s.m_SkinThisFrame)
+                        continue;
+                    s.Record(cmd, prevValid);
+                    s.m_SkinThisFrame = false;
+                    skinned++;
+                    vertices += s.m_Vertices;
+                }
+            }
+            // into the context before its cameras (the profiler sees its GPU time)
+            context.ExecuteCommandBuffer(cmd);
+            CommandBufferPool.Release(cmd);
+            SkinnedThisFrame = skinned;
+            VerticesThisFrame = vertices;
+        }
+
         void LateUpdate()
         {
             bool on = PurrRenderFeatures.Current.skinning && m_Source != null;
@@ -469,22 +620,13 @@ namespace UnityEngine.Rendering.Universal
                 m_ResetMotion = true; // no motion across the frames it was not skinned
                 return;
             }
-            Skin();
+            Prepare(); // skinned with the others before the cameras render (DispatchAll)
             PurrShadowCache.NotifyCastersChanged(bounds); // lamps' cached shadow maps see it move
         }
 
-        void Skin()
+        // the blend shapes with a weight this frame (the job does the bones)
+        void Prepare()
         {
-            for (int i = 0; i < m_BoneTransforms.Length; ++i)
-            {
-                var t = m_BoneTransforms[i];
-                var m = (t != null ? t.localToWorldMatrix : transform.localToWorldMatrix) * m_BindPoses[Mathf.Min(i, m_BindPoses.Length - 1)];
-                m_BoneRows[i * 3] = m.GetRow(0);
-                m_BoneRows[i * 3 + 1] = m.GetRow(1);
-                m_BoneRows[i * 3 + 2] = m.GetRow(2);
-            }
-            m_Bones.SetData(m_BoneRows);
-
             int active = 0, entries = 0;
             for (int s = 0; s < m_ShapeCount.Length; ++s)
             {
@@ -498,11 +640,18 @@ namespace UnityEngine.Rendering.Universal
             }
             if (active > 0)
                 m_Active.SetData(m_ActiveData, 0, 0, active);
+            m_ActiveShapes = active;
+            m_ActiveEntries = entries;
+            m_SkinThisFrame = true;
+        }
 
-            var cmd = CommandBufferPool.Get("PURR Skinning");
+        void Record(CommandBuffer cmd, bool prevBonesValid)
+        {
             var cs = s_Shader;
-            uint flags = (active > 0 ? 1u : 0u) | (m_ResetMotion || !motionVectors ? 2u : 0u);
+            int active = m_ActiveShapes, entries = m_ActiveEntries;
+            uint flags = (active > 0 ? 1u : 0u) | (m_ResetMotion || !prevBonesValid ? 2u : 0u) | (motionVectors ? 0u : 4u) | (debugEmptyKernel ? 8u : 0u);
             cmd.SetComputeIntParams(cs, Ids.Params, m_Vertices, active, entries, (int)flags);
+            cmd.SetComputeIntParam(cs, Ids.BoneOffset, m_BoneOffset);
             cmd.SetComputeVectorParam(cs, Ids.BoundsMin, m_BoundsMin);
             cmd.SetComputeVectorParam(cs, Ids.BoundsSize, m_BoundsSize);
             if (active > 0)
@@ -513,23 +662,12 @@ namespace UnityEngine.Rendering.Universal
                 cmd.DispatchCompute(cs, s_KBlend, (entries + 63) / 64, 1, 1);
             }
             cmd.SetComputeBufferParam(cs, s_KSkin, Ids.Rest, m_Rest);
-            cmd.SetComputeBufferParam(cs, s_KSkin, Ids.Bones, m_Bones);
+            cmd.SetComputeBufferParam(cs, s_KSkin, Ids.Bones, s_BoneBuffer);
             cmd.SetComputeBufferParam(cs, s_KSkin, Ids.Accum, m_Accum);
             cmd.SetComputeBufferParam(cs, s_KSkin, Ids.Out, m_OutputBuffer);
-            cmd.SetComputeBufferParam(cs, s_KSkin, Ids.Prev, m_Prev);
+            cmd.SetComputeBufferParam(cs, s_KSkin, Ids.PrevBones, s_PrevBoneBuffer);
             cmd.DispatchCompute(cs, s_KSkin, (m_Vertices + 63) / 64, 1, 1);
-            Graphics.ExecuteCommandBuffer(cmd);
-            CommandBufferPool.Release(cmd);
             m_ResetMotion = false;
-
-            if (s_CountFrame != Time.frameCount)
-            {
-                s_CountFrame = Time.frameCount;
-                SkinnedThisFrame = 0;
-                VerticesThisFrame = 0;
-            }
-            SkinnedThisFrame++;
-            VerticesThisFrame += m_Vertices;
         }
     }
 }

@@ -5,8 +5,9 @@
 // (the tangent's sign in the last bit), 4 weights x 8 bits, 4 bone indices x 16 bits. Blend shapes are sparse (the
 // vertices a shape moves: 16 bytes each) and only the shapes with a weight run (BlendShapes accumulates their deltas in
 // fixed point with atomics); Skin applies them, blends the 4 bone matrices (linear blend skinning) and writes the draw
-// mesh's vertex (position, normal, tangent, uv, and the motion since the last frame for URP's precomputed-velocity
-// motion vectors: TAA and motion blur see the deformation).
+// mesh's dynamic vertex stream (36 bytes: position, normal and tangent as snorm16, and the motion since the last frame -
+// the last frame's bone matrices applied to this frame's vertex - for URP's precomputed-velocity motion vectors: TAA and
+// motion blur see the deformation); the uv sit in a static stream written once.
 #pragma kernel BlendShapes
 #pragma kernel Skin
 
@@ -14,16 +15,33 @@ ByteAddressBuffer _PurrSkinRest;            // 8 uints per vertex
 StructuredBuffer<float4> _PurrSkinBones;    // 3 rows per bone: bone.localToWorld x bind pose (world space)
 StructuredBuffer<uint4> _PurrSkinShapes;    // x: vertex, y: half2 delta position xy, z: half delta position z | half delta normal x, w: half2 delta normal yz
 StructuredBuffer<float4> _PurrSkinActive;   // per active shape: x: first entry (asuint), y: entries (asuint), z: weight, w: entries of the shapes before it (asuint)
-RWStructuredBuffer<int> _PurrSkinAccum;     // 6 per vertex: delta position (1e-5 m) and normal (1e-4), fixed point
-RWByteAddressBuffer _PurrSkinOut;           // the draw mesh's vertices (44 bytes)
-RWStructuredBuffer<float4> _PurrSkinPrev;   // last frame's positions (w: 1 = valid)
+RWStructuredBuffer<int> _PurrSkinAccum;     // 3 per vertex: delta position (5e-5 m) and normal (1e-4) in fixed point, two signed 16-bit sums per int
+RWByteAddressBuffer _PurrSkinOut;           // the draw mesh's dynamic vertex stream (36 bytes)
+StructuredBuffer<float4> _PurrSkinPrevBones; // the last frame's rows of _PurrSkinBones
 float4 _PurrSkinBoundsMin;                  // rest positions: min
 float4 _PurrSkinBoundsSize;                 // rest positions: size
-uint4 _PurrSkinParams;                      // x: vertices, y: active shapes, z: active entries, w: 1 = blend shapes, 2 = no motion this frame
+uint4 _PurrSkinParams;                      // x: vertices, y: active shapes, z: active entries, w: 1 = blend shapes, 2 = no motion this frame, 4 = no motion vectors
+uint _PurrSkinBoneOffset;                   // this mesh's first bone in _PurrSkinBones (all instances' bones)
 
-#define PURR_SKIN_STRIDE 44
-#define PURR_POS_SCALE 100000.0
+#define PURR_SKIN_STRIDE 36
+#define PURR_POS_SCALE 20000.0
 #define PURR_NRM_SCALE 10000.0
+
+// two signed 16-bit fixed-point sums in one int: the low one's sign borrows from the high one, which the decode undoes
+// (exact while each sum stays within +-32767: +-1.6 m of position, +-3.2 of normal) - half the atomics of one per value
+void AddPacked(uint i, float lo, float hi)
+{
+    int l = clamp((int)round(lo), -32767, 32767);
+    int h = clamp((int)round(hi), -32767, 32767);
+    if (l != 0 || h != 0)
+        InterlockedAdd(_PurrSkinAccum[i], h * 65536 + l);
+}
+
+float2 UnpackSums(int p)
+{
+    int lo = (p << 16) >> 16;
+    return float2(lo, (p - lo) >> 16);
+}
 
 float3 OctDecode(float2 e)
 {
@@ -52,34 +70,38 @@ void BlendShapes(uint3 id : SV_DispatchThreadID)
     float w = a.z;
     float3 dp = float3(f16tof32(d.y), f16tof32(d.y >> 16), f16tof32(d.z)) * w;
     float3 dn = float3(f16tof32(d.z >> 16), f16tof32(d.w), f16tof32(d.w >> 16)) * w;
-    uint v = d.x * 6;
-    InterlockedAdd(_PurrSkinAccum[v + 0], (int)round(dp.x * PURR_POS_SCALE));
-    InterlockedAdd(_PurrSkinAccum[v + 1], (int)round(dp.y * PURR_POS_SCALE));
-    InterlockedAdd(_PurrSkinAccum[v + 2], (int)round(dp.z * PURR_POS_SCALE));
-    InterlockedAdd(_PurrSkinAccum[v + 3], (int)round(dn.x * PURR_NRM_SCALE));
-    InterlockedAdd(_PurrSkinAccum[v + 4], (int)round(dn.y * PURR_NRM_SCALE));
-    InterlockedAdd(_PurrSkinAccum[v + 5], (int)round(dn.z * PURR_NRM_SCALE));
+    uint v = d.x * 3;
+    AddPacked(v, dp.x * PURR_POS_SCALE, dp.y * PURR_POS_SCALE);
+    AddPacked(v + 1, dp.z * PURR_POS_SCALE, dn.x * PURR_NRM_SCALE);
+    AddPacked(v + 2, dn.y * PURR_NRM_SCALE, dn.z * PURR_NRM_SCALE);
 }
 
 float3x4 Bone(uint i)
 {
+    i += _PurrSkinBoneOffset;
     return float3x4(_PurrSkinBones[i * 3], _PurrSkinBones[i * 3 + 1], _PurrSkinBones[i * 3 + 2]);
 }
 
+float3x4 PrevBone(uint i)
+{
+    i += _PurrSkinBoneOffset;
+    return float3x4(_PurrSkinPrevBones[i * 3], _PurrSkinPrevBones[i * 3 + 1], _PurrSkinPrevBones[i * 3 + 2]);
+}
+
 uint PackHalf2(float2 v) { return f32tof16(v.x) | (f32tof16(v.y) << 16); }
+uint PackSnorm2(float2 v) { int2 q = (int2)round(clamp(v, -1.0, 1.0) * 32767.0); return (uint)(q.x & 0xffff) | ((uint)(q.y & 0xffff) << 16); }
 
 [numthreads(64, 1, 1)]
 void Skin(uint3 id : SV_DispatchThreadID)
 {
     uint v = id.x;
-    if (v >= _PurrSkinParams.x)
+    if (v >= _PurrSkinParams.x || (_PurrSkinParams.w & 8u))
         return;
     uint4 r0 = _PurrSkinRest.Load4(v * 32);
     uint4 r1 = _PurrSkinRest.Load4(v * 32 + 16);
 
     float3 q = float3(r0.x & 0xffffu, r0.x >> 16, r0.y & 0xffffu) / 65535.0;
     float3 position = _PurrSkinBoundsMin.xyz + q * _PurrSkinBoundsSize.xyz;
-    float2 uv = float2(f16tof32(r0.y >> 16), f16tof32(r0.z));
     float3 normal = OctDecode(float2(Snorm16(r0.z >> 16), Snorm16(r0.w)));
     uint tangentY = r1.x & 0xffffu;
     float3 tangent = OctDecode(float2(Snorm16(r0.w >> 16), Snorm16(tangentY & ~1u)));
@@ -89,12 +111,12 @@ void Skin(uint3 id : SV_DispatchThreadID)
 
     if (_PurrSkinParams.w & 1u)
     {
-        uint a = v * 6;
-        position += float3(_PurrSkinAccum[a], _PurrSkinAccum[a + 1], _PurrSkinAccum[a + 2]) / PURR_POS_SCALE;
-        normal = normalize(normal + float3(_PurrSkinAccum[a + 3], _PurrSkinAccum[a + 4], _PurrSkinAccum[a + 5]) / PURR_NRM_SCALE);
+        uint a = v * 3;
+        float2 s0 = UnpackSums(_PurrSkinAccum[a]), s1 = UnpackSums(_PurrSkinAccum[a + 1]), s2 = UnpackSums(_PurrSkinAccum[a + 2]);
+        position += float3(s0.x, s0.y, s1.x) / PURR_POS_SCALE;
+        normal = normalize(normal + float3(s1.y, s2.x, s2.y) / PURR_NRM_SCALE);
         // cleared for the next frame's shapes
         _PurrSkinAccum[a] = 0; _PurrSkinAccum[a + 1] = 0; _PurrSkinAccum[a + 2] = 0;
-        _PurrSkinAccum[a + 3] = 0; _PurrSkinAccum[a + 4] = 0; _PurrSkinAccum[a + 5] = 0;
     }
 
     weights /= max(dot(weights, 1.0), 1e-4);
@@ -103,14 +125,17 @@ void Skin(uint3 id : SV_DispatchThreadID)
     float3 n = normalize(mul((float3x3)m, normal));
     float3 t = normalize(mul((float3x3)m, tangent));
 
-    float4 prev = _PurrSkinPrev[v];
-    float3 motion = (prev.w > 0.5 && !(_PurrSkinParams.w & 2u)) ? p - prev.xyz : 0.0;
-    _PurrSkinPrev[v] = float4(p, 1.0);
+    // the motion: where last frame's bones put this vertex (this frame's blend shapes) - no buffer of last positions
+    float3 motion = 0.0;
+    if (!(_PurrSkinParams.w & 6u))
+    {
+        float3x4 mp = PrevBone(bones.x) * weights.x + PrevBone(bones.y) * weights.y + PrevBone(bones.z) * weights.z + PrevBone(bones.w) * weights.w;
+        motion = p - mul(mp, float4(position, 1.0));
+    }
 
+    // two stores per vertex (36 bytes: position, normal snorm16 x 4, tangent snorm16 x 4, motion half x 4)
     uint o = v * PURR_SKIN_STRIDE;
-    _PurrSkinOut.Store3(o, asuint(p));
-    _PurrSkinOut.Store3(o + 12, asuint(n));
-    _PurrSkinOut.Store2(o + 24, uint2(PackHalf2(t.xy), PackHalf2(float2(t.z, tangentSign))));
-    _PurrSkinOut.Store(o + 32, PackHalf2(uv));
-    _PurrSkinOut.Store2(o + 36, uint2(PackHalf2(motion.xy), PackHalf2(float2(motion.z, 0.0))));
+    _PurrSkinOut.Store4(o, uint4(asuint(p), PackSnorm2(n.xy)));
+    _PurrSkinOut.Store4(o + 16, uint4(PackSnorm2(float2(n.z, 0.0)), PackSnorm2(t.xy), PackSnorm2(float2(t.z, tangentSign)), PackHalf2(motion.xy)));
+    _PurrSkinOut.Store(o + 32, PackHalf2(float2(motion.z, 0.0)));
 }

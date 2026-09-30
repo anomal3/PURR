@@ -117,6 +117,14 @@ namespace UnityEngine.Rendering.Universal
             internal bool bilinearHistory, antiRinging, speedRejection, historyContrast;
         }
 
+        /// <summary>Debugging: when set, each frame's motion vector texture is copied into it (the last camera's).</summary>
+        public static RenderTexture debugMotionCopy;
+
+        class DebugCopyData
+        {
+            internal TextureHandle motionVectors;
+        }
+
         internal static void Render(RenderGraph renderGraph, UniversalCameraData cameraData, in TextureHandle source, in TextureHandle depth,
             in TextureHandle motionVectors, in TextureHandle destination)
         {
@@ -152,6 +160,22 @@ namespace UnityEngine.Rendering.Universal
             float contrastForMaxAntiFlicker = 0.7f - Mathf.Lerp(0f, 0.3f, Mathf.SmoothStep(0.5f, 1f, antiFlickerFactor));
             float antiFlicker = Mathf.Lerp(0f, 3.5f, antiFlickerFactor);
             float historyContrastLerp = Mathf.Clamp01((antiFlickerFactor - 0.51f) / (1f - 0.51f));
+
+            // debugging: this frame's motion vectors into debugMotionCopy
+            if (debugMotionCopy != null && newFrame && motionVectors.IsValid())
+            {
+                using (var builder = renderGraph.AddUnsafePass<DebugCopyData>("PURR TAA motion copy", out var copy))
+                {
+                    copy.motionVectors = motionVectors;
+                    builder.UseTexture(motionVectors);
+                    builder.AllowPassCulling(false);
+                    builder.SetRenderFunc(static (DebugCopyData d, UnsafeGraphContext ctx) =>
+                    {
+                        if (debugMotionCopy != null)
+                            CommandBufferHelpers.GetNativeCommandBuffer(ctx.cmd).Blit(d.motionVectors, debugMotionCopy);
+                    });
+                }
+            }
 
             using (var builder = renderGraph.AddRasterRenderPass<PassData>("PURR TAA", out var passData, s_Sampler))
             {
