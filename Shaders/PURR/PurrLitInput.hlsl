@@ -50,6 +50,7 @@ half _AlbedoAffectEmissive;
 half _EmissiveExposureWeight;
 half _LinkDetailsWithBase;
 half _SurfaceType;
+half _ReceivesSSRTransparent;
 UNITY_TEXTURE_STREAMING_DEBUG_VARS;
 CBUFFER_END
 
@@ -182,6 +183,19 @@ inline void InitializeStandardLitSurfaceData(float2 uv, out SurfaceData outSurfa
     outSurfaceData.clearCoatMask = half(0.0);
     outSurfaceData.clearCoatSmoothness = half(0.0);
 }
+
+// PURR Reflections: the smoothness the depth normals pass writes into the normals texture's alpha (the mask map's,
+// remapped; the detail map's overlay is left out) and the transparent receivers (HDRP's Receive SSR Transparent)
+#define PURR_DEPTH_NORMALS_SMOOTHNESS
+half PurrDepthNormalsSmoothness(float2 uv)
+{
+#if defined(_MASKMAP)
+    return lerp(_SmoothnessRemapMin, _SmoothnessRemapMax, SAMPLE_TEXTURE2D(_MaskMap, sampler_MaskMap, uv).a);
+#else
+    return _Smoothness;
+#endif
+}
+#define PURR_TRANSPARENT_REFLECTIONS (_ReceivesSSRTransparent > 0.5)
 
 // URP Lit's parallax (not in PURR/Lit)
 void ApplyPerPixelDisplacement(half3 viewDirTS, inout float2 uv)

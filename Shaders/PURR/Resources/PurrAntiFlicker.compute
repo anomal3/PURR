@@ -1,0 +1,43 @@
+// PURR Anti-Flicker (PurrFireflyPass.cs, volume component PurrAntiFlicker): the firefly filter of the HDRP fork's PHRR
+// Anti-Flicker. Before depth of field and TAA, a pixel brighter than `ratio` times the brightest of its eight neighbours
+// (plus a floor) is scaled down to that limit, hue kept - a sub-pixel highlight that the jittered samples catch in one
+// frame and miss in the next no longer blinks, and depth of field does not blow it up into a flickering bokeh disc.
+// Specular antialiasing runs in the materials' passes (ShaderLibrary/PURR/PurrAntiFlicker.hlsl).
+#pragma kernel Firefly
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
+
+Texture2D<float4> _PurrAFSource;
+RWTexture2D<float4> _PurrAFOutput;
+
+float4 _PurrAFSize;    // xy: pixels
+float4 _PurrAFFirefly; // x: ratio, y: floor (pre-exposed: 1 = white before tone mapping)
+
+[numthreads(8, 8, 1)]
+void Firefly(uint3 id : SV_DispatchThreadID)
+{
+    int2 size = (int2)_PurrAFSize.xy;
+    int2 p = (int2)id.xy;
+    if (any(p >= size))
+        return;
+    float4 c = _PurrAFSource[p];
+    float brightest = 0.0;
+    [unroll]
+    for (int y = -1; y <= 1; ++y)
+    {
+        [unroll]
+        for (int x = -1; x <= 1; ++x)
+        {
+            if (x == 0 && y == 0)
+                continue;
+            int2 q = clamp(p + int2(x, y), 0, size - 1);
+            brightest = max(brightest, Luminance(_PurrAFSource[q].rgb));
+        }
+    }
+    float l = Luminance(c.rgb);
+    float limit = _PurrAFFirefly.x * brightest + _PurrAFFirefly.y;
+    if (l > limit)
+        c.rgb *= limit / l;
+    _PurrAFOutput[p] = c;
+}

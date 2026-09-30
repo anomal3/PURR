@@ -49,6 +49,7 @@ Shader "Hidden/VGeo/URP/PurrLitResolve"
         [HideInInspector] _DoubleSidedConstants("_DoubleSidedConstants", Vector) = (1, 1, -1, 0)
         [ToggleUI] _ReceiveShadows("Receive Shadows", Float) = 1.0
         [ToggleUI] _TransparentZWrite("Transparent Depth Write", Float) = 0.0
+        [ToggleUI] _ReceivesSSRTransparent("Receive Reflections (Transparent)", Float) = 0.0
 
         // render states (PurrLitShaderGUI.ValidateMaterial sets them from the options)
         [HideInInspector] _SrcBlend("__src", Float) = 1.0
@@ -289,6 +290,7 @@ Shader "Hidden/VGeo/URP/PurrLitResolve"
             #pragma fragment VgDepthNormalsFragment
 
             #pragma shader_feature_local _NORMALMAP
+            #pragma shader_feature_local_fragment _MASKMAP // PURR Reflections: the smoothness in the normals' alpha
 
 
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"

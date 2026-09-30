@@ -59,6 +59,11 @@ namespace UnityEngine.Rendering.Universal
         static Material s_SunShadowMaterial;
         static PurrHbaoPass s_HbaoPass;
         static ComputeShader s_HbaoShader;
+        static PurrGlobalsPass s_GlobalsPass;
+        static PurrReflectionsOpaquePass s_ReflectionsPass;
+        static PurrReflectionsTransparentPass s_ReflectionsTransparentPass;
+        static PurrReflectionsHistoryPass s_ReflectionsHistoryPass;
+        static int s_PruneFrame;
 
         internal static void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
         {
@@ -66,8 +71,40 @@ namespace UnityEngine.Rendering.Universal
                 return;
             if (UniversalRenderer.IsOffscreenDepthTexture(ref renderingData.cameraData))
                 return;
+            AddGlobalsPass(universal, ref renderingData);
             AddSunShadowPasses(universal, ref renderingData);
             AddHbaoPass(universal, ref renderingData);
+            AddReflectionPasses(universal, ref renderingData);
+        }
+
+        // every camera: PURR Anti-Flicker's specular antialiasing for it, PURR Reflections off until its passes run
+        static void AddGlobalsPass(UniversalRenderer renderer, ref RenderingData renderingData)
+        {
+            ref var cameraData = ref renderingData.cameraData;
+            s_GlobalsPass ??= new PurrGlobalsPass();
+            s_GlobalsPass.Setup(PurrAntiFlicker.For(VolumeManager.instance.stack, cameraData.camera),
+                cameraData.cameraTargetDescriptor.width, cameraData.cameraTargetDescriptor.height);
+            renderer.EnqueuePass(s_GlobalsPass);
+        }
+
+        static void AddReflectionPasses(UniversalRenderer renderer, ref RenderingData renderingData)
+        {
+            if (s_PruneFrame != Time.frameCount)
+            {
+                s_PruneFrame = Time.frameCount;
+                PurrReflectionsSystem.Prune();
+            }
+            var settings = PurrReflectionsSystem.SettingsFor(ref renderingData, renderer);
+            if (settings == null)
+                return;
+            s_ReflectionsPass ??= new PurrReflectionsOpaquePass();
+            s_ReflectionsTransparentPass ??= new PurrReflectionsTransparentPass();
+            s_ReflectionsHistoryPass ??= new PurrReflectionsHistoryPass();
+            s_ReflectionsPass.Setup(settings);
+            s_ReflectionsTransparentPass.Setup(settings);
+            renderer.EnqueuePass(s_ReflectionsPass);
+            renderer.EnqueuePass(s_ReflectionsTransparentPass);
+            renderer.EnqueuePass(s_ReflectionsHistoryPass);
         }
 
         // PURR HBAO's settings for the camera being set up (its volume stack), or null where it does not run
@@ -146,6 +183,11 @@ namespace UnityEngine.Rendering.Universal
             s_HbaoPass = null;
             s_HbaoShader = null;
             PurrHbaoPass.Cleanup();
+            s_GlobalsPass = null;
+            s_ReflectionsPass = null;
+            s_ReflectionsTransparentPass = null;
+            s_ReflectionsHistoryPass = null;
+            PurrReflectionsSystem.Cleanup();
         }
     }
 

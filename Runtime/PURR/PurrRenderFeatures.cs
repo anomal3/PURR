@@ -68,6 +68,14 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("Quality of PURR HBAO for volumes whose quality is Project: Low 2 directions x 4 steps at half resolution, Medium 3 x 5, High 4 x 6, Ultra 4 x 6 at full resolution (sharper contact occlusion), Cinematic 8 x 12 at full resolution (shots and stills).")]
         PurrQuality m_HbaoQuality = PurrQuality.High;
 
+        [SerializeField, InspectorName("PURR Reflections")]
+        [Tooltip("Reflections of the scene where a volume enables PURR Reflections: smooth surfaces trace the mirror direction through the depth buffer (last frame's colour) and PURR's ray tracing scene (needs DX12 and a GPU with ray tracing); transparent surfaces that receive them (PURR/Lit: Receive Reflections, glass) trace their frontmost layer, which depth of field then sees. Off: URP's reflection probes and PURR GI's.")]
+        bool m_Reflections = true;
+
+        [SerializeField, InspectorName("PURR Anti-Flicker")]
+        [Tooltip("Specular antialiasing and the firefly filter where a volume enables PURR Anti-Flicker.")]
+        bool m_AntiFlicker = true;
+
         [SerializeField, InspectorName("Sun Angular Diameter")]
         [Tooltip("Angular diameter of the sun (degrees) for contact-hardening penumbrae of the sun clipmap (HDRP's directional light angular diameter; URP's lights have none). 0: hard shadows.")]
         [Range(0f, 5f)]
@@ -91,6 +99,12 @@ namespace UnityEngine.Rendering.Universal
 
         /// <summary>Quality of PURR HBAO for volumes whose quality is Project.</summary>
         public PurrQuality hbaoQuality { get => m_HbaoQuality; set => this.SetValueAndNotify(ref m_HbaoQuality, value); }
+
+        /// <summary>PURR Reflections where a volume enables them.</summary>
+        public bool reflections { get => m_Reflections; set => this.SetValueAndNotify(ref m_Reflections, value); }
+
+        /// <summary>PURR Anti-Flicker where a volume enables it.</summary>
+        public bool antiFlicker { get => m_AntiFlicker; set => this.SetValueAndNotify(ref m_AntiFlicker, value); }
 
         /// <summary>Angular diameter of the sun (degrees) for contact-hardening penumbrae.</summary>
         public float sunAngularDiameter { get => m_SunAngularDiameter; set => this.SetValueAndNotify(ref m_SunAngularDiameter, Mathf.Clamp(value, 0f, 5f)); }

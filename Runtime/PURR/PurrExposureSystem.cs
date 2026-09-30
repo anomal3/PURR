@@ -43,6 +43,9 @@ namespace UnityEngine.Rendering.Universal
         static float s_CurrentMultiplier = 1f;
         static Vector2 s_Percentages;
 
+        /// <summary>The exposure multiplier of the camera being rendered (1: no PURR exposure, or a reflection camera).</summary>
+        internal static float CurrentMultiplier => s_CurrentMultiplier;
+
         /// <summary>The EV100 a camera last rendered with (NaN: none yet, or no PURR exposure).</summary>
         public static float LastEV(Camera camera) => camera != null && s_States.TryGetValue(camera, out var s) ? s.ev : float.NaN;
 

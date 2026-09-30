@@ -41,6 +41,9 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                     ++EditorGUI.indentLevel;
                     PopupFloat(P("_BlendMode"), "Blending Mode", k_BlendModes, k_BlendModeValues);
                     editor.ShaderProperty(P("_TransparentZWrite"), "Depth Write");
+                    var receives = P("_ReceivesSSRTransparent");
+                    if (receives != null)
+                        editor.ShaderProperty(receives, new GUIContent("Receive Reflections", "PURR Reflections trace this surface's reflection (glass; the frontmost layer of such surfaces, which depth of field then sees)"));
                     --EditorGUI.indentLevel;
                 }
                 var clip = P("_AlphaCutoffEnable");
@@ -214,6 +217,7 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                 m.renderQueue = (int)RenderQueue.Transparent + queueOffset;
                 m.SetShaderPassEnabled("DepthOnly", false);
                 m.SetShaderPassEnabled("MotionVectors", false);
+                m.SetShaderPassEnabled("PurrTransparentReflections", F("_ReceivesSSRTransparent") > 0.5f);
             }
             else
             {
@@ -226,6 +230,7 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                 m.renderQueue = (alphaTest ? (int)RenderQueue.AlphaTest : (int)RenderQueue.Geometry) + queueOffset;
                 m.SetShaderPassEnabled("DepthOnly", true);
                 m.SetShaderPassEnabled("MotionVectors", true);
+                m.SetShaderPassEnabled("PurrTransparentReflections", false);
             }
 
             // emission for the lightmapper

@@ -1,0 +1,386 @@
+// PURR Reflections (Runtime/PURR/Reflections/PurrReflectionsPasses.cs, volume component PurrReflections): the HDRP
+// fork's PHRR Reflections on URP. For the smooth pixels the mirror direction is traced first through a depth pyramid
+// (HDRP's hi-Z screen tracer, colour from last frame's history), then - where the screen has no answer, or fades out at
+// its border - by an inline ray query against PURR's ray tracing scene (PurrRtScene.hlsl), lit like a PURR GI probe ray
+// (the sun with a shadow ray, the local lights, PURR GI's irradiance, emission; the sky cubemap on a miss). Output:
+// radiance in physical units (not pre-exposed) and its weight in alpha (fading out below the traced smoothness), read by
+// GlobalIllumination() (ShaderLibrary/PURR/PurrReflections.hlsl) over the reflection probes.
+//
+// Pyramid*      the depth pyramid: the device depth's closest value (reverse Z: the largest) per 2^k x 2^k block, all
+//               mips in one atlas (mip 0 at the origin, mip 1 below it, the others to the right of mip 1) - HDRP's layout.
+// Reflect       opaque pixels: depth and normal + smoothness (alpha) of the depth normals prepass.
+// ReflectTransparent  transparent receivers (glass): their prepass's normal + smoothness and device depth; also writes
+//               the depth of field's depth (the nearer of the opaque and the glass depth).
+// History       the camera's colour before post-processing divided by the exposure (physical radiance) into the history
+//               that the next frame's screen trace reads (its mips come from GenerateMips).
+#pragma kernel PyramidCopy
+#pragma kernel PyramidReduce
+#pragma kernel Reflect KERNEL_NAME=Reflect
+#pragma kernel ReflectTransparent KERNEL_NAME=ReflectTransparent PURR_REFL_TRANSPARENT
+#pragma kernel History
+#pragma require inlineraytracing
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/EntityLighting.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/ImageBasedLighting.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrRtScene.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrRtLights.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrGI.hlsl"
+
+// ---- inputs
+Texture2D<float> _PurrReflDepth;           // the camera's depth texture (device depth; opaque)
+Texture2D<float4> _PurrReflNormals;        // xyz: normal (world), w: smoothness - the depth normals prepass (opaque) or the receivers' prepass
+Texture2D<float> _PurrReflSurfaceDepth;    // the traced pixels' device depth (transparent: the receivers' prepass)
+RWTexture2D<float> _PurrReflPyramid;       // the depth pyramid atlas (PyramidCopy / PyramidReduce write it)
+Texture2D<float> _PurrReflPyramidRead;     // the same atlas, read by the tracer
+Texture2D<float4> _PurrReflHistory;        // last frame's colour (physical radiance, mips)
+TEXTURECUBE(_PurrReflSky);                 // the sky's reflection cubemap (ReflectionProbe.defaultTexture: physical, convolved mips)
+StructuredBuffer<float4> _PurrReflAmbient; // the ambient probe (7 packed SH float4): hits without PURR GI
+Texture2D<float4> _PurrReflSource;         // History: the camera colour (pre-exposed)
+SamplerState s_trilinear_clamp_sampler;
+SamplerState s_linear_clamp_sampler;
+
+// ---- outputs
+RWTexture2D<float4> _PurrReflOutput;       // radiance (physical) + weight
+RWTexture2D<float> _PurrReflCombinedDepth; // transparent kernel: the nearer of the opaque and the receivers' depth (depth of field)
+RWTexture2D<float4> _PurrReflHistoryOut;   // History: mip 0
+
+float4 _PurrReflSize;       // xy: pixels, zw: 1 / pixels
+float4 _PurrReflParams0;    // x: traced smoothness, y: blend range, z: max ray length (m), w: brightest radiance x exposure (0: no limit)
+float4 _PurrReflParams1;    // x: thickness scale, y: thickness bias, z: screen trace steps (0: off), w: 1 / edge fade length
+float4 _PurrReflParams2;    // x: history max mip, y: pyramid max mip, z: angle per pixel, w: history valid
+float4 _PurrReflExposure;   // x: exposure multiplier of this frame (brightness limit), y: 1 / exposure (History)
+float4 _PurrReflSkyHDR;     // the sky cubemap's HDR decode values
+float4 _PurrReflSunDir;     // xyz: towards the sun
+float4 _PurrReflSunRadiance;// rgb: sun illuminance x colour / PI
+float4 _PurrReflPyramidMips[16]; // xy: offset of each mip in the atlas, zw: its size
+float4x4 _PurrReflViewProj;      // this frame's (jittered) view-projection (GPU, rendering into a texture)
+float4x4 _PurrReflInvViewProj;
+float4x4 _PurrReflPrevViewProj;  // last frame's, for the history
+float4 _PurrReflCamera;          // xyz: camera position
+int _PurrReflDebug;              // diagnostics: 1 no screen trace, 2 no scene ray, 4 no shadow ray, 8 no GI at hits, 32 traced red, 64 unlit hits / blue misses, 128 x 20
+
+#define PURR_REFL_TRACE_EPS 0.000488281 // 2^-11 (HDRP's SSR_TRACE_EPS)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// depth pyramid
+
+[numthreads(8, 8, 1)]
+void PyramidCopy(uint3 id : SV_DispatchThreadID)
+{
+    uint2 p = id.xy;
+    if (any(p >= (uint2)_PurrReflPyramidMips[0].zw))
+        return;
+    _PurrReflPyramid[p] = _PurrReflDepth.Load(int3(p, 0));
+}
+
+int _PurrReflPyramidLevel; // the mip PyramidReduce writes (>= 1)
+
+[numthreads(8, 8, 1)]
+void PyramidReduce(uint3 id : SV_DispatchThreadID)
+{
+    float4 dst = _PurrReflPyramidMips[_PurrReflPyramidLevel];
+    float4 src = _PurrReflPyramidMips[_PurrReflPyramidLevel - 1];
+    uint2 p = id.xy;
+    if (any(p >= (uint2)dst.zw))
+        return;
+    int2 last = (int2)src.zw - 1;
+    int2 q = (int2)p * 2;
+    float a = _PurrReflPyramid[(uint2)(src.xy + min(q, last))];
+    float b = _PurrReflPyramid[(uint2)(src.xy + min(q + int2(1, 0), last))];
+    float c = _PurrReflPyramid[(uint2)(src.xy + min(q + int2(0, 1), last))];
+    float d = _PurrReflPyramid[(uint2)(src.xy + min(q + int2(1, 1), last))];
+#if UNITY_REVERSED_Z
+    _PurrReflPyramid[(uint2)(dst.xy + p)] = max(max(a, b), max(c, d));
+#else
+    _PurrReflPyramid[(uint2)(dst.xy + p)] = min(min(a, b), min(c, d));
+#endif
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// history
+
+[numthreads(8, 8, 1)]
+void History(uint3 id : SV_DispatchThreadID)
+{
+    uint2 p = id.xy;
+    if (any(p >= (uint2)_PurrReflSize.xy))
+        return;
+    float3 c = _PurrReflSource.Load(int3(p, 0)).rgb * _PurrReflExposure.y;
+    uint3 ic = asuint(c);
+    if (Max3(ic.r & 0x7FFFFFFF, ic.g & 0x7FFFFFFF, ic.b & 0x7FFFFFFF) >= 0x7F800000)
+        c = 0.0; // NaN / Inf
+    _PurrReflHistoryOut[p] = float4(min(max(c, 0.0), 60000.0), 1.0);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// tracing
+
+// world position of a pixel centre at a device depth (URP's convention: the flip of rendering into a texture is in the
+// projection, core's ComputeWorldSpacePosition undoes it)
+float3 PurrReflWorldPosition(float2 positionSS, float deviceDepth)
+{
+    return ComputeWorldSpacePosition(positionSS * _PurrReflSize.zw, deviceDepth, _PurrReflInvViewProj);
+}
+
+float PurrReflPyramidLoad(int2 coord, int mip)
+{
+    float4 m = _PurrReflPyramidMips[mip];
+    coord = clamp(coord, 0, (int2)m.zw - 1);
+    return _PurrReflPyramidRead.Load(int3((int2)m.xy + coord, 0));
+}
+
+// Hi-Z trace of the opaque depth pyramid - HDRP's SSR tracer (ScreenSpaceReflections.compute, reverse Z; Uludag, "Hi-Z
+// Screen-Space Cone-Traced Reflections", GPU Pro 5) - from the pixel centre at `deviceDepth` along world direction R.
+// The sky and rays that leave the screen or run out of steps are misses (the ray tracing scene answers them).
+bool PurrScreenTrace(uint2 positionSS, float3 positionWS, float deviceDepth, float3 R, int iterLimit, out float2 hitSS)
+{
+    hitSS = 0.0;
+    float3 rayOrigin = float3(positionSS + 0.5, deviceDepth);
+    float3 reflPosNDC = ComputeNormalizedDeviceCoordinatesWithZ(positionWS + R, _PurrReflViewProj);
+    float3 reflPosSS = float3(reflPosNDC.xy * _PurrReflSize.xy, reflPosNDC.z);
+    if (reflPosSS.z <= 0.0)
+        return false;
+    float3 rayDir = reflPosSS - rayOrigin;
+    float3 rcpRayDir = rcp(rayDir);
+    int2 rayStep = int2(rcpRayDir.x >= 0 ? 1 : 0, rcpRayDir.y >= 0 ? 1 : 0);
+    float3 raySign = float3(rcpRayDir.x >= 0 ? 1 : -1, rcpRayDir.y >= 0 ? 1 : -1, rcpRayDir.z >= 0 ? 1 : -1);
+    bool rayTowardsEye = rcpRayDir.z >= 0;
+
+    // end point clipped to the frustum (shrunk by half a texel); the far bound stops before the sky
+    float tMax;
+    {
+        const float halfTexel = 0.5;
+        float3 bounds;
+        bounds.x = (rcpRayDir.x >= 0) ? _PurrReflSize.x - halfTexel : halfTexel;
+        bounds.y = (rcpRayDir.y >= 0) ? _PurrReflSize.y - halfTexel : halfTexel;
+        bounds.z = (rcpRayDir.z >= 0) ? 1 : 0.00000024;
+        float3 dist = bounds * rcpRayDir - (rayOrigin * rcpRayDir);
+        tMax = Min3(dist.x, dist.y, dist.z);
+    }
+
+    const int maxMipLevel = min((int)_PurrReflParams2.y, 14);
+    float t;
+    {
+        float2 dist = abs(0.5 * rcpRayDir.xy); // start at the next texel
+        t = min(dist.x, dist.y);
+    }
+    float3 rayPos = rayOrigin;
+    int mipLevel = 0;
+    int iterCount = 0;
+    bool hit = false;
+    bool miss = false;
+    bool belowMip0 = false;
+    iterLimit = clamp(iterLimit, 0, 256);
+    [loop] while (!(hit || miss) && (t <= tMax) && (iterCount < iterLimit))
+    {
+        rayPos = rayOrigin + t * rayDir;
+        float2 sgnEdgeDist = round(rayPos.xy) - rayPos.xy;
+        float2 satEdgeDist = clamp(raySign.xy * sgnEdgeDist + PURR_REFL_TRACE_EPS, 0, PURR_REFL_TRACE_EPS);
+        rayPos.xy += raySign.xy * satEdgeDist;
+
+        int2 mipCoord = (int2)rayPos.xy >> mipLevel;
+        float4 bounds;
+        bounds.xy = (mipCoord + rayStep) << mipLevel;
+        bounds.z = PurrReflPyramidLoad(mipCoord, mipLevel);
+        bounds.w = bounds.z * _PurrReflParams1.x + _PurrReflParams1.y; // the base: the surface pushed back by the thickness
+
+        float4 dist = bounds * rcpRayDir.xyzz - (rayOrigin.xyzz * rcpRayDir.xyzz);
+        float distWall = min(dist.x, dist.y);
+        float distFloor = dist.z;
+
+        bool belowFloor = rayPos.z < bounds.z;
+        bool aboveBase = rayPos.z >= bounds.w;
+        bool insideFloor = belowFloor && aboveBase;
+        bool hitFloor = (t <= distFloor) && (distFloor <= distWall);
+
+        miss = belowMip0 && insideFloor;
+        hit = (mipLevel == 0) && (hitFloor || insideFloor);
+        belowMip0 = (mipLevel == 0) && belowFloor;
+
+        t = hitFloor ? distFloor : (((mipLevel != 0) && belowFloor) ? t : distWall);
+        rayPos.z = bounds.z;
+
+        mipLevel += (hitFloor || belowFloor || rayTowardsEye) ? -1 : 1;
+        mipLevel = clamp(mipLevel, 0, maxMipLevel);
+        iterCount++;
+    }
+    miss = miss || (rayPos.z == 0);
+    hit = hit && !miss;
+    if (hit)
+        hitSS = floor(rayPos.xy) + 0.5;
+    return hit;
+}
+
+// HDRP's fade of screen-space reflections towards the border (ScreenSpaceLighting.hlsl)
+float PurrReflEdgeFade(float2 coordNDC, float fadeRcpLength)
+{
+    float2 coordCS = coordNDC * 2.0 - 1.0;
+    float2 t = Remap10(abs(coordCS), fadeRcpLength, fadeRcpLength);
+    return Smoothstep01(t.x) * Smoothstep01(t.y);
+}
+
+float3 PurrReflAmbient(float3 n)
+{
+    float4 sh[7];
+    [unroll] for (int k = 0; k < 7; ++k)
+        sh[k] = _PurrReflAmbient[k];
+    return max(SampleSH9(sh, n), 0.0);
+}
+
+float3 PurrReflSky(float3 dir, float perceptualRoughness)
+{
+    float mip = PerceptualRoughnessToMipmapLevel(perceptualRoughness);
+    return DecodeHDREnvironment(SAMPLE_TEXTURECUBE_LOD(_PurrReflSky, s_trilinear_clamp_sampler, dir, mip), _PurrReflSkyHDR);
+}
+
+// A ray against PURR's ray tracing scene from the surface (offset along the normal, growing with the distance to the
+// camera: the scene's proxies are coarser than the rasterised surface). The hit is lit like a PURR GI probe ray; a miss
+// sees the sky cubemap.
+float3 PurrReflTraceScene(float3 positionWS, float3 N, float3 R, float perceptualRoughness, float viewDist)
+{
+    float3 origin = positionWS + N * (0.004 + 0.002 * viewDist);
+    // base map mip: the pixel's footprint a few metres behind the mirror, 128 texels per metre, widened by roughness
+    float mip = max(0.0, log2(_PurrReflParams2.z * (viewDist + 8.0) * 128.0)) + perceptualRoughness * 4.0;
+    // the back of a single-sided surface within a metre: the ray started inside a coarser proxy - go on behind it (once)
+    PurrRtHit hit;
+    bool found = false;
+    float tStart = 0.0;
+    [loop] for (int attempt = 0; attempt < 2 && (_PurrReflDebug & 2) == 0; ++attempt)
+    {
+        found = PurrRtTraceClosest(origin, R, tStart, _PurrReflParams0.z, mip, hit);
+        if (!found || hit.frontFace || hit.t > 1.0)
+            break;
+        tStart = hit.t + 0.01;
+        found = false;
+    }
+    if (found && !hit.frontFace)
+        return 0.0; // inside geometry
+    if (found)
+    {
+        if ((_PurrReflDebug & 64) != 0)
+            return hit.albedo * 30000.0; // diagnostics: unlit hits
+        float3 pos = origin + R * hit.t;
+        float3 n = hit.normalWS;
+        float3 irradiance = 0.0;
+        float ndl = dot(n, _PurrReflSunDir.xyz);
+        if (ndl > 0.0 && ((_PurrReflDebug & 4) != 0 || !PurrRtOccluded(pos + n * 0.02, _PurrReflSunDir.xyz, 0.01, 100000.0)))
+            irradiance += _PurrReflSunRadiance.rgb * ndl;
+        irradiance += PurrRtLocalLightsUnshadowed(pos, n);
+        float3 indirect;
+        if ((_PurrReflDebug & 8) == 0 && PurrGIIrradiance(pos, n, -R, indirect))
+            irradiance += indirect;
+        else
+            irradiance += PurrReflAmbient(n);
+        return hit.albedo * irradiance + hit.emission;
+    }
+    if ((_PurrReflDebug & 64) != 0)
+        return float3(0.0, 0.0, 50000.0); // diagnostics: misses blue
+    return PurrReflSky(R, perceptualRoughness);
+}
+
+// the mirror direction: screen trace first, the ray tracing scene where it has no answer
+float3 PurrReflTraced(uint2 positionSS, float3 positionWS, float3 N, float3 V, float3 R, float perceptualRoughness, float viewDist)
+{
+    float3 color = 0.0;
+    float screenWeight = 0.0;
+    if (_PurrReflParams1.z > 0.0 && _PurrReflParams2.w > 0.0 && (_PurrReflDebug & 1) == 0)
+    {
+        // HDRP's start: pulled towards the camera by a bias growing at grazing angles
+        float3 camPos = _PurrReflCamera.xyz;
+        float3 p = camPos + (positionWS - camPos) * (1.0 - 0.001 * rcp(max(dot(N, V), FLT_EPS)));
+        float d = ComputeNormalizedDeviceCoordinatesWithZ(p, _PurrReflViewProj).z;
+        float2 hitSS;
+        if (PurrScreenTrace(positionSS, p, d, R, (int)_PurrReflParams1.z, hitSS))
+        {
+            bool valid = true;
+            int2 hitPixel = (int2)hitSS;
+#ifndef PURR_REFL_TRANSPARENT
+            // a surface seen from behind is not the ray's first hit (the ray passed behind an object)
+            float3 hitNormal = _PurrReflNormals.Load(int3(hitPixel, 0)).xyz;
+            valid = dot(hitNormal, R) < 0.2 * length(hitNormal);
+#endif
+            // the hit reprojected into last frame's history (static scene: its world position through last frame's matrix)
+            float hitDepth = PurrReflPyramidLoad(hitPixel, 0);
+            float3 hitWS = PurrReflWorldPosition(hitSS, hitDepth);
+            float4 prevCS = mul(_PurrReflPrevViewProj, float4(hitWS, 1.0));
+            float2 prevNDC = prevCS.xy / prevCS.w * 0.5 + 0.5;
+#if UNITY_UV_STARTS_AT_TOP
+            prevNDC.y = 1.0 - prevNDC.y;
+#endif
+            float mip = perceptualRoughness * _PurrReflParams2.x;
+            float2 margin = _PurrReflSize.zw * exp2(1.5 + ceil(mip));
+            if (valid && prevCS.w > 0.0 && all(prevNDC >= margin) && all(prevNDC <= 1.0 - margin))
+            {
+                float3 c = _PurrReflHistory.SampleLevel(s_trilinear_clamp_sampler, prevNDC, mip).rgb;
+                uint3 ic = asuint(c);
+                if (Max3(ic.r, ic.g, ic.b) < 0x7F800000)
+                {
+                    color = c;
+                    screenWeight = PurrReflEdgeFade(prevNDC, _PurrReflParams1.w);
+                }
+            }
+        }
+    }
+    if (screenWeight < 1.0)
+    {
+        float3 scene = PurrReflTraceScene(positionWS, N, R, perceptualRoughness, viewDist);
+        color = lerp(scene, color, screenWeight);
+    }
+    return color;
+}
+
+[numthreads(8, 8, 1)]
+void KERNEL_NAME(uint3 dispatchThreadId : SV_DispatchThreadID)
+{
+    uint2 positionSS = dispatchThreadId.xy;
+    if (any(positionSS >= (uint2)_PurrReflSize.xy))
+        return;
+
+    float deviceDepth = _PurrReflSurfaceDepth.Load(int3(positionSS, 0));
+#ifdef PURR_REFL_TRANSPARENT
+    float opaqueDepth = _PurrReflDepth.Load(int3(positionSS, 0));
+    #if UNITY_REVERSED_Z
+    _PurrReflCombinedDepth[positionSS] = max(opaqueDepth, deviceDepth);
+    #else
+    _PurrReflCombinedDepth[positionSS] = deviceDepth == 0.0 ? opaqueDepth : min(opaqueDepth, deviceDepth);
+    #endif
+#endif
+    float4 normalData = _PurrReflNormals.Load(int3(positionSS, 0));
+    float smoothness = normalData.w;
+    // the traced weight fades in over the blend range below the traced smoothness
+    float weight = saturate((smoothness - (_PurrReflParams0.x - _PurrReflParams0.y)) / _PurrReflParams0.y);
+    if (deviceDepth == UNITY_RAW_FAR_CLIP_VALUE || weight <= 0.0 || dot(normalData.xyz, normalData.xyz) < 0.01)
+    {
+        _PurrReflOutput[positionSS] = 0.0;
+        return;
+    }
+    float perceptualRoughness = 1.0 - smoothness;
+
+    float3 positionWS = PurrReflWorldPosition(positionSS + 0.5, deviceDepth);
+    float viewDist = distance(positionWS, _PurrReflCamera.xyz);
+    float3 V = normalize(_PurrReflCamera.xyz - positionWS);
+    float3 N = normalize(normalData.xyz);
+    float3 R = reflect(-V, N);
+
+    // a mirror direction below the surface cannot be traced
+    if (dot(N, R) < 0.01 || AnyIsNaN(R) || AnyIsNaN(positionWS))
+        weight = 0.0;
+    float3 radiance = 0.0;
+    if (weight > 0.0)
+    {
+        radiance = min(PurrReflTraced(positionSS, positionWS, N, V, R, perceptualRoughness, viewDist), 60000.0); // half float range
+        // the brightest radiance a reflection keeps (exposure-relative): an HDRI's sun or a lamp's tiny core caught by the
+        // mirror direction of a few pixels flickers from frame to frame; the hue stays
+        float lmax = _PurrReflParams0.w / max(_PurrReflExposure.x, 1e-9);
+        float l = Luminance(radiance);
+        if (_PurrReflParams0.w > 0.0 && l > lmax)
+            radiance *= lmax / l;
+    }
+    if ((_PurrReflDebug & 128) != 0)
+        radiance *= 20.0; // diagnostics: reflections x 20
+    if ((_PurrReflDebug & 32) != 0)
+        radiance = float3(50000.0, 0.0, 0.0); // diagnostics: traced pixels red
+    _PurrReflOutput[positionSS] = float4(radiance, weight);
+}

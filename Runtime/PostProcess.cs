@@ -13,6 +13,7 @@ namespace UnityEngine.Rendering.Universal
         DepthOfFieldGaussianPostProcessPass m_DepthOfFieldGaussianPass;
         DepthOfFieldBokehPostProcessPass m_DepthOfFieldBokehPass;
         PurrDepthOfFieldPass m_PurrDepthOfFieldPass; // PURR
+        PurrFireflyPass m_PurrFireflyPass; // PURR
         UpscalerPostProcessPass m_UpscalerPostProcessPass;
         StpPostProcessPass m_StpPostProcessPass;
         TemporalAntiAliasingPostProcessPass m_TemporalAntiAliasingPass;
@@ -51,6 +52,7 @@ namespace UnityEngine.Rendering.Universal
             m_DepthOfFieldGaussianPass = new DepthOfFieldGaussianPostProcessPass(m_Resources.shaders.gaussianDepthOfFieldPS);
             m_DepthOfFieldBokehPass    = new DepthOfFieldBokehPostProcessPass(m_Resources.shaders.bokehDepthOfFieldPS);
             m_PurrDepthOfFieldPass     = new PurrDepthOfFieldPass(); // PURR
+            m_PurrFireflyPass          = new PurrFireflyPass(); // PURR
             m_UpscalerPostProcessPass  = new UpscalerPostProcessPass(m_Resources.textures.blueNoise16LTex);
             m_StpPostProcessPass       = new StpPostProcessPass(m_Resources.textures.blueNoise16LTex);
             m_TemporalAntiAliasingPass = new TemporalAntiAliasingPostProcessPass(m_Resources.shaders.temporalAntialiasingPS);
@@ -87,6 +89,7 @@ namespace UnityEngine.Rendering.Universal
             m_UpscalerPostProcessPass.Dispose();
             m_DepthOfFieldBokehPass?.Dispose();
             m_PurrDepthOfFieldPass?.Dispose(); // PURR
+            m_PurrFireflyPass?.Dispose(); // PURR
             m_DepthOfFieldGaussianPass?.Dispose();
             m_SmaaPostProcessPass?.Dispose();
             m_StopNanPostProcessPass?.Dispose();
@@ -204,6 +207,9 @@ namespace UnityEngine.Rendering.Universal
                 m_SmaaPostProcessPass.Setup(cameraData.antialiasingQuality);
                 m_SmaaPostProcessPass.RecordRenderGraph(renderGraph, frameData);
             }
+
+            // PURR: PURR Anti-Flicker's firefly filter before depth of field and TAA spread fireflies over bokeh discs and frames
+            m_PurrFireflyPass.RecordRenderGraph(renderGraph, frameData);
 
             // Depth of Field
             // Adreno 3xx SystemInfo.graphicsShaderLevel is 35, but instancing support is disabled due to buggy drivers.

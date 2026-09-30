@@ -18,7 +18,8 @@
 #define REQUIRES_WORLD_SPACE_TANGENT_INTERPOLATOR
 #endif
 
-#if defined(_ALPHATEST_ON) || defined(_PARALLAXMAP) || defined(_NORMALMAP) || defined(_DETAIL)
+// PURR: + the smoothness of PURR_DEPTH_NORMALS_SMOOTHNESS (the input file's PurrDepthNormalsSmoothness)
+#if defined(_ALPHATEST_ON) || defined(_PARALLAXMAP) || defined(_NORMALMAP) || defined(_DETAIL) || defined(PURR_DEPTH_NORMALS_SMOOTHNESS)
 #define REQUIRES_UV_INTERPOLATOR
 #endif
 
@@ -107,12 +108,19 @@ void DepthNormalsFragment(
         LODFadeCrossFade(input.positionCS);
     #endif
 
+    // PURR: the surface's smoothness in the alpha (PURR Reflections trace the smooth pixels; 0: none)
+    #if defined(PURR_DEPTH_NORMALS_SMOOTHNESS)
+        half purrSmoothness = PurrDepthNormalsSmoothness(input.uv);
+    #else
+        half purrSmoothness = 0.0;
+    #endif
+
     #if defined(_GBUFFER_NORMALS_OCT)
         float3 normalWS = normalize(input.normalWS);
         float2 octNormalWS = PackNormalOctQuadEncode(normalWS);           // values between [-1, +1], must use fp32 on some platforms
         float2 remappedOctNormalWS = saturate(octNormalWS * 0.5 + 0.5);   // values between [ 0,  1]
         half3 packedNormalWS = PackFloat2To888(remappedOctNormalWS);      // values between [ 0,  1]
-        outNormalWS = half4(packedNormalWS, 0.0);
+        outNormalWS = half4(packedNormalWS, purrSmoothness);
     #else
         #if defined(_PARALLAXMAP)
             #if defined(REQUIRES_TANGENT_SPACE_VIEW_DIR_INTERPOLATOR)
@@ -139,7 +147,7 @@ void DepthNormalsFragment(
             float3 normalWS = input.normalWS;
         #endif
 
-        outNormalWS = half4(NormalizeNormalPerPixel(normalWS), 0.0);
+        outNormalWS = half4(NormalizeNormalPerPixel(normalWS), purrSmoothness);
     #endif
 
     #ifdef _WRITE_RENDERING_LAYERS

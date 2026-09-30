@@ -407,7 +407,7 @@ namespace UnityEngine.Rendering.Universal
         }
 
         // Unity's packing of an L2 probe for SampleSH9 (SHAr, SHAg, SHAb, SHBr, SHBg, SHBb, SHC)
-        static Vector4[] PackAmbientProbe(SphericalHarmonicsL2 sh)
+        internal static Vector4[] PackAmbientProbe(SphericalHarmonicsL2 sh)
         {
             for (int c = 0; c < 3; ++c)
             {

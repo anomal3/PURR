@@ -2,6 +2,7 @@
 #define UNIVERSAL_FORWARD_LIT_PASS_INCLUDED
 
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrAntiFlicker.hlsl" // PURR
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
 
 #if defined(LOD_FADE_CROSSFADE)
@@ -270,6 +271,9 @@ void LitPassFragment(
 #endif
 
     InitializeBakedGIData(input, inputData);
+
+    // PURR: PURR Anti-Flicker's specular antialiasing (the shading normal's variance widens the lobe)
+    surfaceData.smoothness = PurrSpecularAA(surfaceData.smoothness, inputData.normalWS);
 
     half4 color = UniversalFragmentPBR(inputData, surfaceData);
     color.rgb = MixFog(color.rgb, inputData.fogCoord);

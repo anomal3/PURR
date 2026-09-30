@@ -288,4 +288,12 @@ inline void InitializeStandardLitSurfaceData(float2 uv, out SurfaceData outSurfa
 #endif
 }
 
+// PURR Reflections: the smoothness the depth normals pass writes into the normals texture's alpha - the material's
+// constant (URP Lit's depth normals pass has no smoothness map keywords)
+#define PURR_DEPTH_NORMALS_SMOOTHNESS
+half PurrDepthNormalsSmoothness(float2 uv)
+{
+    return _Smoothness;
+}
+
 #endif // UNIVERSAL_INPUT_SURFACE_PBR_INCLUDED

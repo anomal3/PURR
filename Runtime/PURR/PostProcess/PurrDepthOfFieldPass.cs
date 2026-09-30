@@ -183,7 +183,9 @@ namespace UnityEngine.Rendering.Universal
 
                 data.source = source;
                 builder.UseTexture(source, AccessFlags.Read);
-                data.depth = resourceData.cameraDepthTexture;
+                // PURR Reflections' transparent receivers (glass) in the depth, as HDRP's transparent depth prepass
+                var reflections = frameData.Contains<PurrReflectionsFrameData>() ? frameData.Get<PurrReflectionsFrameData>() : null;
+                data.depth = reflections != null && reflections.combinedDepth.IsValid() ? reflections.combinedDepth : resourceData.cameraDepthTexture;
                 builder.UseTexture(data.depth, AccessFlags.Read);
                 data.destination = destination;
                 builder.UseTexture(destination, AccessFlags.Write);

@@ -47,6 +47,7 @@ Shader "PURR/Lit"
         [HideInInspector] _DoubleSidedConstants("_DoubleSidedConstants", Vector) = (1, 1, -1, 0)
         [ToggleUI] _ReceiveShadows("Receive Shadows", Float) = 1.0
         [ToggleUI] _TransparentZWrite("Transparent Depth Write", Float) = 0.0
+        [ToggleUI] _ReceivesSSRTransparent("Receive Reflections (Transparent)", Float) = 0.0
 
         // render states (PurrLitShaderGUI.ValidateMaterial sets them from the options)
         [HideInInspector] _SrcBlend("__src", Float) = 1.0
@@ -300,6 +301,7 @@ Shader "PURR/Lit"
             #pragma shader_feature_local _NORMALMAP
             #pragma shader_feature_local _ALPHATEST_ON
             #pragma shader_feature_local _DOUBLESIDED_ON
+            #pragma shader_feature_local_fragment _MASKMAP // PURR Reflections: the smoothness in the normals' alpha
 
             #pragma multi_compile _ LOD_FADE_CROSSFADE
 
@@ -309,6 +311,42 @@ Shader "PURR/Lit"
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
 
             #define PURR_LIT_DEPTH_NORMALS
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/PURR/PurrLitInput.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/PURR/PurrLitPasses.hlsl"
+            ENDHLSL
+        }
+
+        // PURR Reflections: transparent surfaces that receive them (Receive Reflections (Transparent), HDRP's Receive SSR
+        // Transparent) write their normal, smoothness and depth into PURR's own targets (and depth buffer) before the
+        // transparent pass - the frontmost layer traces the reflection, depth of field sees the glass
+        Pass
+        {
+            Name "PurrTransparentReflections"
+            Tags
+            {
+                "LightMode" = "PurrTransparentReflections"
+            }
+
+            ZWrite On
+            ZTest LEqual
+            Cull[_CullMode]
+
+            HLSLPROGRAM
+            #pragma target 4.5
+
+            #pragma vertex DepthNormalsVertex
+            #pragma fragment PurrTransparentReflectionsFragment
+
+            #pragma shader_feature_local _NORMALMAP
+            #pragma shader_feature_local _ALPHATEST_ON
+            #pragma shader_feature_local _DOUBLESIDED_ON
+            #pragma shader_feature_local_fragment _MASKMAP
+
+            #pragma multi_compile_instancing
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
+
+            #define PURR_LIT_DEPTH_NORMALS
+            #define PURR_LIT_TRANSPARENT_REFLECTIONS
             #include "Packages/com.unity.render-pipelines.universal/Shaders/PURR/PurrLitInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/PURR/PurrLitPasses.hlsl"
             ENDHLSL

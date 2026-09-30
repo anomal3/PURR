@@ -7,6 +7,7 @@
 // PURR: exposure (ambient and reflections pre-exposed below)
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrExposure.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrGI.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrReflections.hlsl"
 
 #define AMBIENT_PROBE_BUFFER 0
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/AmbientProbe.hlsl"
@@ -553,6 +554,8 @@ half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float cl
 #if !defined(LIGHTMAP_ON) && !defined(DYNAMICLIGHTMAP_ON)
     PurrGIApply(positionWS, normalWS, viewDirectionWS, brdfData.perceptualRoughness, indirectDiffuse, indirectSpecular);
 #endif
+    // PURR: PURR Reflections' traced reflection of this pixel over the probes' (smooth surfaces)
+    PurrReflectionsApply(normalizedScreenSpaceUV, positionWS, indirectSpecular);
     indirectDiffuse *= PurrExposure();
     indirectSpecular *= PurrExposure();
 

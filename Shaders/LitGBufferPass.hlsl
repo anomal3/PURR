@@ -2,6 +2,7 @@
 #define UNIVERSAL_LIT_GBUFFER_PASS_INCLUDED
 
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrAntiFlicker.hlsl" // PURR
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/GBufferOutput.hlsl"
 #if defined(LOD_FADE_CROSSFADE)
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/LODCrossFade.hlsl"
@@ -227,6 +228,9 @@ GBufferFragOutput LitGBufferPassFragment(Varyings input)
 #endif
 
     InitializeBakedGIData(input, inputData);
+
+    // PURR: PURR Anti-Flicker's specular antialiasing (the shading normal's variance widens the lobe)
+    surfaceData.smoothness = PurrSpecularAA(surfaceData.smoothness, inputData.normalWS);
 
     // Stripped down version of UniversalFragmentPBR().
 
