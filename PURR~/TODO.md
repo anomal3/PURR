@@ -25,4 +25,10 @@
   radiance on PURR GI's rays (URP's default reflection cubemap and its mips against HDRP's sky cubemap), HDRP Lit's
   Disney diffuse against URP's Lambert, HDRP's multi-bounce / specular occlusion from AO. Needs an HDRP reference render
   of the same pose with GI off (the HDRP branch of UNaniteUnity or a copy of the HDRP fork's project).
-
+* The street's shade after PURR Sky (U8) is still ~0.8 EV darker than the HDRP fork's at the same frame (frame 510: 18 /
+  19 / 23 against 37 / 39 / 45; the path tracer brighter still): suspects - the HDRP fork's haze (fog in-scatter, PURR has
+  no fog), PURR GI against PHRR GI on the same scene (probe irradiance at a street point, both forks), the exposure gap.
+* PURR Sky: the ambient probe is still Unity's (RenderSettings.ambientProbe - baked in a player build like the default
+  reflection was); HDRP projects it from its sky cubemap (SH from PURR Sky's capture).
+* Bistro in VR (later, a package of its own): the teleport floor is one plane at the street's 0.37 m - the café's floor is
+  0.64 m since the interior was lifted.

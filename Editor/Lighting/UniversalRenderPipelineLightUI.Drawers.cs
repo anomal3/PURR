@@ -357,6 +357,10 @@ namespace UnityEditor.Rendering.Universal
                         if (serializedLight.settings.light.shadows == LightShadows.Soft)
                             EditorGUILayout.PropertyField(serializedLight.softShadowQualityProp, Styles.SoftShadowQuality);
 
+                        // PURR: HDRP's per-light contact shadows (PURR Sun Shadows resolves them for the main light)
+                        if (lightType == LightType.Directional && serializedLight.purrContactShadowsProp != null)
+                            EditorGUILayout.PropertyField(serializedLight.purrContactShadowsProp, Styles.PurrContactShadows);
+
                         if (isQuest)
                         {
                             EditorGUILayout.HelpBox(

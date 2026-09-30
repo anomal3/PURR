@@ -153,6 +153,29 @@ in URP's depth).
 4. **Depth of field sees the glass** (done): the reflections' transparent pass writes the nearer of the opaque and the
    receivers' depth; PURR Cinematic depth of field reads it - a glass in focus stays sharp.
 
+## U8 — the sky and the shadows' look (2026-09-30, the user's review: "the shadow looks broken")
+
+Side by side with the HDRP fork and the path tracer (the café video's frame 510, the same camera and EV) PURR's street
+shade was dark orange (sRGB 22 / 17 / 11; the HDRP fork 37 / 39 / 45, the path tracer blue-grey), the sun-to-shade
+contrast about 2.5 x the HDRP fork's, so every shadow edge and the roofs' serrations read hard; under the Vespa a blotch,
+its luggage rack one solid shadow.
+
+1. **PURR Sky** (done): the sky's reflection cubemap of PURR GI's escaping rays, PURR Reflections' misses and URP's
+   reflection fallback was `ReflectionProbe.defaultTexture` - the baked default reflection, only as current as the last
+   lighting bake: the Bistro's showed a grey sky (zenith 750 / 700 / 730 nits against the HDRI's 4 600 / 5 900 / 8 300), so
+   PURR GI had almost no sky (sky intensity x 4 changed nothing) and lit the shade with the orange bounce alone. PURR Sky
+   (`Runtime/PURR/Sky/PurrSky.cs`, `Shaders/PURR/Resources/PurrSky.compute`) renders the skybox material into its own cube
+   whenever the sky changes (material and properties, the sun, the size), box mips, then GGX-convolved mips for URP's
+   roughness-to-mip mapping (filtered importance sampling, 64 samples) - HDRP's sky manager. Render features: PURR Sky, Sky
+   Reflection Size (128). The street's shade: 18 / 19 / 23 blue-grey (B/R 1.3 as the path tracer's), 2.3 x brighter;
+   still ~0.8 EV darker than the HDRP fork's there (TODO).
+2. **Contact shadows per light** (done): HDRP's contact shadows are the light's opt-in (the Bistro's sun has them off);
+   PURR applied them to the sun always - the ray march through the depth buffer filled the rack's gaps and blotched the
+   ground under the scooter. `UniversalAdditionalLightData.purrContactShadows` (the light inspector's Contact Shadows
+   (PURR), directional lights, off by default); the volume keeps the ray march's parameters.
+3. **The café's interior** (UNaniteUnity): ORCA's interior file stands 0.24 m under the exterior (its floor 0.40 m, the
+   street door's threshold 0.63 m) - lifted in BistroBuilder (`InteriorLift`), CafeLook and the café shots.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -200,3 +223,6 @@ in URP's depth).
   Vespa's chrome reflects the street, the glasses reflect the room and the windows and stay sharp in focus, the photo-flash
   glints are gone. 1080p RTX 3060: streets 39 / Vespa 36 / fly-in 40 / rack 42 fps (without reflections 44 / 41 / 45 /
   47: +1.5 ms GPU); the HDRP fork's 92 / 89 / 80 / 75 - the lamps' shadows (~13 ms, no cache) stay the main gap.
+* 2026-09-30: U8 - PURR Sky (the skybox captured and GGX-convolved: PURR GI's sky was the stale baked default reflection -
+  the street's shade dark orange, now blue-grey like the path tracer's), contact shadows as the light's opt-in (HDRP),
+  the café's interior lifted 0.24 m onto the door's threshold.

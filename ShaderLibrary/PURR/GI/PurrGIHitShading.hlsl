@@ -10,7 +10,7 @@
 float4 _PurrGISunDir;          // xyz: towards the sun
 float4 _PurrGISunRadiance;     // rgb: sun illuminance (lux x colour) / PI, w: 1 = multi-bounce through the probes
 StructuredBuffer<float4> _PurrGIAmbientProbe; // the scene's ambient probe (7 packed SH float4, SampleSH9)
-TEXTURECUBE(_PurrGISkyCube);   // the sky's reflection cubemap (ReflectionProbe.defaultTexture: convolved mips, physical units)
+TEXTURECUBE(_PurrGISkyCube);   // the sky's reflection cubemap (PurrSky.Texture: convolved mips, physical units)
 float4 _PurrGISkyHDR;          // its HDR decode values
 SAMPLER(s_PurrGI_trilinear_clamp_sampler);
 float4 _PurrGISkyParams;       // x: sky cubemap mip (< 0: the ambient probe only), y: intensity

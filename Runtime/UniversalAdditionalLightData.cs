@@ -164,7 +164,23 @@ namespace UnityEngine.Rendering.Universal
             set => m_SoftShadowQuality = value;
         }
         [SerializeField] SoftShadowQuality m_SoftShadowQuality = SoftShadowQuality.UsePipelineSettings;
-        
+
+        // PURR: HDRP's per-light contact shadows - the light opts in, PURR Contact Shadows (volume) holds the ray march's
+        // parameters. Off by default as in HDRP: the ray march through the depth buffer thickens thin casters (a Vespa's
+        // luggage rack cast one solid shadow, the scooter a blotch under it) where the sun clipmap is already sharp.
+        [SerializeField] bool m_PurrContactShadows = false;
+
+        /// <summary>
+        /// PURR: whether PURR Contact Shadows (a screen-space ray march towards the light, parameters in the volume
+        /// component) darken this light's shadow - HDRP's per-light Contact Shadows. The main light only.
+        /// </summary>
+        [Tooltip("PURR: screen-space contact shadows for this light where a volume enables PURR Contact Shadows (HDRP's per-light Contact Shadows). The main light only.")]
+        public bool purrContactShadows
+        {
+            get => m_PurrContactShadows;
+            set => m_PurrContactShadows = value;
+        }
+
         [SerializeField] RenderingLayerMask m_RenderingLayersMask = RenderingLayerMask.defaultRenderingLayerMask;
 
         /// <summary>

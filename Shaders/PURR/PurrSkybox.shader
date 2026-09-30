@@ -63,7 +63,9 @@ Shader "PURR/Skybox HDRI"
             half4 Frag(Varyings input) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
-                float3 radiance = SAMPLE_TEXTURECUBE_LOD(_Cubemap, sampler_Cubemap, normalize(input.direction), 0).rgb;
+                // the mip of the pixel's footprint: PURR Sky's capture (128 per face from a 2K HDRI) and far-off pixels
+                // do not alias
+                float3 radiance = SAMPLE_TEXTURECUBE(_Cubemap, sampler_Cubemap, normalize(input.direction)).rgb;
                 radiance *= _Tint.rgb * _Intensity * PurrExposure();
                 return half4(min(radiance, 65000.0), 1.0);
             }

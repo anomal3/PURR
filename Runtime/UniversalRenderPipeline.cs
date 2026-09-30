@@ -317,6 +317,7 @@ namespace UnityEngine.Rendering.Universal
             Vrs.DisposeResources();
             PurrExposureSystem.Cleanup(); // PURR
             PurrPasses.Cleanup(); // PURR
+            PurrSky.Release(); // PURR
 
             if (apvIsEnabled)
             {
@@ -445,6 +446,10 @@ namespace UnityEngine.Rendering.Universal
             // TODO: Would be better to add Profiling name hooks into RenderPipelineManager.
             // C#8 feature, only in >= 2020.2
             using var profScope = new ProfilingScope(ProfilingSampler.Get(URPProfileId.UniversalRenderTotal));
+
+            // PURR: the sky's reflection cubemap rendered again when the sky changed (PURR Sky), before PURR GI's probes
+            // update in BeginContextRendering and before any camera reads it
+            PurrSky.Update(renderContext);
 
             using (new ContextRenderingScope(renderContext, cameras))
             {
@@ -2142,8 +2147,9 @@ namespace UnityEngine.Rendering.Universal
             cmd.SetGlobalVector(ShaderPropertyId.glossyEnvironmentColor, glossyEnvColor);
 
             // Used as fallback cubemap for reflections
-            cmd.SetGlobalTexture(ShaderPropertyId.glossyEnvironmentCubeMap, ReflectionProbe.defaultTexture);
-            cmd.SetGlobalVector(ShaderPropertyId.glossyEnvironmentCubeMapHDR, ReflectionProbe.defaultTextureHDRDecodeValues);
+            // PURR: PURR Sky's capture of the skybox when it has one (else the baked default reflection)
+            cmd.SetGlobalTexture(ShaderPropertyId.glossyEnvironmentCubeMap, PurrSky.Texture);
+            cmd.SetGlobalVector(ShaderPropertyId.glossyEnvironmentCubeMapHDR, PurrSky.HDRDecodeValues);
 
             // Ambient
             cmd.SetGlobalVector(ShaderPropertyId.ambientSkyColor, CoreUtils.ConvertSRGBToActiveColorSpace(RenderSettings.ambientSkyColor));

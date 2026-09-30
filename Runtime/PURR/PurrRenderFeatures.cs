@@ -81,6 +81,15 @@ namespace UnityEngine.Rendering.Universal
         [Range(0f, 5f)]
         float m_SunAngularDiameter = 0.5f;
 
+        [SerializeField, InspectorName("PURR Sky")]
+        [Tooltip("The sky (the lighting settings' skybox material) rendered into PURR's own reflection cubemap whenever it changes, mips convolved with GGX - HDRP's sky manager: the sky of PURR GI's rays, of PURR Reflections and of URP's reflection fallback. Off: the baked default reflection of Lighting > Environment, only as current as the last lighting bake (an outdated one lit the Bistro's streets with the wrong sky: their shade 1.5 EV too dark and orange).")]
+        bool m_Sky = true;
+
+        [SerializeField, InspectorName("Sky Reflection Size")]
+        [Tooltip("Face size of PURR Sky's reflection cubemap (a power of two, 32 to 512). 128: as URP's default reflection.")]
+        [Range(32, 512)]
+        int m_SkyReflectionSize = 128;
+
         #endregion
 
         #region Data Accessors
@@ -108,6 +117,12 @@ namespace UnityEngine.Rendering.Universal
 
         /// <summary>Angular diameter of the sun (degrees) for contact-hardening penumbrae.</summary>
         public float sunAngularDiameter { get => m_SunAngularDiameter; set => this.SetValueAndNotify(ref m_SunAngularDiameter, Mathf.Clamp(value, 0f, 5f)); }
+
+        /// <summary>PURR Sky: the skybox rendered into PURR's own reflection cubemap (else the baked default reflection).</summary>
+        public bool sky { get => m_Sky; set => this.SetValueAndNotify(ref m_Sky, value); }
+
+        /// <summary>Face size of PURR Sky's reflection cubemap.</summary>
+        public int skyReflectionSize { get => m_SkyReflectionSize; set => this.SetValueAndNotify(ref m_SkyReflectionSize, Mathf.Clamp(value, 32, 512)); }
 
         #endregion
 

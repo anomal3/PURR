@@ -152,8 +152,11 @@ namespace UnityEngine.Rendering.Universal
             if (camera.cameraType == CameraType.Preview || camera.cameraType == CameraType.Reflection || cameraData.renderType != CameraRenderType.Base)
                 return;
 
+            // contact shadows where the volume enables them and the main light opts in (HDRP's per-light Contact Shadows)
             var contact = VolumeManager.instance.stack?.GetComponent<PurrContactShadows>();
-            bool contactOn = contact != null && contact.enable.value && contact.length.value > 0f && contact.opacity.value > 0f && !camera.orthographic;
+            var mainLight = renderingData.lightData.visibleLights[renderingData.lightData.mainLightIndex].light;
+            bool lightOptsIn = mainLight != null && mainLight.TryGetComponent<UniversalAdditionalLightData>(out var lightData) && lightData.purrContactShadows;
+            bool contactOn = lightOptsIn && contact != null && contact.enable.value && contact.length.value > 0f && contact.opacity.value > 0f && !camera.orthographic;
             bool providerOn = PurrSunShadow.ProviderActive(camera);
             if (!contactOn && !providerOn)
                 return; // nothing to add to URP's cascades: they stay as they are

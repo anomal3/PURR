@@ -276,8 +276,8 @@ namespace UnityEngine.Rendering.Universal
             d.params2 = new Vector4(history.mips - 1, d.pyramidMips - 1, pixelAngle, screen ? 1f : 0f);
             d.exposure = new Vector4(PurrExposureSystem.CurrentMultiplier, 1f / Mathf.Max(PurrExposureSystem.CurrentMultiplier, 1e-12f), 0f, 0f);
             PurrGI.SunParameters(out d.sunDir, out d.sunRadiance);
-            d.sky = ReflectionProbe.defaultTexture != null ? ReflectionProbe.defaultTexture : CoreUtils.blackCubeTexture;
-            d.skyHdr = ReflectionProbe.defaultTexture != null ? ReflectionProbe.defaultTextureHDRDecodeValues : new Vector4(1f, 1f, 0f, 0f);
+            d.sky = PurrSky.Texture != null ? PurrSky.Texture : CoreUtils.blackCubeTexture;
+            d.skyHdr = PurrSky.Texture != null ? PurrSky.HDRDecodeValues : new Vector4(1f, 1f, 0f, 0f);
             var pos = camera.transform.position;
             d.camera = new Vector4(pos.x, pos.y, pos.z, 0f);
             d.viewProj = ViewProjection(cameraData);

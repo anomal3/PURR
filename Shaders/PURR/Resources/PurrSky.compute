@@ -1,0 +1,78 @@
+// PURR Sky (Runtime/PURR/Sky/PurrSky.cs): the sky's reflection cubemap from the skybox's capture - every mip the GGX
+// lobe of its roughness (URP's PerceptualRoughnessToMipmapLevel) around each texel's direction, importance sampled with
+// the capture's box-filtered mips as the prefiltered source (filtered importance sampling: a sample reads the mip whose
+// texel covers its share of the lobe's solid angle). Mip 0 is the capture.
+#pragma kernel Convolve
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+
+TEXTURECUBE(_PurrSkySource);
+SAMPLER(sampler_PurrSkySource);
+RWTexture2DArray<float4> _PurrSkyTarget;
+float4 _PurrSkyParams; // x: the target mip's size, y: its perceptual roughness, z: the source's size, w: the source's mip count
+
+#define PURR_SKY_SAMPLES 64
+
+// direction of a texel of cube face `face` (D3D's face layout, which Unity's cubemaps follow): uv in [-1, 1], v down
+float3 PurrCubeDirection(uint face, float2 uv)
+{
+    switch (face)
+    {
+        case 0: return float3(1.0, -uv.y, -uv.x);
+        case 1: return float3(-1.0, -uv.y, uv.x);
+        case 2: return float3(uv.x, 1.0, uv.y);
+        case 3: return float3(uv.x, -1.0, -uv.y);
+        case 4: return float3(uv.x, -uv.y, 1.0);
+        default: return float3(-uv.x, -uv.y, -1.0);
+    }
+}
+
+[numthreads(8, 8, 1)]
+void Convolve(uint3 id : SV_DispatchThreadID)
+{
+    uint size = (uint)_PurrSkyParams.x;
+    if (any(id.xy >= size))
+        return;
+    float2 uv = (id.xy + 0.5) / size * 2.0 - 1.0;
+    float3 N = normalize(PurrCubeDirection(id.z, uv));
+    float perceptualRoughness = _PurrSkyParams.y;
+    if (perceptualRoughness <= 0.0)
+    {
+        _PurrSkyTarget[id] = float4(SAMPLE_TEXTURECUBE_LOD(_PurrSkySource, sampler_PurrSkySource, N, 0.0).rgb, 1.0);
+        return;
+    }
+
+    float a = max(perceptualRoughness * perceptualRoughness, 1e-3);
+    float a2 = a * a;
+    float3 up = abs(N.z) < 0.999 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
+    float3 T = normalize(cross(up, N));
+    float3 B = cross(N, T);
+    // solid angle of a source texel at mip 0
+    float omegaP = 4.0 * PI / (6.0 * _PurrSkyParams.z * _PurrSkyParams.z);
+    float maxMip = _PurrSkyParams.w - 1.0;
+
+    float3 sum = 0.0;
+    float weight = 0.0;
+    for (uint i = 0; i < PURR_SKY_SAMPLES; ++i)
+    {
+        // Hammersley point, GGX half vector around N (the view along N: V = N = R, as prefiltered environment maps assume)
+        float2 u = float2((i + 0.5) / PURR_SKY_SAMPLES, reversebits(i) * 2.3283064365386963e-10);
+        float phi = 2.0 * PI * u.x;
+        float cosTheta = sqrt((1.0 - u.y) / (1.0 + (a2 - 1.0) * u.y));
+        float sinTheta = sqrt(saturate(1.0 - cosTheta * cosTheta));
+        float3 H = T * (sinTheta * cos(phi)) + B * (sinTheta * sin(phi)) + N * cosTheta;
+        float NdotH = cosTheta;
+        float3 L = 2.0 * NdotH * H - N;
+        float NdotL = dot(N, L);
+        if (NdotL <= 0.0)
+            continue;
+        float d = NdotH * NdotH * (a2 - 1.0) + 1.0;
+        float D = a2 / (PI * d * d);
+        float pdf = D * 0.25; // D NdotH / (4 VdotH) with V = N
+        float omegaS = 1.0 / (PURR_SKY_SAMPLES * pdf + 1e-6);
+        float mip = clamp(0.5 * log2(omegaS / omegaP) + 1.0, 0.0, maxMip);
+        sum += SAMPLE_TEXTURECUBE_LOD(_PurrSkySource, sampler_PurrSkySource, L, mip).rgb * NdotL;
+        weight += NdotL;
+    }
+    _PurrSkyTarget[id] = float4(weight > 0.0 ? sum / weight : 0.0, 1.0);
+}

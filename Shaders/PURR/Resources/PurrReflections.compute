@@ -35,7 +35,7 @@ Texture2D<float> _PurrReflSurfaceDepth;    // the traced pixels' device depth (t
 RWTexture2D<float> _PurrReflPyramid;       // the depth pyramid atlas (PyramidCopy / PyramidReduce write it)
 Texture2D<float> _PurrReflPyramidRead;     // the same atlas, read by the tracer
 Texture2D<float4> _PurrReflHistory;        // last frame's colour (physical radiance, mips)
-TEXTURECUBE(_PurrReflSky);                 // the sky's reflection cubemap (ReflectionProbe.defaultTexture: physical, convolved mips)
+TEXTURECUBE(_PurrReflSky);                 // the sky's reflection cubemap (PurrSky.Texture: physical, convolved mips)
 StructuredBuffer<float4> _PurrReflAmbient; // the ambient probe (7 packed SH float4): hits without PURR GI
 Texture2D<float4> _PurrReflSource;         // History: the camera colour (pre-exposed)
 SamplerState s_trilinear_clamp_sampler;

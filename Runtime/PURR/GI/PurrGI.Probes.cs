@@ -316,13 +316,13 @@ namespace UnityEngine.Rendering.Universal
             cmd.SetComputeVectorParam(s_RayShader, Ids.SunDir, sunDir);
             cmd.SetComputeVectorParam(s_RayShader, Ids.SunRadiance, sunRad);
             cmd.SetComputeVectorParam(s_RayShader, Ids.SkyParams, new Vector4(s.skyMip, s.skyIntensity, 0f, 0f));
-            // the sky: the scene's ambient probe (7 packed SH float4, SampleSH9) and its reflection cubemap (convolved
-            // mips, physical units: PURR's reflection cameras render unexposed)
+            // the sky: the scene's ambient probe (7 packed SH float4, SampleSH9) and the sky's reflection cubemap (PURR
+            // Sky's capture of the skybox, else the baked default reflection: convolved mips, physical units)
             cmd.SetBufferData(AmbientProbeBuffer(), PackAmbientProbe(RenderSettings.ambientProbe));
             cmd.SetComputeBufferParam(s_RayShader, s_KRays, Ids.Sky, s_AmbientBuffer);
-            var skyCube = ReflectionProbe.defaultTexture != null ? ReflectionProbe.defaultTexture : (Texture)CoreUtils.blackCubeTexture;
+            var skyCube = PurrSky.Texture != null ? PurrSky.Texture : CoreUtils.blackCubeTexture;
             cmd.SetComputeTextureParam(s_RayShader, s_KRays, Ids.SkyCube, skyCube);
-            cmd.SetComputeVectorParam(s_RayShader, Ids.SkyHdr, ReflectionProbe.defaultTexture != null ? ReflectionProbe.defaultTextureHDRDecodeValues : new Vector4(1f, 1f, 0f, 0f));
+            cmd.SetComputeVectorParam(s_RayShader, Ids.SkyHdr, PurrSky.Texture != null ? PurrSky.HDRDecodeValues : new Vector4(1f, 1f, 0f, 0f));
             cmd.SetComputeMatrixParam(s_BlendShader, Ids.Rotation, rotation);
             cmd.SetComputeVectorParam(s_BlendShader, Ids.Blend, new Vector4(Mathf.Clamp01(s.hysteresis), 1.5f, s.backfaceLimit, Mathf.Clamp(s.presentFade, 0.01f, 1f)));
             cmd.SetComputeTextureParam(s_BlendShader, s_KBlendIrr, Ids.Rays, s_Rays);

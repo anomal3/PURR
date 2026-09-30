@@ -7,13 +7,14 @@ namespace UnityEngine.Rendering.Universal
     /// light marched through the depth buffer finds the occluders a shadow map is too coarse for (the foot of a bollard,
     /// chair legs, the gap under a door, small details of a facade). Resolved with the main light's shadow by PURR Sun
     /// Shadows (Project Settings > Graphics > URP > PURR), so forward, Forward+ and deferred lighting all get it; transparent
-    /// objects keep URP's cascades.
+    /// objects keep URP's cascades. As in HDRP the light opts in: the main light's Contact Shadows (PURR) toggle
+    /// (UniversalAdditionalLightData.purrContactShadows, off by default).
     /// </summary>
     [Serializable, VolumeComponentMenu("PURR/Contact Shadows")]
     [SupportedOnRenderPipeline(typeof(UniversalRenderPipelineAsset))]
     public sealed class PurrContactShadows : VolumeComponent
     {
-        [Tooltip("Contact shadows of the main light.")]
+        [Tooltip("Contact shadows of the main light - where its light's Contact Shadows (PURR) toggle is on (HDRP's per-light opt-in).")]
         public BoolParameter enable = new BoolParameter(false, BoolParameter.DisplayType.EnumPopup);
 
         [Tooltip("Length of the ray towards the light (m) at a view depth where the distance scale does not stretch it.")]
