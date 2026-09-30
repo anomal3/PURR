@@ -123,6 +123,36 @@ café front and the plants stayed brighter.
 Risks: the resolve rebuilds normals from depth (thin geometry at silhouettes may take a wrong neighbour); MSAA cameras
 keep URP's own path; Forward+ without other depth users now pays a depth prepass.
 
+## U7 — reflections, glass and anti-flicker (2026-09-30, the user's review of the café video)
+
+Side by side with the HDRP fork the café on PURR had: no reflections of the scene (URP reflects its probes: the café's
+realtime probe, the sky outside - the Vespa's chrome dark, its paint milky, the glasses invisible), glints "like a photo
+flash" on chrome and glass, and the glasses blurred with the background by depth of field (transparent surfaces are not
+in URP's depth).
+
+1. **PURR Anti-Flicker** (done): the HDRP fork's PHRR Anti-Flicker - volume component `PURR/Anti-Flicker`; specular
+   antialiasing in URP Lit's forward and GBuffer passes (`ShaderLibrary/PURR/PurrAntiFlicker.hlsl`: the shading
+   normal's variance in the 2x2 quad, projected-space NDF filtering, global `_PurrSpecularAA` per camera - VGeo's resolve
+   runs these passes); the firefly filter as the first post-processing pass (`PurrFireflyPass`, before depth of field and
+   TAA). The HDRP fork's temporal anti-flicker (TAA's history strength) has no URP counterpart.
+2. **PURR Reflections** (done): the HDRP fork's PHRR Reflections - volume component `PURR/Reflections`,
+   `Runtime/PURR/Reflections`, `Shaders/PURR/Resources/PurrReflections.compute`: after the depth normals prepass a depth
+   pyramid (HDRP's atlas layout) and, for pixels at least as smooth as the traced smoothness, HDRP's hi-Z screen trace
+   against it with last frame's colour (PURR's own history: the colour before post-processing divided by the exposure,
+   with mips; hits reprojected with last frame's matrix), where the screen has no answer an inline ray query against
+   PURR's ray tracing scene lit like PURR GI's rays (sun + shadow ray, local lights, PURR GI's irradiance, emission; the
+   sky cubemap on a miss); URP's `GlobalIllumination()` blends the result over the probes (`PurrReflectionsApply`). The
+   depth normals pass writes the surface's smoothness into the normals texture's alpha (URP Lit: its constant, PURR/Lit:
+   the mask map's). Forward / Forward+ only (deferred: TODO), DX12 with inline ray tracing.
+3. **Glass** (done): PURR/Lit's transparent materials with Receive Reflections (HDRP's `_ReceivesSSRTransparent`) draw a
+   prepass `PurrTransparentReflections` before the transparent pass into PURR's own targets and depth buffer (normal +
+   smoothness, device depth of the frontmost receiver; clipped against the opaque depth), the same trace runs for them,
+   and the transparent pass takes it where the fragment is that frontmost receiver (matching depth). Writing the
+   receivers into the camera's depth, as HDRP's transparent depth prepass does, lost the glasses altogether: the forward
+   vertex shader's depth does not match the depth normals vertex shader's bit for bit.
+4. **Depth of field sees the glass** (done): the reflections' transparent pass writes the nearer of the opaque and the
+   receivers' depth; PURR Cinematic depth of field reads it - a glass in focus stays sharp.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -165,3 +195,8 @@ keep URP's own path; Forward+ without other depth users now pays a depth prepass
   (the provider's clipmap in URP's MainLightShadow where the cascades are used: glasses glowed with sunlight through the
   roof); Project Settings > Quality > PURR; fixes: post-processing never ran (renderer without post-process resources),
   PURR GI's volume stack after a pipeline re-creation, VGeo icons, Shader Graphs imported empty.
+* 2026-09-30: U7 - PURR Reflections (screen trace + inline ray tracing, glass: frontmost transparent receiver, depth of
+  field sees it) and PURR Anti-Flicker (specular AA, firefly filter). The café side by side with the HDRP fork: the
+  Vespa's chrome reflects the street, the glasses reflect the room and the windows and stay sharp in focus, the photo-flash
+  glints are gone. 1080p RTX 3060: streets 39 / Vespa 36 / fly-in 40 / rack 42 fps (without reflections 44 / 41 / 45 /
+  47: +1.5 ms GPU); the HDRP fork's 92 / 89 / 80 / 75 - the lamps' shadows (~13 ms, no cache) stay the main gap.

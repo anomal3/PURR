@@ -5,8 +5,13 @@
   Lit target (HDRP-style master stack) or URP's Lit target with the same outputs.
 * Detail normal in the DepthNormals pass (SSAO's normals): URP's DepthNormals pass is reused without the detail map.
 * The HDRP fork's features still to port (U5 in `Milestones.md`): screen probes, fog (the street's haze: URP has no
-  volumetric / height fog), reflections (SSR; the café has a realtime probe from CafeLook), anti-flicker. Done: sun
-  clipmap, contact shadows, HBAO, cinematic depth of field.
+  volumetric / height fog). Done: sun clipmap, contact shadows, HBAO, cinematic depth of field, reflections (U7),
+  anti-flicker (U7; the HDRP fork's temporal anti-flicker - TAA's history strength - has no URP counterpart yet).
+* PURR Reflections: deferred / Deferred+ (the GBuffer holds normal + smoothness: trace after it, apply in the deferred
+  lighting's GI); glossy reflections (the HDRP fork's P4 step 3: stochastic rays + a denoiser - now one mirror ray,
+  the history's mips and the albedo mip widen it with roughness); transparent receivers only in PURR/Lit (URP Lit and
+  Shader Graphs keep the probes); without inline ray tracing the whole compute shader is unavailable (a screen-trace-only
+  variant would serve other GPUs).
 * VGeo and a pipeline created again: right after the URP asset changes (Tools > PURR > Project Setup > Lamp Shadows)
   the next Play Mode session drew the sky only (VGeo's geometry missing, blue specks); the session after it was fine.
   Reproduce and find what VGeo keeps from the old pipeline.
