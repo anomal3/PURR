@@ -14,8 +14,7 @@ namespace VGeo
         Materials = 6,
     }
 
-    /// <summary>M13b: how HDRP's sun shadow uses VGeo's clipmap (needs the optional HDRP patch).</summary>
-    /// <summary>PHRR P1: how visibility-buffer cameras draw opaque HDRP/Lit materials (VirtualGeometrySettings.directRaster).</summary>
+    /// <summary>P1: how visibility-buffer cameras draw opaque lit materials (VirtualGeometrySettings.directRaster).</summary>
     public enum VgDirectRaster
     {
         /// <summary>The visibility buffer and its per-material resolve.</summary>
@@ -26,13 +25,16 @@ namespace VGeo
         All,
     }
 
+    /// <summary>How the sun's shadow uses VGeo's clipmap (URP: PURR Sun Shadows' provider; HDRP: the PHRR fork's lighting).</summary>
     public enum VgSunClipmapMode
     {
-        /// <summary>No clipmap: HDRP's cascades only.</summary>
+        /// <summary>No clipmap: the pipeline's sun cascades only (URP's main light cascades).</summary>
         Off = 0,
-        /// <summary>The sun's shadow comes from the clipmap (VG casters); HDRP's cascades only where no page is resident.</summary>
+        /// <summary>The sun's shadow comes from the clipmap (VG casters); the cascades only where no page is resident.</summary>
         Clipmap = 1,
-        /// <summary>The darker of the clipmap and HDRP's cascades (MeshRenderer casters stay in the cascades).</summary>
+        /// <summary>The darker of the clipmap and the pipeline's sun cascades (MeshRenderer casters stay in the cascades).
+        /// Named after the HDRP fork where it began; the serialized value is unchanged.</summary>
+        [InspectorName("Min With Cascades")]
         MinWithHdrp = 2,
     }
 
@@ -62,15 +64,15 @@ namespace VGeo
         [Range(0.25f, 32f)] public float shadowTexelError = 2f;
         [Tooltip("Shadow casters are never finer than the camera needs them: the coarser of the shadow-texel LOD and the camera's pixel-error LOD. Keeps distant casters of long low-sun cascades cheap (Unity Terrain's shadows use camera LOD too).")]
         public bool shadowCameraLod = true;
-        [Tooltip("M11: casters of directional shadow splits must lie in the camera's frustum extruded toward the light (like Unity's shadow caster culling). HDRP's ray tracing 'Extend Shadow Culling' removes that bound from the split planes.")]
+        [Tooltip("M11: casters of directional shadow splits must lie in the camera's frustum extruded toward the light (like Unity's shadow caster culling). HDRP's ray tracing 'Extend Shadow Culling' (HDRP only) removes that bound from the split planes.")]
         public bool shadowCasterFrustum = true;
         [Tooltip("Cull the shadow splits of a camera (receiver culling on) in one set of dispatches instead of one sequence per split (M9 follow-up; ~17 dependent dispatches per split otherwise).")]
         public bool batchShadowCulling = true;
-        [Tooltip("Shaders besides HDRP/Lit whose shadows may use the vertex-pulled shadow raster: opaque shaders (e.g. Shader Graphs) that do not move vertices. Alpha-tested / displaced materials are still excluded by their keywords.")]
+        [Tooltip("Shaders besides PURR/Lit, URP Lit and HDRP/Lit whose shadows may use the vertex-pulled shadow raster: opaque shaders (e.g. Shader Graphs) that do not move vertices. Alpha-tested / displaced materials are still excluded by their keywords.")]
         public string[] shadowRasterShaders = new string[0];
         [Tooltip("M10: materials whose shader has a generated VG variant (Shader Graphs, see Tools > VGeo > Generate Shader Variants) draw every pass with vertices pulled from the page pool, with per-instance object matrices, instead of the world-space vertex expansion.")]
         public bool pulledMaterials = true;
-        [Tooltip("M10: instances of transparent materials get their own draw (sorted back to front by HDRP like MeshRenderers) up to this count; further ones share one draw per material (unsorted).")]
+        [Tooltip("M10: instances of transparent materials get their own draw (sorted back to front by the pipeline like MeshRenderers) up to this count; further ones share one draw per material (unsorted).")]
         public int maxSortedTransparentInstances = 256;
         [Tooltip("M11: in visibility-buffer views, Shader Graph materials with alpha clip or a vertex graph (foliage, wind) rasterise into the visibility buffer with their own pass and are shaded once per pixel by the resolve. Off = they draw through their pulled passes (depth prepass + GBuffer).")]
         public bool programmableRaster = true;
@@ -102,23 +104,23 @@ namespace VGeo
         [Range(1, 8)] public int maxVisibilityBufferCameras = 4;
         [Tooltip("Resolve tile list capacity as a multiple of the screen's 8x8 tile count (tiles containing several materials use several entries).")]
         [Range(1, 16)] public int resolveTileListFactor = 4;
-        [Tooltip("PHRR P1: how visibility-buffer cameras draw opaque HDRP/Lit materials (no alpha test, displacement or depth offset). Off: the visibility buffer. Hybrid: clusters whose triangles cover more than 'Direct Triangle Pixels' go through the material's own depth prepass and GBuffer passes (vertex expansion), dense clusters keep the visibility buffer, whose resolve decodes the triangle again in every pixel. All: every cluster of those materials is expanded (a camera that sees no other visibility-buffer material skips the visibility buffer; no occlusion culling for them). Alpha-clipped / vertex-animated graphs (foliage) and resolve overrides (terrain) always keep the visibility buffer.")]
+        [Tooltip("How visibility-buffer cameras draw opaque lit materials (PURR/Lit, URP Lit; HDRP/Lit in the HDRP fork - no alpha test, displacement or depth offset). Off: the visibility buffer. Hybrid: clusters whose triangles cover more than 'Direct Triangle Pixels' go through the material's own passes (URP: depth prepass + opaque / GBuffer pass; HDRP: depth prepass + GBuffer; vertex expansion), dense clusters keep the visibility buffer, whose resolve decodes the triangle again in every pixel. All: every cluster of those materials is expanded (a camera that sees no other visibility-buffer material skips the visibility buffer; no occlusion culling for them). Alpha-clipped / vertex-animated graphs (foliage) and resolve overrides (terrain) always keep the visibility buffer.")]
         public VgDirectRaster directRaster = VgDirectRaster.Hybrid;
         [Tooltip("Hybrid direct raster: projected area per triangle (pixels, of the cluster's bounding circle) above which a cluster is drawn directly.")]
         [Range(1f, 4096f)] public float directTrianglePixels = 16f;
 
-        [Header("Virtual shadow maps (M13)")]
-        [Tooltip("Shadow maps of VG casters are cached in 128 x 128 pages: only pages whose casters moved, appeared or were never rendered are rasterised again, the rest is copied into HDRP's shadow atlas. Applies to every-frame lights whose splits use receiver culling and the shadow raster; alpha-tested / animated VG materials, skinned meshes and MeshRenderers still render every frame.")]
+        [Header("Shadow pages (M13): virtual shadow maps and the page pool")]
+        [Tooltip("HDRP only (the pool below serves the sun clipmap on URP too). Shadow maps of VG casters are cached in 128 x 128 pages: only pages whose casters moved, appeared or were never rendered are rasterised again, the rest is copied into HDRP's shadow atlas. Applies to every-frame lights whose splits use receiver culling and the shadow raster; alpha-tested / animated VG materials, skinned meshes and MeshRenderers still render every frame.")]
         public bool virtualShadowMaps = false; // M13: off until validated in the editor (see Milestones.md)
-        [Tooltip("Physical pages of the virtual-shadow-map pool (64 KB each; 2048 = 128 MB).")]
+        [Tooltip("Physical pages of the shadow page pool (64 KB each; 2048 = 128 MB): the sun clipmap's pages (URP and HDRP) and the virtual shadow maps' (HDRP).")]
         [Range(256, 8192)] public int vsmPoolPages = 2048;
         [Tooltip("Frames a cached page may go unused before its physical page is reused.")]
         [Range(8, 1200)] public int vsmPageMaxAge = 240;
         [Tooltip("The pool grows up to this many pages when one frame needs most of it (the sun clipmap at 4K or a high shadow detail). A pool short of pages gives pages the frame does not need back after fewer frames instead of starting over.")]
         [Range(256, 8192)] public int vsmPoolMaxPages = 4096;
 
-        [Header("Sun shadow clipmap (PHRR P2)")]
-        [Tooltip("The sun's shadow from VGeo's own clipmap of cached 128 x 128 pages (levels of doubling size around the camera, texel about one pixel), sampled by PHRR's lighting. Clipmap: replaces the sun's cascades for the main camera (VG casters with plain materials and alpha-tested ones with an alpha mask; other VG materials and MeshRenderers cast no sun shadow yet). MinWithHdrp: the darker of the clipmap and the cascades, which then keep only what the pages cannot draw (MeshRenderers, VG materials without a mask).")]
+        [Header("Sun shadow clipmap")]
+        [Tooltip("The sun's shadow from VGeo's own clipmap of cached 128 x 128 pages (levels of doubling size around the camera, texel about one pixel). URP: the main light's shadow through PURR Sun Shadows (render feature, Project Settings > Graphics > URP > PURR); HDRP: the PHRR fork's lighting. Clipmap: replaces the sun's cascades for the main camera (VG casters with plain materials and alpha-tested ones with an alpha mask; other VG materials and MeshRenderers cast no sun shadow). Min With Cascades: the darker of the clipmap and the cascades (URP's main light cascades), which then keep only what the pages cannot draw (MeshRenderers, VG materials without a mask).")]
         public VgSunClipmapMode sunShadowClipmap = VgSunClipmapMode.Off;
         [Range(1, 16)] public int sunClipmapLevels = 12;
         [Tooltip("Texels per level side (multiple of 128; the page-raster target is this size, R8).")]
@@ -129,7 +131,7 @@ namespace VGeo
         [Range(0.25f, 8f)] public float sunClipmapLodBias = 1f;
         [Tooltip("Pages rendered per frame at most (the rest follow in later frames; lookups use coarser levels meanwhile).")]
         [Range(16, 4096)] public int sunClipmapPageBudget = 512;
-        [Tooltip("Slope-scaled depth bias of the page raster (like HDRP's slope bias).")]
+        [Tooltip("Slope-scaled depth bias of the page raster (like a shadow map's slope bias).")]
         [Range(0f, 8f)] public float sunClipmapSlopeBias = 2f;
         [Tooltip("Constant depth bias of the lookup, in texels of the level.")]
         [Range(0f, 8f)] public float sunClipmapDepthBias = 1f;
@@ -141,19 +143,21 @@ namespace VGeo
         [Range(4, 32)] public int sunClipmapFilterTaps = 12;
         [Tooltip("Part of each level's distance range (in levels) over which the lookup fades into the next coarser level: a surface the camera approaches changes level without a step in the shadow's sharpness (0.35: +0.4 ms of deferred lighting on a Bistro street view at 1080p). 0: hard switch.")]
         [Range(0f, 1f)] public float sunClipmapLevelBlend = 0f;
-        [Tooltip("Contact-hardening sun shadows: the penumbra widens with the distance between caster and receiver (the sun's angular diameter from its HDRP light), sharp where they touch. Off: a fixed filter of about one texel.")]
+        [Tooltip("Contact-hardening sun shadows: the penumbra widens with the distance between caster and receiver (the sun's angular diameter: URP - PURR's Sun Angular Diameter render feature setting; HDRP - the light's angular diameter), sharp where they touch. Off: a fixed filter of about one texel.")]
         public bool sunClipmapSoftShadows = true;
         [Tooltip("Farthest caster distance (m) whose penumbra the soft shadows resolve (sets the blocker search radius).")]
         [Range(2f, 200f)] public float sunClipmapPenumbraRange = 40f;
+        [Header("PURR GI (URP)")]
         [Tooltip("PURR GI: triangles of the proxy mesh each VG mesh gets in PURR GI's ray-tracing scene (the finest cut of its DAG within the budget).")]
         [Range(64, 20000), UnityEngine.Serialization.FormerlySerializedAs("phrrGIProxyTriangles")] public int purrGIProxyTriangles = 2000;
-        [Tooltip("Alpha-tested VG casters (foliage) are drawn into the cached pages (clipmap, M13 splits) with an alpha mask of their material (HDRP/Lit and graphs with a recognised alpha-clip texture). Wind does not move their shadow in the pages.")]
+        [Header("Shadow page alpha masks")]
+        [Tooltip("Alpha-tested VG casters (foliage) are drawn into the cached pages (clipmap, M13 splits) with an alpha mask of their material (PURR/Lit, URP Lit, HDRP/Lit and graphs with a recognised alpha-clip texture). Wind does not move their shadow in the pages.")]
         public bool pageAlphaMasks = true;
         [Tooltip("Texels per side of an alpha mask (one layer per texture of a texture array, full mip chain).")]
         [Range(64, 2048)] public int pageAlphaMaskSize = 512;
 
-        [Header("Terrain virtual texture (M12)")]
-        [Tooltip("VG terrains shade from a runtime virtual texture: their blended layers (albedo, normal, smoothness, metallic, AO) are baked into cached tiles on demand and the resolve samples those instead of blending up to 8 layers per pixel every frame. Close-up detail finer than the texture keeps the direct blend.")]
+        [Header("Terrain virtual texture (M12, HDRP only)")]
+        [Tooltip("HDRP only: URP's terrain resolve blends the layers directly. VG terrains shade from a runtime virtual texture: their blended layers (albedo, normal, smoothness, metallic, AO) are baked into cached tiles on demand and the resolve samples those instead of blending up to 8 layers per pixel every frame. Close-up detail finer than the texture keeps the direct blend.")]
         public bool terrainVirtualTexture = false; // M12: off until validated in the editor (see Milestones.md)
         [Tooltip("Texel density of the finest mip (texels per metre, rounded up to a power-of-two virtual size per terrain, at most 131072 texels).")]
         [Range(8f, 256f)] public float rvtTexelsPerMeter = 64f;
@@ -167,21 +171,21 @@ namespace VGeo
         public bool occlusionCulling = true;
         [Tooltip("Deferred instances / nodes / clusters per camera and phase (overflow is rendered, never dropped). 28 bytes per entry per camera.")]
         public int occlusionListCapacity = 1 << 17;
-        [Tooltip("Unused since PHRR P1: the depth prepass runs before the visibility buffer, so regular opaque renderers always occlude VG in the current frame (M4 drew their depth a second time).")]
+        [HideInInspector, Tooltip("Unused since P1: the depth prepass runs before the visibility buffer, so regular opaque renderers always occlude VG in the current frame (M4 drew their depth a second time).")]
         public bool occlusionFromMeshRenderers = true;
-        [Tooltip("Unused since PHRR P1 (see occlusionFromMeshRenderers): the depth prepass draws alpha-tested renderers anyway.")]
+        [HideInInspector, Tooltip("Unused since P1 (see occlusionFromMeshRenderers): the depth prepass draws alpha-tested renderers anyway.")]
         public bool occluderAlphaTested;
 
         [Header("Software raster (M5)")]
-        [Tooltip("Visibility-buffer cameras rasterise small clusters in a compute shader (64-bit atomics, D3D12/Vulkan with DXC). Ignored where unsupported. Off by default since PHRR P1: slower than the hardware raster in every measured scene at 1080p (quarry 7.75 -> 7.50 ms, Bistro 7.97 -> 7.87 ms).")]
+        [Tooltip("Visibility-buffer cameras rasterise small clusters in a compute shader (64-bit atomics, D3D12/Vulkan with DXC). Ignored where unsupported. Off by default: slower than the hardware raster in every measured scene at 1080p (quarry 7.75 -> 7.50 ms, Bistro 7.97 -> 7.87 ms).")]
         public bool softwareRaster = false;
         [Tooltip("Clusters whose projected bounding-sphere diameter is below this many pixels use the software raster.")]
         [Range(4f, 256f)] public float swRasterThreshold = 32f;
 
         [Header("Shadows (M6)")]
-        [Tooltip("Shadow maps rasterise VG with a vertex-pulling ShadowCaster pass instead of expanding the geometry (materials whose shadow pass writes plain depth: HDRP/Lit without alpha test, displacement or depth offset).")]
+        [Tooltip("Shadow maps rasterise VG with a vertex-pulling ShadowCaster pass instead of expanding the geometry (materials whose shadow pass writes plain depth: PURR/Lit, URP Lit or HDRP/Lit without alpha test, displacement or depth offset).")]
         public bool shadowRaster = true;
-        [Tooltip("Cull shadow casters whose shadows cannot reach anything the camera sees, using the camera depth of the current frame (HDRP renders shadow maps after the depth prepass). Lights with cached shadow maps are never receiver-culled.")]
+        [Tooltip("Cull shadow casters whose shadows cannot reach anything the camera sees, using the camera depth of the current frame (the pipeline renders shadow maps after the depth prepass). Lights with cached shadow maps are never receiver-culled.")]
         public VgShadowReceiverCulling shadowReceiverCulling = VgShadowReceiverCulling.VisibleVolume;
         [Tooltip("Receiver footprint dilation in shadow texels (at Shadow Resolution): PCF kernels, normal bias.")]
         [Range(0f, 64f)] public float shadowReceiverMarginTexels = 8f;

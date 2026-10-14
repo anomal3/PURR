@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
 using UnityEngine;
@@ -7,7 +8,8 @@ namespace VGeo.Editor
 {
     /// <summary>
     /// M14: settings inspector with presets (Quality / Balanced / Performance) and checks of the project
-    /// conditions VGeo depends on, above the regular fields.
+    /// conditions VGeo depends on, above the regular fields. The fields of the other pipeline are greyed out
+    /// (URP / PURR: virtual shadow maps and the terrain virtual texture are HDRP's; HDRP: PURR GI is URP's).
     /// </summary>
     [CustomEditor(typeof(VirtualGeometrySettings))]
     sealed class VirtualGeometrySettingsEditor : UnityEditor.Editor
@@ -42,7 +44,43 @@ namespace VGeo.Editor
             EditorGUILayout.Space(4);
             DrawChecks(s);
             EditorGUILayout.Space(4);
-            DrawDefaultInspector();
+            DrawFields();
+        }
+
+        // settings that do nothing in the current pipeline
+        static readonly HashSet<string> s_HdrpOnly = new HashSet<string>
+        {
+            nameof(VirtualGeometrySettings.virtualShadowMaps), nameof(VirtualGeometrySettings.terrainVirtualTexture),
+            nameof(VirtualGeometrySettings.rvtTexelsPerMeter), nameof(VirtualGeometrySettings.rvtAtlasTiles),
+            nameof(VirtualGeometrySettings.rvtBakesPerFrame),
+        };
+        static readonly HashSet<string> s_UrpOnly = new HashSet<string> { nameof(VirtualGeometrySettings.purrGIProxyTriangles) };
+
+        void DrawFields()
+        {
+            serializedObject.Update();
+            bool urp = IsUrp, hdrp = IsHdrp;
+            var it = serializedObject.GetIterator();
+            for (bool enter = true; it.NextVisible(enter); enter = false)
+            {
+                bool other = it.propertyPath == "m_Script" || (urp && s_HdrpOnly.Contains(it.name)) || (hdrp && s_UrpOnly.Contains(it.name));
+                using (new EditorGUI.DisabledScope(other))
+                    EditorGUILayout.PropertyField(it, true);
+            }
+            serializedObject.ApplyModifiedProperties();
+        }
+
+        static string PipelineName => GraphicsSettings.currentRenderPipeline != null ? GraphicsSettings.currentRenderPipeline.GetType().Name : "";
+        static bool IsUrp => PipelineName == "UniversalRenderPipelineAsset";
+        static bool IsHdrp => PipelineName == "HDRenderPipelineAsset";
+
+        // PURR's render feature switch of the sun shadow resolve (PurrRenderFeatures.Current.sunShadows), by reflection
+        // (this assembly does not reference URP); null without PURR
+        static bool? PurrSunShadows()
+        {
+            var t = System.Type.GetType("UnityEngine.Rendering.Universal.PurrRenderFeatures, Unity.RenderPipelines.Universal.Runtime");
+            var current = t?.GetProperty("Current", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)?.GetValue(null);
+            return current == null ? null : t.GetProperty("sunShadows")?.GetValue(current) as bool?;
         }
 
         public static void Apply(VirtualGeometrySettings s, int preset) => Apply(s, s_Presets[Mathf.Clamp(preset, 0, s_Presets.Length - 1)]);
@@ -59,7 +97,17 @@ namespace VGeo.Editor
 
         static void DrawChecks(VirtualGeometrySettings s)
         {
-            if (s.virtualShadowMaps || s.terrainVirtualTexture || s.sunShadowClipmap != VgSunClipmapMode.Off)
+            if (IsUrp)
+            {
+                EditorGUILayout.HelpBox("URP (PURR): the visibility buffer resolves in URP's own passes, the sun clipmap is the main light's shadow " +
+                                        "through PURR Sun Shadows, PURR GI traces VG proxies. Greyed out: HDRP-only settings.", MessageType.None);
+                if (s.virtualShadowMaps || s.terrainVirtualTexture)
+                    EditorGUILayout.HelpBox("Virtual shadow maps and the terrain virtual texture are HDRP-only and do nothing on URP.", MessageType.Info);
+                if (s.sunShadowClipmap != VgSunClipmapMode.Off && PurrSunShadows() == false)
+                    EditorGUILayout.HelpBox("The sun shadow clipmap needs PURR Sun Shadows (Project Settings > Graphics > URP > PURR): it is off, " +
+                                            "so URP's cascades draw the sun's shadow.", MessageType.Warning);
+            }
+            else if (s.virtualShadowMaps || s.terrainVirtualTexture || s.sunShadowClipmap != VgSunClipmapMode.Off)
                 EditorGUILayout.HelpBox("Experimental options are on (virtual shadow maps, terrain virtual texture or the sun shadow clipmap). " +
                                         "They are validated but measured no faster than the default path (Documentation~/Milestones.md M12, M13, M13b).", MessageType.Warning);
             var api = SystemInfo.graphicsDeviceType;
