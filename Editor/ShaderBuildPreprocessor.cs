@@ -812,6 +812,15 @@ namespace UnityEditor.Rendering.Universal
         {
             ShaderFeatures shaderFeatures = ShaderFeatures.None;
 
+            // PURR: PURR Sun Shadows resolves the main light's shadow into the screen-space shadow texture (_MAIN_LIGHT_SHADOWS_SCREEN)
+            // without URP's Screen Space Shadows renderer feature. Stripped like an unused feature, the lit passes of every player
+            // missed that variant: VGeo's direct draws and resolves of the Bistro drew nothing (Strict Shader Variant Matching:
+            // "PURR/Lit ... DOTS_INSTANCING_ON ... _MAIN_LIGHT_SHADOWS_SCREEN ... not found"). The keyword's prefiltering:
+            // ShaderPrefilteringData.purrKeepScreenShadows. (PURR HBAO uses SSAO's keyword: projects keep URP's SSAO feature on the
+            // renderer for it.)
+            if (rendererRequirements.isUniversalRenderer && PurrRenderFeatures.Current.sunShadows)
+                shaderFeatures |= ShaderFeatures.ScreenSpaceShadows;
+
             bool usesRenderingLayers = false;
             RenderingLayerUtils.Event renderingLayersEvent = RenderingLayerUtils.Event.Opaque;
 
@@ -1074,6 +1083,9 @@ namespace UnityEditor.Rendering.Universal
                         spd.mainLightShadowsPrefilteringMode = PrefilteringModeMainLightShadows.SelectMainLight;
                 }
             }
+
+            // PURR: PURR Sun Shadows' screen-space main light shadow (see GetSupportedShaderFeaturesFromRendererFeatures)
+            spd.purrKeepScreenShadows = IsFeatureEnabled(shaderFeatures, ShaderFeatures.MainLightShadows) && PurrRenderFeatures.Current.sunShadows;
 
             // Additional Light Shadows...
             spd.additionalLightsShadowsPrefilteringMode = PrefilteringMode.Remove;

@@ -4,6 +4,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
+using UnityEditor.Rendering;
 using UnityEngine;
 
 namespace VGeo.Editor
@@ -16,11 +17,16 @@ namespace VGeo.Editor
     /// help the twins find no variant ("variant ... not found") and draw nothing. For the duration of
     /// the build, materials with every twin keyword set of the build's materials are written to a
     /// Resources folder (so they are built) and removed afterwards.
+    /// The materials VGeo draws through a BatchRendererGroup need their DOTS_INSTANCING_ON variants, which
+    /// Graphics settings' default BatchRendererGroup Variants (strip without Entities Graphics) leave out of
+    /// players - there they drew nothing (URP: walls and floors missing, the sky behind them). The build
+    /// keeps them (Keep All) and the setting is restored afterwards.
     /// </summary>
     sealed class VgShaderVariantBuildStep : BuildPlayerProcessor, IPostprocessBuildWithReport
     {
         const string Root = "Assets/VGeo Build Twins";
         const string Folder = Root + "/Resources";
+        static BatchRendererGroupStrippingMode? s_BrgStrippingBefore;
 
         public override int callbackOrder => 0;
 
@@ -31,6 +37,7 @@ namespace VGeo.Editor
             if (VgPageFileBuildStep.IncludeTarget != null &&
                 !VgPageFileBuildStep.IncludeTarget(options.target, VgPageFileBuildStep.IsServer(options)))
                 return; // no virtual geometry in this build (VgPageFileBuildStep.IncludeTarget)
+            KeepBrgVariants();
             var scenes = context.BuildPlayerOptions.scenes;
             if (scenes == null || scenes.Length == 0)
                 scenes = EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray();
@@ -115,10 +122,40 @@ namespace VGeo.Editor
 
         public void OnPostprocessBuild(BuildReport report) => Cleanup();
 
+        // EditorGraphicsSettings.batchRendererGroupShaderStrippingMode is read-only: the Graphics settings' serialized field
+        static void SetBrgStripping(BatchRendererGroupStrippingMode mode)
+        {
+            var assets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
+            if (assets == null || assets.Length == 0)
+                return;
+            var so = new SerializedObject(assets[0]);
+            var p = so.FindProperty("m_BrgStripping");
+            if (p == null)
+                return;
+            p.intValue = (int)mode;
+            so.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        static void KeepBrgVariants()
+        {
+            var mode = EditorGraphicsSettings.batchRendererGroupShaderStrippingMode;
+            if (mode == BatchRendererGroupStrippingMode.KeepAll)
+                return;
+            s_BrgStrippingBefore = mode;
+            SetBrgStripping(BatchRendererGroupStrippingMode.KeepAll);
+            Debug.Log($"VGeo: BatchRendererGroup variants kept for this build (Graphics settings: {mode} -> {EditorGraphicsSettings.batchRendererGroupShaderStrippingMode}, restored after the build)");
+        }
+
         static void Cleanup()
         {
             if (AssetDatabase.IsValidFolder(Root))
                 AssetDatabase.DeleteAsset(Root);
+            if (s_BrgStrippingBefore.HasValue)
+            {
+                SetBrgStripping(s_BrgStrippingBefore.Value);
+                s_BrgStrippingBefore = null;
+                AssetDatabase.SaveAssets(); // the build wrote the Graphics settings with Keep All
+            }
         }
     }
 }

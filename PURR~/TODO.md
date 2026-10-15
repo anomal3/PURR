@@ -61,9 +61,25 @@
 * GI in the shade: PURR's is 64 % of the HDRP fork's relative to the sunlit ground, both far darker than the path tracer's
   frames - a controlled test (open box, sky only, white albedo) against an analytic result, the RT scene's albedo (mip 3),
   the Chebyshev weights.
+  2026-10-15: the controlled test is UNaniteUnity AgentScripts/GiCalib.cs (uniform sky, ground + wall, albedo 0.5, no
+  specular) against a Monte Carlo path tracer of the same geometry (Logs/gicalib_mc.py, multiple bounces): open ground
+  0.4953 / 0.500, wall at 1 m 0.3452 / 0.346, ground 1 m before the wall 0.3544 / 0.354 (x sky radiance) - the probes'
+  sky, bounce and normalisation are right. The shade gap is elsewhere: the occlusion (URP had no multi-bounce AO - now
+  render feature Multi-Bounce AO, HDRP's GTAOMultiBounce; PURR HBAO's Direct Lighting Strength 0.2 also dims the sun where
+  HDRP's AO does not), the RT scene's albedo (mip 3 of sRGB base maps), the Bistro's sky cap.
+* PURR RT scene, intermittent: after a test replaced its MeshRenderers (destroy + create in one frame), the probes saw only
+  the sky (every ray missed) although the acceleration structure had its 2 instances; PurrRtScene.Invalidate() fixed it at
+  once. In about every second GiCalib.SetupAt run - find why the rebuild's structure is empty (build recorded into a
+  context that is not submitted? a rebuild while the old renderers are pending destruction?).
 * The forward pass's GI cost (~1.9 ms at 1080p with GI on) is not in the fetches: occupancy / the VGeo resolve's variant.
 * PURR without VGeo: PURR GI's ray tracing scene rebuilt from thousands of MeshRenderers at once hangs the GPU (TDR) -
   build it incrementally (the HDRP fork's RTAS warm-up).
 * The sun clipmap's normal offset (debug modes of PurrSunShadows.shader): thin occluders right next to a receiver need
   contact shadows today; a receiver-plane depth bias could replace part of the offset.
-* Player build FPS (the editor's UI costs 8-9 ms of CPU per frame).
+* Player build FPS (the editor's UI costs 8-9 ms of CPU per frame). 2026-10-15: UNaniteUnity PurrPlayerBuild +
+  PurrPlayerBench (-purrbench <dir>: the Views, frame / CPU / GPU times, screenshots with the HUD). The first Bistro player
+  drew no walls or floors (the sky behind them): Graphics settings' BatchRendererGroup Variants stripped DOTS_INSTANCING_ON
+  without Entities Graphics - VGeo's build step now keeps them for builds with virtual geometry; and URP's stripping and
+  prefiltering removed _MAIN_LIGHT_SHADOWS_SCREEN, which PURR Sun Shadows sets without URP's Screen Space Shadows feature
+  (Strict Shader Variant Matching showed it) - kept now. Changed stripping code needs a build without the incremental cache
+  (PurrPlayerBuild.BuildClean). Bistro player, 1080p, RTX 3060: 86-105 fps, GPU 9.5-11.6 ms, main thread 1.7 ms.

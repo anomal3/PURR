@@ -61,6 +61,11 @@ namespace UnityEngine.Rendering.Universal
         [ShaderKeywordFilter.SelectIf(PrefilteringModeMainLightShadows.SelectAll,                  keywordNames: new [] {"", ShaderKeywordStrings.MainLightShadows, ShaderKeywordStrings.MainLightShadowCascades})]
         [SerializeField] private PrefilteringModeMainLightShadows m_PrefilteringModeMainLightShadows = PrefilteringModeMainLightShadows.SelectMainLight;
 
+        // PURR: PURR Sun Shadows resolves the main light's shadow into the screen-space shadow texture without URP's Screen Space
+        // Shadows renderer feature (whose own filter attribute keeps MainLightShadowScreen)
+        [ShaderKeywordFilter.SelectIf(true, keywordNames: ShaderKeywordStrings.MainLightShadowScreen)]
+        [SerializeField] private bool m_PurrPrefilterKeepScreenShadows = false;
+
         // Additional Lights
         // clustered renderer can override PerVertex/PerPixel to be disabled
         // NOTE: off variants are atm always kept when additional lights are enabled due to XR perf reasons
@@ -222,6 +227,7 @@ namespace UnityEngine.Rendering.Universal
             public PrefilteringMode additionalLightsShadowsPrefilteringMode;
             public PrefilteringMode screenSpaceOcclusionPrefilteringMode;
             public bool useLegacyLightmaps;
+            public bool purrKeepScreenShadows; // PURR Sun Shadows' _MAIN_LIGHT_SHADOWS_SCREEN
 
             public bool stripXRKeywords;
             public bool stripHDRKeywords;
@@ -265,6 +271,7 @@ namespace UnityEngine.Rendering.Universal
                     additionalLightsPrefilteringMode = PrefilteringModeAdditionalLights.SelectAll,
                     additionalLightsShadowsPrefilteringMode = PrefilteringMode.Select,
                     screenSpaceOcclusionPrefilteringMode = PrefilteringMode.Select,
+                    purrKeepScreenShadows = true,
                 };
             }
         }
@@ -278,6 +285,7 @@ namespace UnityEngine.Rendering.Universal
             m_PrefilteringModeForwardPlus            = prefilteringData.forwardPlusPrefilteringMode;
             m_PrefilteringModeDeferredRendering      = prefilteringData.deferredPrefilteringMode;
             m_PrefilteringModeMainLightShadows       = prefilteringData.mainLightShadowsPrefilteringMode;
+            m_PurrPrefilterKeepScreenShadows         = prefilteringData.purrKeepScreenShadows;
             m_PrefilteringModeAdditionalLight        = prefilteringData.additionalLightsPrefilteringMode;
             m_PrefilteringModeAdditionalLightShadows = prefilteringData.additionalLightsShadowsPrefilteringMode;
             m_PrefilteringModeScreenSpaceOcclusion   = prefilteringData.screenSpaceOcclusionPrefilteringMode;
