@@ -348,9 +348,10 @@ namespace UnityEngine.Rendering.Universal
     {
         static readonly int s_HorizonFadeId = Shader.PropertyToID("_PurrHorizonFade");
         static readonly int s_BackFaceShadowId = Shader.PropertyToID("_PurrBackFaceShadow");
+        static readonly int s_MultiBounceAOId = Shader.PropertyToID("_PurrMultiBounceAO");
         Vector4 m_SpecularAA;
         Vector4 m_ReflParams;
-        float m_HorizonFade, m_BackFaceShadow;
+        float m_HorizonFade, m_BackFaceShadow, m_MultiBounceAO;
 
         public PurrGlobalsPass()
         {
@@ -365,12 +366,13 @@ namespace UnityEngine.Rendering.Universal
             m_ReflParams = new Vector4(0f, 0f, width, height);
             m_HorizonFade = PurrRenderFeatures.horizonOcclusionEnabled ? PurrRenderFeatures.Current.horizonOcclusion : 0f;
             m_BackFaceShadow = PurrRenderFeatures.backFaceShadowingEnabled ? PurrRenderFeatures.Current.backFaceShadowing : 0f;
+            m_MultiBounceAO = PurrRenderFeatures.multiBounceAOEnabled && PurrRenderFeatures.Current.multiBounceAO ? 1f : 0f;
         }
 
         class PassData
         {
             public Vector4 specularAA, reflParams;
-            public float horizonFade, backFaceShadow;
+            public float horizonFade, backFaceShadow, multiBounceAO;
         }
 
         public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
@@ -381,6 +383,7 @@ namespace UnityEngine.Rendering.Universal
                 data.reflParams = m_ReflParams;
                 data.horizonFade = m_HorizonFade;
                 data.backFaceShadow = m_BackFaceShadow;
+                data.multiBounceAO = m_MultiBounceAO;
                 builder.AllowPassCulling(false);
                 builder.AllowGlobalStateModification(true);
                 builder.SetRenderFunc(static (PassData d, UnsafeGraphContext ctx) =>
@@ -390,6 +393,7 @@ namespace UnityEngine.Rendering.Universal
                     cmd.SetGlobalVector(PurrReflectionsSystem.Ids.ReflParams, d.reflParams);
                     cmd.SetGlobalFloat(s_HorizonFadeId, d.horizonFade);
                     cmd.SetGlobalFloat(s_BackFaceShadowId, d.backFaceShadow);
+                    cmd.SetGlobalFloat(s_MultiBounceAOId, d.multiBounceAO);
                     PurrGIScreenPass.SetOff(cmd); // PURR GI at half resolution: on where its pass runs for the camera
                     PurrFogPass.SetOff(cmd); // PURR Fog on transparent surfaces: where its pass runs for the camera
                 });

@@ -125,6 +125,10 @@ namespace UnityEngine.Rendering.Universal
         [Range(0f, 0.5f)]
         float m_BackFaceShadowing = 0.1f;
 
+        [SerializeField, InspectorName("Multi-Bounce AO")]
+        [Tooltip("The occlusion of ambient light (material AO, PURR HBAO / SSAO) on the diffuse part with HDRP's multi-bounce approximation (GTAOMultiBounce of the diffuse colour): light bounced inside an occluded crevice brightens it the more, the brighter the surface. Off: URP's plain occlusion, which darkens corners, kerbs and joints of light walls more than HDRP. Reflections keep the plain occlusion. Forward, Forward+ and deferred URP Lit, PURR/Lit, Shader Graph Lit, VGeo's resolves.")]
+        bool m_MultiBounceAO = true;
+
         [SerializeField, InspectorName("PURR Skinning")]
         [Tooltip("Skinned meshes with a PURR Skinned Mesh component are skinned by PURR's compute shader from a compact vertex format (32 bytes per vertex, sparse blend shapes, only the active ones) and drawn as a traditional mesh with per-vertex motion vectors. Off: their SkinnedMeshRenderers render as usual.")]
         bool m_Skinning = true;
@@ -203,6 +207,12 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>A/B switch of Specular Horizon Occlusion for tools (the settings' setters throw in Play Mode from outside).</summary>
         public static bool horizonOcclusionEnabled = true;
 
+        /// <summary>The diffuse occlusion with HDRP's multi-bounce approximation.</summary>
+        public bool multiBounceAO { get => m_MultiBounceAO; set => this.SetValueAndNotify(ref m_MultiBounceAO, value); }
+
+        /// <summary>A/B switch of Multi-Bounce AO for tools (the settings' setters throw in Play Mode from outside).</summary>
+        public static bool multiBounceAOEnabled = true;
+
         /// <summary>A/B switch of Light Radius Specular for tools (the settings' setters throw in Play Mode from outside).</summary>
         public static bool lightRadiusSpecularEnabled = true;
 
@@ -218,7 +228,7 @@ namespace UnityEngine.Rendering.Universal
         {
             m_SunShadows = false, m_Hbao = false, m_Reflections = false, m_AntiFlicker = false, m_Sky = false, m_ShadowCache = false,
             m_TemporalAA = false, m_TaaBeforeDepthOfField = false, m_Fog = false, m_LightRadiusSpecular = false, m_HorizonOcclusion = 0f,
-            m_BackFaceShadowing = 0f, m_Skinning = false, m_GIHalfResolution = false, m_SunAngularDiameter = 0f,
+            m_BackFaceShadowing = 0f, m_MultiBounceAO = false, m_Skinning = false, m_GIHalfResolution = false, m_SunAngularDiameter = 0f,
         };
 
         /// <summary>

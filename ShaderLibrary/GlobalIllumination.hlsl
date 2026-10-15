@@ -568,6 +568,7 @@ void PurrGIApply(float3 positionWS, float3 normalWS, float3 viewDirectionWS, flo
 // warm lines on walls in the shade). Fades the reflections whose direction points into the surface (render feature
 // Specular Horizon Occlusion, _PurrHorizonFade: 0 off, 1 HDRP's default). vertexNormalWS 0 (no tangent frame): no effect.
 float _PurrHorizonFade;
+float _PurrMultiBounceAO; // 1: the diffuse occlusion with HDRP's multi-bounce approximation (render feature Multi-Bounce AO)
 
 half PurrHorizonOcclusion(half3 viewDirectionWS, half3 normalWS, float3 vertexNormalWS)
 {
@@ -596,11 +597,15 @@ half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float cl
     indirectDiffuse *= PurrExposure();
     indirectSpecular *= PurrExposure() * horizonOcclusion;
 
-    half3 color = EnvironmentBRDF(brdfData, indirectDiffuse, indirectSpecular, fresnelTerm);
+    // PURR: the diffuse part's occlusion with HDRP's multi-bounce approximation (GTAOMultiBounce of the diffuse colour, render
+    // feature Multi-Bounce AO): light bounced inside the occluded crevice brightens it the more, the brighter the surface -
+    // URP darkened corners and kerbs of light walls by the plain occlusion. The specular keeps the plain occlusion.
+    half3 diffuseOcclusion = _PurrMultiBounceAO > 0.5 ? half3(GTAOMultiBounce(occlusion, brdfData.diffuse)) : half3(occlusion, occlusion, occlusion);
+    half3 color = indirectDiffuse * brdfData.diffuse * diffuseOcclusion + indirectSpecular * EnvironmentBRDFSpecular(brdfData, fresnelTerm) * occlusion;
 
     if (IsOnlyAOLightingFeatureEnabled())
     {
-        color = half3(1,1,1); // "Base white" for AO debug lighting mode
+        color = half3(occlusion, occlusion, occlusion); // "Base white" for AO debug lighting mode
     }
 
 #if defined(_CLEARCOAT) || defined(_CLEARCOATMAP)
@@ -612,9 +617,9 @@ half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float cl
     // Smooth surface & "ambiguous" lighting
     // NOTE: fresnelTerm (above) is pow4 instead of pow5, but should be ok as blend weight.
     half coatFresnel = kDielectricSpec.x + kDielectricSpec.a * fresnelTerm;
-    return (color * (1.0 - coatFresnel * clearCoatMask) + coatColor) * occlusion;
+    return color * (1.0 - coatFresnel * clearCoatMask) + coatColor * occlusion;
 #else
-    return color * occlusion;
+    return color;
 #endif
 }
 
