@@ -83,6 +83,19 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>Builds so far (tests: a rebuild happened).</summary>
         public static int BuildCount => s_BuildCount;
 
+        /// <summary>
+        /// Triangles of meshes new to the acceleration structure (their bottom-level structures are built) per rebuild: the
+        /// rest join in the following rebuilds. The quarry's first build (184 VGeo proxies, 4.7 M triangles, 9334 instances)
+        /// in one frame, then PURR GI's first rays, hung the GPU of players (DEVICE_HUNG) and of the editor.
+        /// </summary>
+        public static int newTrianglesPerBuild = 1000000;
+
+        /// <summary>The last build left meshes out (newTrianglesPerBuild): further builds follow until every mesh is in.</summary>
+        public static bool WarmingUp { get; private set; }
+
+        // meshes that were in a built acceleration structure (their bottom-level structures exist)
+        static readonly HashSet<Mesh> s_WarmMeshes = new HashSet<Mesh>();
+
         public static void Register(IGeometryProvider provider)
         {
             if (provider != null && !s_Providers.Contains(provider))
@@ -319,6 +332,7 @@ namespace UnityEngine.Rendering.Universal
                 b?.Release();
             s_Vertices = s_Indices = s_Geometries = s_Instances = s_Materials = null;
             s_HasInstances = false;
+            s_WarmMeshes.Clear();
             if (s_Albedo != null)
             {
                 s_Albedo.Release();
@@ -371,9 +385,28 @@ namespace UnityEngine.Rendering.Universal
             }
             var instanceTable = new List<uint>();
             s_BuiltMeshes.Clear();
+            s_WarmMeshes.RemoveWhere(m => m == null);
+            var newMeshes = new HashSet<Mesh>();
+            long newTriangles = 0;
+            bool deferred = false;
             foreach (var g in builder.m_Groups)
             {
                 var geo = builder.m_Geometries[g.geometry];
+                // a mesh new to the structure: its bottom-level build counts against this build's budget (at least one
+                // mesh per build, whatever its size)
+                if (!s_WarmMeshes.Contains(geo.mesh) && !newMeshes.Contains(geo.mesh))
+                {
+                    long meshTriangles = 0;
+                    for (int s = 0; s < geo.mesh.subMeshCount; ++s)
+                        meshTriangles += geo.mesh.GetIndexCount(s) / 3;
+                    if (newTriangles > 0 && newTriangles + meshTriangles > newTrianglesPerBuild)
+                    {
+                        deferred = true;
+                        continue;
+                    }
+                    newTriangles += meshTriangles;
+                    newMeshes.Add(geo.mesh);
+                }
                 bool opaque = (geo.flags & GeometryFlags.AlphaTest) == 0;
                 var config = new RayTracingMeshInstanceConfig
                 {
@@ -438,6 +471,11 @@ namespace UnityEngine.Rendering.Universal
             Stats = (instanceTable.Count, builder.m_Geometries.Count, builder.m_Materials.Count / k_MaterialStride, builder.m_Textures.Count, tris, builder.m_VertexCount);
             s_BuildCount++;
             LastBuildMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            s_WarmMeshes.UnionWith(newMeshes);
+            // meshes left out: the next Prepare builds again (the deferred ones join while the others are warm)
+            WarmingUp = deferred;
+            if (deferred)
+                s_BuiltVersions.Clear();
         }
 
         static void Upload(ref GraphicsBuffer buffer, Array data, int count, int stride, string name)
