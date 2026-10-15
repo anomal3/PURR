@@ -1307,19 +1307,23 @@ namespace VGeo
             uint flags = 0;
             var cam = v.camera;
             var viewProj = Matrix4x4.identity;
-            float width = 1f, height = 1f;
+            float width = 1f, height = 1f, eyeRadius = 0f;
             if (m_Settings.triangleCulling && (v.flags & k_ViewFlagShadow) == 0 && cam != null)
             {
                 flags = 1u; // TRI_CULL_ON
                 width = Mathf.Max(1, cam.pixelWidth);
                 height = Mathf.Max(1, cam.pixelHeight);
-                if (m_Settings.smallTriangleCulling && !cam.orthographic && !SamplesOffCentre(cam))
+                // XR (M-C): one culling view for both eyes (single-pass / multiview) around the centre eye - the back-face
+                // test holds within half the eye separation; the small-triangle test needs each eye's projection: off
+                if (cam.stereoEnabled)
+                    eyeRadius = Mathf.Max(0.5f * cam.stereoSeparation, 0.04f);
+                else if (m_Settings.smallTriangleCulling && !cam.orthographic && !SamplesOffCentre(cam))
                 {
                     flags |= 2u; // TRI_CULL_SMALL
                     viewProj = cam.projectionMatrix * cam.worldToCameraMatrix;
                 }
             }
-            cmd.SetComputeVectorParam(m_Cull, Ids.TriParams, new Vector4(flags, width, height, 0f));
+            cmd.SetComputeVectorParam(m_Cull, Ids.TriParams, new Vector4(flags, width, height, eyeRadius));
             cmd.SetComputeMatrixParam(m_Cull, Ids.TriViewProj, viewProj);
         }
 

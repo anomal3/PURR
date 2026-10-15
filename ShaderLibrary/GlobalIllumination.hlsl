@@ -589,11 +589,15 @@ half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float cl
     // pre-exposed (PurrExposure.hlsl)
     float3 indirectDiffuse = bakedGI;
     float3 indirectSpecular = GlossyEnvironmentReflection(reflectVector, positionWS, brdfData.perceptualRoughness, 1.0h, normalizedScreenSpaceUV);
+    // PURR GI and PURR Reflections need ray tracing: not on mobile (Quest, Android, iOS), where their code alone - the probe
+    // lookup's unrolled loops - took the registers of every lit fragment (Quest 2: a lit ground plane 10.6 ms vs Simple Lit 3.1)
+#if !defined(SHADER_API_MOBILE)
 #if !defined(LIGHTMAP_ON) && !defined(DYNAMICLIGHTMAP_ON)
     PurrGIApply(positionWS, normalWS, viewDirectionWS, brdfData.perceptualRoughness, indirectDiffuse, indirectSpecular);
 #endif
     // PURR: PURR Reflections' traced reflection of this pixel over the probes' (smooth surfaces)
     PurrReflectionsApply(normalizedScreenSpaceUV, positionWS, indirectSpecular);
+#endif
     indirectDiffuse *= PurrExposure();
     indirectSpecular *= PurrExposure() * horizonOcclusion;
 

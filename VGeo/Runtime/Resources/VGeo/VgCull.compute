@@ -109,7 +109,8 @@ cbuffer VgViewConstants
     // PHRR P1 hybrid direct raster: x projected area per triangle (px^2, bounding circle) above which a cluster of a
     // VG_BIN_DIRECT bin is expanded instead of rasterised into the visibility buffer, y: 1 = on for this view
     float4 _DirectParams;
-    // per-triangle culling of the expansion (camera views): x flags (TRI_CULL_*), yz viewport size in pixels
+    // per-triangle culling of the expansion (camera views): x flags (TRI_CULL_*), yz viewport size in pixels, w eye radius
+    // (stereo: half the eye separation, the back-face test holds for both eyes)
     float4 _TriParams;
     float4x4 _TriViewProj;    // world -> clip of the view's camera (small-triangle test)
 };
@@ -979,7 +980,10 @@ bool TriangleVisible(float3 p0, float3 p1, float3 p2, bool backFaces, uint triFl
         if (dot(pl.xyz, p0) + pl.w < 0.0 && dot(pl.xyz, p1) + pl.w < 0.0 && dot(pl.xyz, p2) + pl.w < 0.0)
             return false;
     }
-    if (backFaces && dot(cross(p1 - p0, p2 - p0), ViewPosLodA().xyz - p0) < 0.0)
+    // stereo (M-C): the view position is the centre eye; a triangle counts as back-facing only when it faces away from
+    // every point within the eye radius (_TriParams.w, half the eye separation) around it - both eyes included
+    float3 n = cross(p1 - p0, p2 - p0);
+    if (backFaces && dot(n, ViewPosLodA().xyz - p0) < -length(n) * _TriParams.w)
         return false;
     if ((triFlags & TRI_CULL_SMALL) != 0)
     {

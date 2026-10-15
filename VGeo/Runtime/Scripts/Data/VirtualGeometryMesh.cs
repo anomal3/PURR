@@ -115,7 +115,13 @@ namespace VGeo
                 return EditorPageFileResolver(this);
 #endif
             string path = Path.Combine(Application.streamingAssetsPath, "VGeo", m_Report.contentHash + PageFileExtension);
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Android: StreamingAssets stay inside the APK (jar:file://...!/assets), where File.Exists sees nothing;
+            // Unity's AsyncReadManager reads them there (a missing file fails the read: VgWorld.Streaming logs it)
+            return path;
+#else
             return File.Exists(path) ? path : null;
+#endif
         }
 
         byte[] LoadFullBlob()

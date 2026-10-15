@@ -28,8 +28,9 @@
 // surfaces (PURR's screen-space resolve holds the opaque depth only) and cameras without the resolve (reflection probes). The
 // provider's casters are not in the cascades (VGeo draws them into its clipmap): a café's glasses and a reflection probe's
 // room were lit by the sun through the roof. The lookup's globals stay from the last camera that ran the provider (world-space
-// pages); off (_VGeoSunParams.x = 0) without it.
-#if defined(MAIN_LIGHT_CALCULATE_SHADOWS) && !(defined(_MAIN_LIGHT_SHADOWS_SCREEN) && !defined(_SURFACE_TYPE_TRANSPARENT)) && (SHADER_TARGET >= 45)
+// pages); off (_VGeoSunParams.x = 0) without it. Not on mobile (Quest, Android, iOS): no clipmap there, and the lookup's
+// registers cost every lit fragment on tiled GPUs even when it is off.
+#if defined(MAIN_LIGHT_CALCULATE_SHADOWS) && !(defined(_MAIN_LIGHT_SHADOWS_SCREEN) && !defined(_SURFACE_TYPE_TRANSPARENT)) && (SHADER_TARGET >= 45) && !defined(SHADER_API_MOBILE)
     #define PURR_SUN_PROVIDER_IN_LIGHTING
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrSunShadow.hlsl"
 #endif

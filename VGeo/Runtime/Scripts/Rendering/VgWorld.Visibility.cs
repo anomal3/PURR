@@ -345,12 +345,16 @@ namespace VGeo
         bool DrawsDirect(int bin, Material source) => DrawsDirect(source) && !(bin < m_BinLightmapped.Count && m_BinLightmapped[bin]);
 
         VgDirectRaster m_DirectRaster = (VgDirectRaster)(-1);
+        int m_PulledSetting = -1;
 
+        // settings that decide how bins draw: changed at runtime (tests, benchmarks), every live bin is refreshed
         void CheckDirectSettings()
         {
-            if (m_Settings.directRaster == m_DirectRaster)
+            int pulled = m_Settings.pulledMaterials ? 1 : 0;
+            if (m_Settings.directRaster == m_DirectRaster && pulled == m_PulledSetting)
                 return;
             m_DirectRaster = m_Settings.directRaster;
+            m_PulledSetting = pulled;
             for (int b = 0; b < m_BinMaterials.Count; ++b)
                 if (m_BinRefCount[b] > 0)
                     RefreshBin(b);
