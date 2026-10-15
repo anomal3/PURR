@@ -49,6 +49,60 @@ namespace VGeo
         VisibleSurfaces = 2,
     }
 
+    /// <summary>Which feature set the settings run with (VirtualGeometrySettings.platformProfile).</summary>
+    public enum VgPlatformProfile
+    {
+        /// <summary>Mobile on Android / iOS / visionOS players (and in the editor while one of them is the build target), desktop elsewhere.</summary>
+        Auto = 0,
+        /// <summary>The settings as they are.</summary>
+        Desktop = 1,
+        /// <summary>The mobile profile everywhere (testing it in the editor or on desktop GPUs).</summary>
+        Mobile = 2,
+    }
+
+    /// <summary>
+    /// The mobile profile (Quest, Android, iOS): what replaces the desktop values there. The desktop-only features (the
+    /// visibility buffer and what builds on it, the software raster, virtual shadow maps, the sun clipmap, the terrain
+    /// virtual texture) are always off in it - cameras draw VG through the materials' own passes (pulled vertices or the
+    /// expansion), which tiled mobile GPUs and XR handle like any mesh.
+    /// </summary>
+    [System.Serializable]
+    public sealed class VgMobileSettings
+    {
+        [Tooltip("Maximum projected simplification error in pixels (mobile).")]
+        [Range(0.25f, 16f)] public float pixelError = 2f;
+        [Tooltip("Maximum projected simplification error in shadow-map texels (mobile).")]
+        [Range(0.25f, 32f)] public float shadowTexelError = 3f;
+        [Tooltip("Shadow map resolution assumed for shadow LOD selection (mobile).")]
+        public int shadowResolution = 1024;
+        [Tooltip("Grass density LOD start (m, mobile; 0 = off).")]
+        public float densityLodStart = 12f;
+        [Tooltip("Small-triangle culling (mobile: no TAA there; off automatically with MSAA).")]
+        public bool smallTriangleCulling = true;
+        [Tooltip("Shadow receiver culling (mobile): its compute work per split against the casters it saves.")]
+        public VgShadowReceiverCulling shadowReceiverCulling = VgShadowReceiverCulling.VisibleSurfaces;
+        [Tooltip("GPU page pool budget in MB (mobile).")]
+        [Range(16, 2000)] public int streamingPoolMB = 192;
+        [Tooltip("Upload budget per frame in MB (mobile).")]
+        [Range(0.5f, 64f)] public float streamingUploadMBPerFrame = 4f;
+        [Tooltip("Page loads in flight (mobile).")]
+        [Range(4, 256)] public int streamingLoadsInFlight = 16;
+        [Tooltip("Vertices in the per-frame expansion arena (mobile, 48 bytes each).")]
+        public int arenaVertexCapacity = 1 << 20;
+        [Tooltip("Indices in the per-frame expansion arena (mobile, 4 bytes each).")]
+        public int arenaIndexCapacity = 6 << 20;
+        [Tooltip("Visible clusters per view (mobile).")]
+        public int visibleClusterCapacity = 1 << 16;
+        [Tooltip("BVH node work items per view (mobile).")]
+        public int nodeQueueCapacity = 1 << 18;
+        [Tooltip("Group work items per view (mobile).")]
+        public int groupItemCapacity = 1 << 17;
+        [Tooltip("Visible shadow clusters per frame over all shadow splits (mobile).")]
+        public int shadowRecordCapacity = 1 << 18;
+        [Tooltip("Views (cameras, cascades, faces) per rendered frame (mobile).")]
+        public int maxViewsPerFrame = 16;
+    }
+
     /// <summary>
     /// Project-wide virtual geometry settings. Put an asset named "VirtualGeometrySettings" in a
     /// Resources folder to override the defaults (Assets/Create/VGeo/Settings).
@@ -57,6 +111,12 @@ namespace VGeo
     [Icon(VgIcons.Settings)]
     public sealed class VirtualGeometrySettings : ScriptableObject
     {
+        [Header("Platform")]
+        [Tooltip("Auto: the mobile profile below on Android / iOS / visionOS (Quest included; in the editor while one of them is the build target), these settings elsewhere. Desktop / Mobile: that one everywhere.")]
+        public VgPlatformProfile platformProfile = VgPlatformProfile.Auto;
+        [Tooltip("What the mobile profile uses instead of the values below; the desktop-only features are off in it.")]
+        public VgMobileSettings mobile = new VgMobileSettings();
+
         [Header("Quality")]
         [Tooltip("Maximum projected simplification error in pixels for camera views.")]
         [Range(0.25f, 16f)] public float pixelError = 1f;
@@ -96,6 +156,12 @@ namespace VGeo
         public int shadowResolution = 2048;
         [Tooltip("Rendering layer mask of every virtual geometry draw (renderer features and passes that filter renderers by rendering layer, light layers). All layers by default; URP projects usually want their renderers' default (1).")]
         public uint renderingLayerMask = 0xFFFFFFFFu;
+
+        [Header("Triangle culling (M-B)")]
+        [Tooltip("Camera views write only the triangles of their expanded / pulled clusters that face the camera and lie in its frustum (per-triangle test in the expansion, compacted per material; Unity's com.unity.virtualmesh does the same). Fewer triangles reach the rasteriser - tiled mobile GPUs bin every one. Single-sided materials lose their back faces; vertex-animated materials (wind, vertex graphs) are never culled per triangle.")]
+        public bool triangleCulling = true;
+        [Tooltip("With triangle culling: also drop triangles that cover no pixel centre (they produce no fragment). Off automatically with MSAA or URP's TAA on the camera (their samples lie off the pixel centres); leave it off with other jittered anti-aliasing.")]
+        public bool smallTriangleCulling = false;
 
         [Header("Visibility buffer (M3)")]
         [Tooltip("Main cameras rasterise VG into a visibility buffer and shade it with a per-material resolve inside the pipeline's own passes (HDRP: deferred GBuffer; URP: GBuffer in deferred renderers, the opaque pass in forward / Forward+ renderers, plus URP's depth prepasses). Off = every view uses vertex expansion.")]
@@ -231,24 +297,100 @@ namespace VGeo
         [Tooltip("Debug: run the GPU pipeline only up to a stage. 0 = everything, 1 = instance cull, 2 = + BVH traversal, 3 = + cluster cull, 4 = + expansion (no draws).")]
         [Range(0, 4)] public int debugStopAfterStage;
 
-        static VirtualGeometrySettings s_Active;
+        static VirtualGeometrySettings s_Active, s_Source;
 
+        /// <summary>
+        /// The settings the world runs with: the project's asset, or - with the mobile profile - a runtime copy of it with
+        /// the profile applied (edits of the asset reach the copy, see OnValidate).
+        /// </summary>
         public static VirtualGeometrySettings Active
         {
             get
             {
                 if (s_Active == null)
                 {
-                    s_Active = Resources.Load<VirtualGeometrySettings>("VirtualGeometrySettings");
-                    if (s_Active == null)
+                    s_Source = Resources.Load<VirtualGeometrySettings>("VirtualGeometrySettings");
+                    if (s_Source == null)
                     {
-                        s_Active = CreateInstance<VirtualGeometrySettings>();
+                        s_Source = CreateInstance<VirtualGeometrySettings>();
+                        s_Source.hideFlags = HideFlags.HideAndDontSave;
+                    }
+                    s_Active = s_Source;
+                    if (s_Source.UsesMobileProfile)
+                    {
+                        s_Active = Instantiate(s_Source);
+                        s_Active.name = s_Source.name + " (mobile)";
                         s_Active.hideFlags = HideFlags.HideAndDontSave;
+                        s_Active.ApplyMobileProfile();
                     }
                 }
                 return s_Active;
             }
-            set => s_Active = value;
+            set => s_Active = s_Source = value;
+        }
+
+        /// <summary>The mobile profile was applied to these settings (they are the runtime copy).</summary>
+        public bool MobileProfileApplied { get; private set; }
+
+        /// <summary>The platform runs the mobile profile (Auto: Android / iOS / visionOS; in the editor their build targets).</summary>
+        public static bool IsMobilePlatform
+        {
+            get
+            {
+#if UNITY_EDITOR
+                var target = UnityEditor.EditorUserBuildSettings.activeBuildTarget;
+                return target == UnityEditor.BuildTarget.Android || target == UnityEditor.BuildTarget.iOS || target == UnityEditor.BuildTarget.VisionOS;
+#else
+                return Application.isMobilePlatform || Application.platform == RuntimePlatform.VisionOS;
+#endif
+            }
+        }
+
+        /// <summary>These settings resolve to the mobile profile on this platform.</summary>
+        public bool UsesMobileProfile => platformProfile == VgPlatformProfile.Mobile || (platformProfile == VgPlatformProfile.Auto && IsMobilePlatform);
+
+        void ApplyMobileProfile()
+        {
+            var m = mobile ?? new VgMobileSettings();
+            // desktop-only features: the visibility buffer (and the raster modes, occlusion lists and direct raster that
+            // belong to it), the software raster (64-bit atomics), cached shadow pages, the terrain virtual texture
+            visibilityBuffer = false;
+            softwareRaster = false;
+            programmableRaster = false;
+            barycentricRaster = false;
+            rasterMotionVectors = false;
+            virtualShadowMaps = false;
+            sunShadowClipmap = VgSunClipmapMode.Off;
+            pageAlphaMasks = false;
+            terrainVirtualTexture = false;
+            pixelError = m.pixelError;
+            shadowTexelError = m.shadowTexelError;
+            shadowResolution = m.shadowResolution;
+            densityLodStart = m.densityLodStart;
+            smallTriangleCulling = m.smallTriangleCulling;
+            shadowReceiverCulling = m.shadowReceiverCulling;
+            streamingPoolMB = m.streamingPoolMB;
+            streamingUploadMBPerFrame = m.streamingUploadMBPerFrame;
+            streamingLoadsInFlight = m.streamingLoadsInFlight;
+            arenaVertexCapacity = m.arenaVertexCapacity;
+            arenaIndexCapacity = m.arenaIndexCapacity;
+            visibleClusterCapacity = m.visibleClusterCapacity;
+            nodeQueueCapacity = m.nodeQueueCapacity;
+            groupItemCapacity = m.groupItemCapacity;
+            shadowRecordCapacity = m.shadowRecordCapacity;
+            maxViewsPerFrame = m.maxViewsPerFrame;
+            MobileProfileApplied = true;
+        }
+
+        void OnValidate()
+        {
+            // the asset edited while the world runs a mobile copy of it: the copy follows (the world keeps its reference)
+            if (this != s_Source || s_Active == null || s_Active == this)
+                return;
+            JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(this), s_Active);
+            s_Active.MobileProfileApplied = false;
+            if (UsesMobileProfile)
+                s_Active.ApplyMobileProfile();
         }
     }
 }

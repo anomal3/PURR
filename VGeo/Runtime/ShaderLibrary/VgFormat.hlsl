@@ -478,6 +478,7 @@ float3 VgTransformNormal(VgInstanceGpu inst, float3 n)
 #define VG_BIN_RASTER_MOTION 64u // M11: that pass also writes the motion of its moved vertices (_VgMotionBuffer)
 #define VG_BIN_PAGE_ALPHA 128u  // PHRR P2: alpha-tested; views of cached shadow pages rasterise it with an alpha mask (VG_BinAlpha)
 #define VG_BIN_DIRECT 256u      // PHRR P1: a resolve bin whose large-triangle clusters visibility-buffer cameras expand (hybrid direct raster)
+#define VG_BIN_VERTEX_ANIMATED 512u // its material moves vertices (vertex graph, SpeedTree wind): no per-triangle culling of the rest pose
 
 uint VgPackVisibility(uint visibleIndex, uint triIndex)
 {

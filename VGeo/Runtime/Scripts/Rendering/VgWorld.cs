@@ -171,7 +171,7 @@ namespace VGeo
         GraphicsBuffer m_BinTriangles, m_BinCursor, m_DrawArgs, m_Stats;
 
         ComputeShader m_Cull;
-        int k_ResetFrame, k_ResetView, k_CullInstances, k_PrepareNodes, k_TraverseNodes, k_PrepareClusters, k_CullClusters, k_AllocateBins, k_PrepareExpand, k_Expand, k_PrepareRaster,
+        int k_ResetFrame, k_ResetView, k_CullInstances, k_PrepareNodes, k_TraverseNodes, k_PrepareClusters, k_CullClusters, k_AllocateBins, k_PrepareExpand, k_Expand, k_FinishExpand, k_PrepareRaster,
             k_BeginPhase2, k_CullDeferredInstances, k_SeedDeferredNodes, k_CullDeferredClusters, k_FinishPhase2;
         readonly CommandBuffer m_Cmd = new CommandBuffer { name = "VGeo" };
         readonly VirtualGeometrySettings m_Settings;
@@ -271,6 +271,8 @@ namespace VGeo
             public static readonly int OccScreen = Shader.PropertyToID("_OccScreen");
             public static readonly int OccConfig = Shader.PropertyToID("_OccConfig");
             public static readonly int OccHzb = Shader.PropertyToID("_OccHzb");
+            public static readonly int TriParams = Shader.PropertyToID("_TriParams");       // M-B
+            public static readonly int TriViewProj = Shader.PropertyToID("_TriViewProj");   // M-B
         }
 
         const int k_CounterCount = 40;
@@ -310,6 +312,7 @@ namespace VGeo
             k_AllocateBins = RequireKernel(m_Cull, "AllocateBins");
             k_PrepareExpand = RequireKernel(m_Cull, "PrepareExpand");
             k_Expand = RequireKernel(m_Cull, "Expand");
+            k_FinishExpand = RequireKernel(m_Cull, "FinishExpand");
             k_PrepareRaster = RequireKernel(m_Cull, "PrepareRaster");
             k_BeginPhase2 = RequireKernel(m_Cull, "BeginPhase2");
             k_CullDeferredInstances = RequireKernel(m_Cull, "CullDeferredInstances");
@@ -1295,6 +1298,49 @@ namespace VGeo
             cmd.SetComputeIntParams(m_Cull, Ids.ViewConfig, v.visRegion * m_VisibleCapacity, (int)rasterBins, slot * k_RasterArgsStride, m_ShadowRecords.count);
             SetSoftwareConstants(cmd, v);
             SetStreamingConstants(cmd);
+            SetTriangleCullConstants(cmd, v);
+        }
+
+        // M-B per-triangle culling of a camera view's expansion (shadow splits: off)
+        void SetTriangleCullConstants(CommandBuffer cmd, in SubView v)
+        {
+            uint flags = 0;
+            var cam = v.camera;
+            var viewProj = Matrix4x4.identity;
+            float width = 1f, height = 1f;
+            if (m_Settings.triangleCulling && (v.flags & k_ViewFlagShadow) == 0 && cam != null)
+            {
+                flags = 1u; // TRI_CULL_ON
+                width = Mathf.Max(1, cam.pixelWidth);
+                height = Mathf.Max(1, cam.pixelHeight);
+                if (m_Settings.smallTriangleCulling && !cam.orthographic && !SamplesOffCentre(cam))
+                {
+                    flags |= 2u; // TRI_CULL_SMALL
+                    viewProj = cam.projectionMatrix * cam.worldToCameraMatrix;
+                }
+            }
+            cmd.SetComputeVectorParam(m_Cull, Ids.TriParams, new Vector4(flags, width, height, 0f));
+            cmd.SetComputeMatrixParam(m_Cull, Ids.TriViewProj, viewProj);
+        }
+
+        // MSAA samples and TAA's jittered ones lie off the pixel centres: the small-triangle test would drop triangles that
+        // cover samples (thin horizontal slivers vanished in the Bistro with URP's TAA on the camera)
+        static bool SamplesOffCentre(Camera cam)
+        {
+#if VGEO_URP
+            if (cam.TryGetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>(out var data) &&
+                data.antialiasing == UnityEngine.Rendering.Universal.AntialiasingMode.TemporalAntiAliasing)
+                return true;
+#endif
+            if (cam.targetTexture != null)
+                return cam.targetTexture.antiAliasing > 1;
+            if (!cam.allowMSAA)
+                return false;
+#if VGEO_URP
+            if (GraphicsSettings.currentRenderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset urp)
+                return urp.msaaSampleCount > 1;
+#endif
+            return QualitySettings.antiAliasing > 1;
         }
 
         void DispatchTraversal(CommandBuffer cmd, int slot, int debugMode)
@@ -1326,7 +1372,7 @@ namespace VGeo
             else
                 SetOcclusionConstants(cmd, v, v.occPhase1 ? 1 : 0, v.occHistory);
 
-            foreach (int k in new[] { k_ResetView, k_CullInstances, k_PrepareNodes, k_TraverseNodes, k_PrepareClusters, k_CullClusters, k_AllocateBins, k_PrepareExpand, k_Expand, k_PrepareRaster, k_PrepareShadowRaster, k_CompactShadow })
+            foreach (int k in new[] { k_ResetView, k_CullInstances, k_PrepareNodes, k_TraverseNodes, k_PrepareClusters, k_CullClusters, k_AllocateBins, k_PrepareExpand, k_Expand, k_FinishExpand, k_PrepareRaster, k_PrepareShadowRaster, k_CompactShadow })
                 BindAll(cmd, k);
 
             int stop = s.debugStopAfterStage;
@@ -1361,6 +1407,7 @@ namespace VGeo
             {
                 cmd.DispatchCompute(m_Cull, k_PrepareExpand, 1, 1, 1);
                 cmd.DispatchCompute(m_Cull, k_Expand, m_Counters, k_DispatchExpandOffset);
+                cmd.DispatchCompute(m_Cull, k_FinishExpand, (m_BinCapacity + 63) / 64, 1, 1); // M-B: draw counts of the culled ranges
             }
             if (stages) cmd.EndSample(CullExpandSampler);
             if (v.visRegion > 0)

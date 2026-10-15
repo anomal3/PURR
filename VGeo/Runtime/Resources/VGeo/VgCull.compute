@@ -9,7 +9,9 @@
 //   VG.CullClusters     LOD rule + frustum + backface cone (+ occlusion) per cluster, bins visible clusters
 //   VG.AllocateBins     per-bin index ranges in the frame arena + indexed indirect draw args
 //   VG.PrepareExpand    indirect args for expansion
-//   VG.Expand           decodes visible clusters into the arena vertex/index buffers
+//   VG.Expand           decodes visible clusters into the arena vertex/index buffers (M-B: camera views write only
+//                       the triangles that pass the per-triangle frustum / back-face / small-triangle tests)
+//   VG.FinishExpand     M-B: draw args of the bins = the indices Expand wrote
 //   VG.PrepareRaster    visibility-buffer views: procedural args of the phase-1 raster draws (M3)
 //
 // Visibility-buffer camera views (M3) keep clusters of resolve-capable bins out of the expansion:
@@ -58,6 +60,7 @@
 #pragma kernel AllocateBins
 #pragma kernel PrepareExpand
 #pragma kernel Expand
+#pragma kernel FinishExpand
 #pragma kernel ResetFrame
 #pragma kernel PrepareRaster
 #pragma kernel BeginPhase2
@@ -106,7 +109,13 @@ cbuffer VgViewConstants
     // PHRR P1 hybrid direct raster: x projected area per triangle (px^2, bounding circle) above which a cluster of a
     // VG_BIN_DIRECT bin is expanded instead of rasterised into the visibility buffer, y: 1 = on for this view
     float4 _DirectParams;
+    // per-triangle culling of the expansion (camera views): x flags (TRI_CULL_*), yz viewport size in pixels
+    float4 _TriParams;
+    float4x4 _TriViewProj;    // world -> clip of the view's camera (small-triangle test)
 };
+
+#define TRI_CULL_ON 1u        // frustum planes + back faces (single-sided bins)
+#define TRI_CULL_SMALL 2u     // triangles that cover no pixel centre (no MSAA / TAA)
 
 #define DEBUG_NONE 0
 #define DEBUG_TRIANGLES 1
@@ -954,6 +963,44 @@ void PrepareExpand(uint3 id : SV_DispatchThreadID)
 
 groupshared uint gs_VertexBase;
 groupshared uint gs_IndexBase;
+groupshared float3 gs_TriPos[128];   // M-B: the cluster's vertices in world space (per-triangle culling)
+groupshared uint gs_TriMask[4];      // M-B: surviving triangles of the cluster (bit per triangle)
+
+// M-B per-triangle culling of the expansion (Unity's com.unity.virtualmesh does it per triangle too): a triangle outside
+// one frustum plane with all three corners, facing away from the camera (single-sided bins; Unity's front faces wind
+// clockwise on screen, their cross(p1 - p0, p2 - p0) points towards the viewer) or - without MSAA / TAA - covering no
+// pixel centre (its screen bounds hold none: GPUOpen GeometryFX) never produces a fragment: it is not written.
+bool TriangleVisible(float3 p0, float3 p1, float3 p2, bool backFaces, uint triFlags)
+{
+    uint count = (uint)ViewLodParams().w;
+    for (uint i = 0; i < count; ++i)
+    {
+        float4 pl = ViewPlane(i);
+        if (dot(pl.xyz, p0) + pl.w < 0.0 && dot(pl.xyz, p1) + pl.w < 0.0 && dot(pl.xyz, p2) + pl.w < 0.0)
+            return false;
+    }
+    if (backFaces && dot(cross(p1 - p0, p2 - p0), ViewPosLodA().xyz - p0) < 0.0)
+        return false;
+    if ((triFlags & TRI_CULL_SMALL) != 0)
+    {
+        float4 c0 = mul(_TriViewProj, float4(p0, 1.0));
+        float4 c1 = mul(_TriViewProj, float4(p1, 1.0));
+        float4 c2 = mul(_TriViewProj, float4(p2, 1.0));
+        // only triangles wholly in front of the camera (the others are clipped: their bounds are not their projection)
+        if (c0.w > 1e-4 && c1.w > 1e-4 && c2.w > 1e-4)
+        {
+            float2 s0 = (c0.xy / c0.w * 0.5 + 0.5) * _TriParams.yz;
+            float2 s1 = (c1.xy / c1.w * 0.5 + 0.5) * _TriParams.yz;
+            float2 s2 = (c2.xy / c2.w * 0.5 + 0.5) * _TriParams.yz;
+            float2 mn = min(s0, min(s1, s2));
+            float2 mx = max(s0, max(s1, s2));
+            // pixel centres k + 0.5 inside [mn, mx] on each axis
+            if (any(floor(mx - 0.5) < ceil(mn - 0.5)))
+                return false;
+        }
+    }
+    return true;
+}
 
 
 void StoreVertex(uint address, float3 position, float3 normal, float4 tangent, float2 uv0, float2 uv1, uint color)
@@ -1001,9 +1048,14 @@ void Expand(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
     // M10: bins with a generated VG variant of their material pull their vertices in the material's
     // own passes (VgPulled.hlsl): the indices are (frame record << 7 | vertex), no arena vertices
     bool pulled = (binFlags & VG_BIN_PULLED) != 0 && _Iteration.z == DEBUG_NONE && !programmable; // debug views colour the expansion
+    // M-B: per-triangle culling in camera views (not shadow splits, batches, debug views or vertex-animated materials);
+    // uniform per group like `active`
+    uint triFlags = (uint)_TriParams.x;
+    bool triCull = active && (triFlags & TRI_CULL_ON) != 0 && !Batched() && ((uint)ViewLodParams().z & VIEW_FLAG_SHADOW) == 0 &&
+                   (binFlags & (VG_BIN_VERTEX_ANIMATED | VG_BIN_PROGRAMMABLE)) == 0 && _Iteration.z == DEBUG_NONE;
     if (gi == 0)
     {
-        uint vb = 0xFFFFFFFFu, ib = 0xFFFFFFFFu;
+        uint vb = 0xFFFFFFFFu;
         if (active && VG_BinCursor[BinSlot(vis.w)] != 0xFFFFFFFFu)
         {
             if (programmable)
@@ -1026,10 +1078,37 @@ void Expand(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
                 SetOverflow(8);
                 vb = 0xFFFFFFFFu;
             }
-            // the index range is always consumed so the bin's draw stays consistent
-            InterlockedAdd(VG_BinCursor[BinSlot(vis.w)], c.triangleCount * 3, ib);
         }
         gs_VertexBase = vb;
+        for (uint w = 0; w < 4; ++w)
+            gs_TriMask[w] = 0;
+    }
+    if (triCull && gi < c.vertexCount)
+        gs_TriPos[gi] = VgTransformPoint(inst, VgDecodePosition(VG_PagePool, c, gi, mesh));
+    GroupMemoryBarrierWithGroupSync();
+
+    uint3 t = uint3(0, 0, 0);
+    bool visible = false;
+    if (gi < c.triangleCount)
+    {
+        t = VgDecodeTriangle(VG_PagePool, c, gi);
+        // mirrored instance: vertices are baked in world space, so restore front-facing winding
+        if (inst.flags & VG_INSTANCE_MIRRORED)
+            t = t.xzy;
+        visible = !triCull || TriangleVisible(gs_TriPos[t.x], gs_TriPos[t.y], gs_TriPos[t.z], (binFlags & VG_BIN_DOUBLE_SIDED) == 0, triFlags);
+        if (visible)
+            InterlockedOr(gs_TriMask[gi >> 5], 1u << (gi & 31u));
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (gi == 0)
+    {
+        // the bin's index range grows by the surviving triangles only (FinishExpand sets the draw's count; without
+        // culling every triangle survives and the range is the one AllocateBins sized)
+        uint survivors = countbits(gs_TriMask[0]) + countbits(gs_TriMask[1]) + countbits(gs_TriMask[2]) + countbits(gs_TriMask[3]);
+        uint ib = 0xFFFFFFFFu;
+        if (active && VG_BinCursor[BinSlot(vis.w)] != 0xFFFFFFFFu)
+            InterlockedAdd(VG_BinCursor[BinSlot(vis.w)], survivors * 3, ib);
         gs_IndexBase = ib;
     }
     GroupMemoryBarrierWithGroupSync();
@@ -1040,12 +1119,13 @@ void Expand(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         return;
     bool haveVertices = vb != 0xFFFFFFFFu;
 
-    if (gi < c.triangleCount)
+    if (visible)
     {
-        uint3 t = VgDecodeTriangle(VG_PagePool, c, gi);
-        // mirrored instance: vertices are baked in world space, so restore front-facing winding
-        if (inst.flags & VG_INSTANCE_MIRRORED)
-            t = t.xzy;
+        // the triangle's slot among the survivors, in cluster order (the post-transform cache keeps its locality)
+        uint word = gi >> 5;
+        uint local = countbits(gs_TriMask[word] & ((1u << (gi & 31u)) - 1u));
+        for (uint k = 0; k < word; ++k)
+            local += countbits(gs_TriMask[k]);
         // arena full: emit degenerate triangles so the draw's index range stays valid
         uint3 index = pulled ? (vb << 7) + t : t + vb;
         if (programmable)
@@ -1053,9 +1133,9 @@ void Expand(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
             // (VG_Visible record << 7 | vertex): shared vertices hit the post-transform cache; the
             // triangle's visibility ID is looked up by arena triangle (SV_PrimitiveID, VgVisRaster.hlsl)
             index = (recordIndex << 7) + t;
-            VG_TriangleIds[(ib / 3) + gi] = VgPackVisibility(recordIndex, gi);
+            VG_TriangleIds[(ib / 3) + local] = VgPackVisibility(recordIndex, gi);
         }
-        VG_ArenaIndices.Store3((ib + gi * 3) * 4, haveVertices ? index : uint3(0, 0, 0));
+        VG_ArenaIndices.Store3((ib + local * 3) * 4, haveVertices ? index : uint3(0, 0, 0));
     }
 
     if (haveVertices && !pulled && !programmable && gi < c.vertexCount)
@@ -1067,6 +1147,23 @@ void Expand(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         uint color = _Iteration.z != DEBUG_NONE ? DebugId(_Iteration.z, vis, c, mesh) : v.color;
         StoreVertex((vb + gi) * 48, p, n, t, v.uv0, v.uv1, color);
     }
+}
+
+// M-B: the view's draws cover the indices Expand wrote (per-triangle culling leaves the bins' ranges short of what
+// AllocateBins reserved)
+[numthreads(64, 1, 1)]
+void FinishExpand(uint3 id : SV_DispatchThreadID)
+{
+    uint bin = id.x;
+    if (bin >= _Counts.y)
+        return;
+    uint cursor = VG_BinCursor[BinSlot(bin)];
+    if (cursor == 0xFFFFFFFFu)
+        return; // the arena was full: AllocateBins left the bin empty
+    uint a = (DrawArgsBase() + bin) * 5;
+    uint count = cursor - VG_DrawArgs[a + 2];
+    VG_DrawArgs[a + 0] = count;
+    VG_DrawArgs[a + 1] = count > 0 ? 1 : 0;
 }
 
 // Raster args per view slot (32 uints at _ViewConfig.z):

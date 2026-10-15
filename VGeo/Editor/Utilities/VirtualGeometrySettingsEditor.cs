@@ -97,6 +97,10 @@ namespace VGeo.Editor
 
         static void DrawChecks(VirtualGeometrySettings s)
         {
+            if (s.UsesMobileProfile)
+                EditorGUILayout.HelpBox($"Mobile profile active ({(s.platformProfile == VgPlatformProfile.Mobile ? "forced" : "build target " + EditorUserBuildSettings.activeBuildTarget)}): " +
+                                        "the Mobile values replace the matching fields below; the visibility buffer, software raster, virtual shadow maps, " +
+                                        "sun clipmap and terrain virtual texture are off. VG draws through the materials' own passes.", MessageType.Info);
             if (IsUrp)
             {
                 EditorGUILayout.HelpBox("URP (PURR): the visibility buffer resolves in URP's own passes, the sun clipmap is the main light's shadow " +

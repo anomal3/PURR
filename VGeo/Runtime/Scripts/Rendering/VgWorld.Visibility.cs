@@ -23,6 +23,7 @@ namespace VGeo
         const uint BinFlagResolve = 1u;      // VG_BIN_RESOLVE
         const uint BinFlagDoubleSided = 2u;  // VG_BIN_DOUBLE_SIDED
         const uint BinFlagDirect = 256u;     // VG_BIN_DIRECT (PHRR P1 hybrid direct raster)
+        const uint BinFlagVertexAnimated = 512u; // VG_BIN_VERTEX_ANIMATED (M-B: no per-triangle culling)
 
         /// <summary>GPU/CPU sampler around the visibility-buffer raster ("VG.RasterVisBuffer").</summary>
         public static readonly CustomSampler RasterSampler = CustomSampler.Create("VG.RasterVisBuffer", true);
@@ -424,6 +425,9 @@ namespace VGeo
                 if (m_BinRasterMaterials[bin].IsKeywordEnabled("VG_RASTER_MOTION"))
                     flags |= BinFlagRasterMotion; // and its motion vectors from the raster's motion
             }
+            // M-B: vertices moved by the material (vertex graph, SpeedTree wind) are not where the per-triangle test sees them
+            if (MovesVertices(source) || BinHasWind(bin))
+                flags |= BinFlagVertexAnimated;
             if (m_BinFlags[bin] != flags)
             {
                 m_BinFlags[bin] = flags;
