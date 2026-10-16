@@ -1026,6 +1026,8 @@ void Expand(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
 {
     // No early exit before the barrier: FXC requires the sync in uniform flow control and cannot
     // prove that values read from a UAV are uniform across the group.
+    if (_Iteration.w == 4)
+        return; // VgWorld.DebugExpandMode 4: dispatch cost only
     g_Split = gid.z;
     uint item = LinearGroup(gid);
     bool active = item < ExpandListSize();
@@ -1090,6 +1092,8 @@ void Expand(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
     if (triCull && gi < c.vertexCount)
         gs_TriPos[gi] = VgTransformPoint(inst, VgDecodePosition(VG_PagePool, c, gi, mesh));
     GroupMemoryBarrierWithGroupSync();
+    if (_Iteration.w == 5)
+        return; // VgWorld.DebugExpandMode 5: headers + culling positions only
 
     uint3 t = uint3(0, 0, 0);
     bool visible = false;
@@ -1104,6 +1108,8 @@ void Expand(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
             InterlockedOr(gs_TriMask[gi >> 5], 1u << (gi & 31u));
     }
     GroupMemoryBarrierWithGroupSync();
+    if (_Iteration.w == 6)
+        return; // VgWorld.DebugExpandMode 6: + triangle decode and culling
 
     if (gi == 0)
     {
@@ -1123,7 +1129,7 @@ void Expand(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         return;
     bool haveVertices = vb != 0xFFFFFFFFu;
 
-    if (visible)
+    if (visible && _Iteration.w < 3) // VgWorld.DebugExpandMode 3: no indices written either
     {
         // the triangle's slot among the survivors, in cluster order (the post-transform cache keeps its locality)
         uint word = gi >> 5;
@@ -1142,9 +1148,18 @@ void Expand(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         VG_ArenaIndices.Store3((ib + local * 3) * 4, haveVertices ? index : uint3(0, 0, 0));
     }
 
-    if (haveVertices && !pulled && !programmable && gi < c.vertexCount)
+    if (haveVertices && !pulled && !programmable && gi < c.vertexCount && _Iteration.w < 2) // w: VgWorld.DebugExpandMode
     {
-        VgVertex v = VgDecodeVertex(VG_PagePool, c, gi, mesh);
+        VgVertex v;
+        if (_Iteration.w == 1)
+        {
+            v = (VgVertex)0;
+            v.position = VgDecodePosition(VG_PagePool, c, gi, mesh);
+            v.normal = float3(0, 1, 0);
+            v.tangent = float4(1, 0, 0, 1);
+        }
+        else
+            v = VgDecodeVertex(VG_PagePool, c, gi, mesh);
         float3 p = VgTransformPoint(inst, v.position);
         float3 n = VgTransformNormal(inst, v.normal);
         float4 t = float4(normalize(VgTransformDirection(inst, v.tangent.xyz)), v.tangent.w * ((inst.flags & VG_INSTANCE_MIRRORED) ? -1.0 : 1.0));

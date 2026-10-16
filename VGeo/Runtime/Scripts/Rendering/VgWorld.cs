@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Unity.Collections;
@@ -1070,7 +1070,7 @@ namespace VGeo
                 var cam = Resources.InstanceIDToObject(ctx.viewID.GetInstanceID()) as Camera;
 #pragma warning restore 618
                 if (cam != null)
-                    height = Mathf.Max(1, cam.pixelHeight);
+                    height = LodPixelHeight(cam);
                 m_CullOwner = cam; // the camera's lights are culled right after it (same Cull call)
 
                 var lod = ctx.lodParameters;
@@ -1243,6 +1243,22 @@ namespace VGeo
             }
         }
 
+        /// <summary>Profiling of the expansion (VgCull.compute Expand, _Iteration.w): 0 normal, 1 positions only decoded
+        /// (other attributes constant), 2 no vertices written (indices only), 3 neither vertices nor indices written, 4 the
+        /// kernel returns at once. Images are wrong in 1-4.</summary>
+        public static int DebugExpandMode;
+
+        // Rows the LOD error is measured in: an XR camera renders each eye into the eye texture (Quest 2: 1584 rows), while its
+        // pixelHeight is the app window's (1920) - LOD was 21 % finer than the pixel error asked for (~45 % more triangles)
+        static float LodPixelHeight(Camera cam)
+        {
+#if ENABLE_VR && ENABLE_XR_MODULE
+            if (cam.stereoEnabled && UnityEngine.XR.XRSettings.eyeTextureHeight > 0)
+                return UnityEngine.XR.XRSettings.eyeTextureHeight;
+#endif
+            return Mathf.Max(1, cam.pixelHeight);
+        }
+
         // M11 density LOD constants (VgFormat.hlsl VgDensityLodScale)
         Vector4 DensityLodParams()
         {
@@ -1259,7 +1275,7 @@ namespace VGeo
             m_CameraCmd.SetGlobalVector(Ids.DensityLod, DensityLodParams());
             m_CameraCmd.SetGlobalVector(Ids.DensityLodOrigin, camera.transform.position);
             // M11 smooth LOD: the camera's LOD factor like its culling (VgAttributes.hlsl VgLodMorphCrossfade)
-            float lodB = camera.orthographic ? 0f : 1f / Mathf.Tan(camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * 0.5f * Mathf.Max(1, camera.pixelHeight) / m_Settings.pixelError;
+            float lodB = camera.orthographic ? 0f : 1f / Mathf.Tan(camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * 0.5f * LodPixelHeight(camera) / m_Settings.pixelError;
             var p = camera.transform.position;
             m_CameraCmd.SetGlobalVector(Ids.LodMorph, new Vector4(p.x, p.y, p.z, lodB > 0f ? 1f / lodB : 0f));
             float motion = Mathf.Max(0f, m_Settings.rasterMotionDistance);
@@ -1292,7 +1308,7 @@ namespace VGeo
             cmd.SetComputeIntParams(m_Cull, Ids.Batch, 0, 0, 0, 0); // single view
             cmd.SetComputeIntParams(m_Cull, Ids.Counts, m_InstanceHighWater, m_BinCapacity, slot * m_BinCapacity, m_NodeQueue0.count);
             cmd.SetComputeIntParams(m_Cull, Ids.Capacities, m_GroupItems.count, m_VisibleCapacity, m_ArenaVertices.count, m_ArenaIndices.count);
-            cmd.SetComputeIntParams(m_Cull, Ids.Iteration, 0, slot, debugMode, 0);
+            cmd.SetComputeIntParams(m_Cull, Ids.Iteration, 0, slot, debugMode, DebugExpandMode);
             // y: bins rasterised by this view instead of expanded (VgCull.compute)
             uint rasterBins = RasterBinsOf(v); // PHRR P2: views of cached pages also draw alpha-tested bins
             cmd.SetComputeIntParams(m_Cull, Ids.ViewConfig, v.visRegion * m_VisibleCapacity, (int)rasterBins, slot * k_RasterArgsStride, m_ShadowRecords.count);
@@ -1351,11 +1367,11 @@ namespace VGeo
         {
             for (int level = 0; level < m_MaxTreeDepth; ++level)
             {
-                cmd.SetComputeIntParams(m_Cull, Ids.Iteration, level, slot, debugMode, 0);
+                cmd.SetComputeIntParams(m_Cull, Ids.Iteration, level, slot, debugMode, DebugExpandMode);
                 cmd.DispatchCompute(m_Cull, k_PrepareNodes, 1, 1, 1);
                 cmd.DispatchCompute(m_Cull, k_TraverseNodes, m_Counters, k_DispatchNodesOffset);
             }
-            cmd.SetComputeIntParams(m_Cull, Ids.Iteration, 0, slot, debugMode, 0);
+            cmd.SetComputeIntParams(m_Cull, Ids.Iteration, 0, slot, debugMode, DebugExpandMode);
         }
 
         /// <summary>M11: GPU samplers of the camera views' culling stages (inside "VG.CullView").</summary>
