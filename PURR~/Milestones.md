@@ -442,6 +442,19 @@ counts of both halves):
 Pitfall for tools: EditorSceneManager.NewScene unloads unused objects - a renderer feature made by CreateInstance before it
 is destroyed (the renderer then holds null: no decals at all). 17.4.20.
 
+## U17 - PURR Reflections in deferred (2026-10-16)
+
+PURR Reflections were forward-only (SettingsFor returned null for deferred renderers). URP's deferred path evaluates the
+reflections in the GBuffer pass (LitGBufferPass: GlobalIllumination() into the GBuffer's GI target), so the traced
+reflection must exist before the GBuffer - and URP already provides that: a pass with a Normal input before
+AfterRenderingGbuffer makes it draw a full depth normals prepass in deferred (UniversalRendererRenderGraph:
+AllowPartialDepthNormalsPrepass is false), PURR/Lit's DepthNormals writes normal + smoothness, the opaque trace runs at
+AfterRenderingPrePasses + 3 as in forward. The exclusion is gone. Test (UNaniteUnity AgentScripts/ReflTest.cs +
+tools/refl_runs.py: a mirror-smooth PURR/Lit floor under three emissive cubes, the renderer switched for the test): the
+floor's mean colour below the cubes 0.111 / 0.138 / 0.184 -> 0.122 / 0.142 / 0.182 with reflections in Forward+, 0.112 /
+0.139 / 0.184 -> 0.123 / 0.142 / 0.183 in deferred - the same reflection. Cost in deferred: the depth normals prepass
+(only while PURR Reflections run). 17.4.21.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -513,3 +526,4 @@ is destroyed (the renderer then holds null: no decals at all). 17.4.20.
 * 2026-10-16: U15 step 3 - the clouds in PURR Sky's reflection cubemap (17.4.18).
 * 2026-10-16: U15 step 4 - perceptual blending, GPU cost measured (17.4.19).
 * 2026-10-16: U16 - URP decals checked on PURR/Lit and VGeo, VGeo terrain resolve receives decals (17.4.20).
+* 2026-10-16: U17 - PURR Reflections in deferred (17.4.21).

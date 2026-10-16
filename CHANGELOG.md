@@ -10,6 +10,10 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.21] - PURR 0.21 - 2026-10-16
+U17: PURR Reflections in deferred rendering - URP draws a depth normals prepass for them (normal + smoothness), the trace
+runs before the GBuffer, whose GlobalIllumination() reads it as forward rendering does.
+
 ### [17.4.20] - PURR 0.20 - 2026-10-16
 U16: URP decals checked on PURR/Lit and VGeo - DBuffer and Screen Space decals on PURR/Lit as on URP Lit (Forward+ and
 deferred), on VGeo meshes through the PURR/Lit resolve; VGeo's terrain resolve receives DBuffer decals now (as URP's

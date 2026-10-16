@@ -130,11 +130,15 @@ namespace UnityEngine.Rendering.Universal
             return true;
         }
 
-        /// <summary>The camera's PURR Reflections when they run for it (game and scene view cameras, forward rendering), else null.</summary>
+        /// <summary>
+        /// The camera's PURR Reflections when they run for it (game and scene view cameras), else null. Deferred: the opaque
+        /// pass's normals input before the GBuffer makes URP draw a depth normals prepass (normal + smoothness), the trace
+        /// runs before the GBuffer and its GlobalIllumination() - where URP's deferred path evaluates the reflections - reads it.
+        /// </summary>
         internal static PurrReflections SettingsFor(ref RenderingData renderingData, UniversalRenderer renderer)
         {
             var camera = renderingData.cameraData.camera;
-            if (!PurrRenderFeatures.Current.reflections || renderer.usesDeferredLighting || camera.orthographic)
+            if (!PurrRenderFeatures.Current.reflections || camera.orthographic)
                 return null;
             if (camera.cameraType != CameraType.Game && camera.cameraType != CameraType.SceneView)
                 return null;

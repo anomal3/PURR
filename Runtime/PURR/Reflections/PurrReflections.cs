@@ -8,7 +8,7 @@ namespace UnityEngine.Rendering.Universal
     /// queries against PURR's ray tracing scene where the screen has no answer (lit like PURR GI's rays), over URP's
     /// reflection probes and PURR GI's reflection. Transparent PURR/Lit surfaces with Receive Reflections (glass) trace
     /// their frontmost layer too, and depth of field sees that layer (as HDRP's transparent depth prepass). Needs DX12 and
-    /// a GPU with ray tracing, forward / Forward+ rendering; elsewhere the probes stay.
+    /// a GPU with ray tracing (forward, Forward+ and deferred - there with a depth normals prepass); elsewhere the probes stay.
     /// </summary>
     [Serializable, VolumeComponentMenu("PURR/Reflections")]
     [SupportedOnRenderPipeline(typeof(UniversalRenderPipelineAsset))]
