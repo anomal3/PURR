@@ -365,6 +365,11 @@ namespace VGeo
             // streaming slots: whatever the budget leaves after the root region, never more than needed
             m_SlotBytes = (maxPageSize + 15) & ~15;
             long budget = Math.Min(2000L, Math.Max(16, m_StreamingPoolSetting)) << 20;
+            // never a pool the device cannot create (Quest 2: 128 MB; the Bistro asked for 201 MB and VGeo stopped drawing)
+            if (SystemInfo.maxGraphicsBufferSize > 0)
+                budget = Math.Min(budget, SystemInfo.maxGraphicsBufferSize & ~15L);
+            if (rootCap > budget)
+                Debug.LogError($"VGeo: root pages ({rootCap >> 20} MB) exceed the GPU buffer limit ({budget >> 20} MB) - fewer or coarser meshes, or streaming for them");
             int slots = streamablePages == 0 ? 0 : (int)Math.Max(4, Math.Min(streamablePages + streamablePages / 4 + 16, (budget - rootCap) / m_SlotBytes));
             if (s_DebugSlotLimit > 0 && slots > 0)
                 slots = Math.Min(slots, s_DebugSlotLimit);

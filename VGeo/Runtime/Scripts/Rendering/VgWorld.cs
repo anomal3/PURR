@@ -431,6 +431,10 @@ namespace VGeo
                 m_ArenaVertexGrowth *= 2;
             if (indices)
                 m_ArenaIndexGrowth *= 2;
+            // at the device's buffer size limit (Quest 2: 128 MB = 2.8 M arena vertices) there is nothing to grow into
+            ArenaCapacities(out int vcap, out int icap);
+            if (m_ArenaVertices != null && m_ArenaIndices != null && vcap <= m_ArenaVertices.count && icap <= m_ArenaIndices.count)
+                return;
             m_BRG.UnregisterMesh(m_ArenaMeshID);
             m_ArenaVertices?.Dispose();
             m_ArenaIndices?.Dispose();
@@ -440,10 +444,18 @@ namespace VGeo
             Debug.Log($"VGeo: expansion arena grown to {m_ArenaVertices.count} vertices, {m_ArenaIndices.count} indices (overflow in a debug view or a heavy expansion view)");
         }
 
+        // arena sizes from the settings and growth, within the device's largest buffer (a larger one is not created: Quest 2
+        // reports 128 MB - the Bistro grew its arena to 4 M vertices = 192 MB and every view then failed on a null buffer)
+        void ArenaCapacities(out int vcap, out int icap)
+        {
+            long maxBytes = System.Math.Max(64L << 20, SystemInfo.maxGraphicsBufferSize);
+            vcap = Mathf.Max(1024, (int)System.Math.Min(System.Math.Min(int.MaxValue / 64, maxBytes / 48), (long)m_Settings.arenaVertexCapacity * m_ArenaVertexGrowth));
+            icap = Mathf.Max(3072, (int)System.Math.Min(System.Math.Min(int.MaxValue / 8, maxBytes / 4), (long)m_Settings.arenaIndexCapacity * m_ArenaIndexGrowth) / 3 * 3);
+        }
+
         void CreateArena()
         {
-            int vcap = Mathf.Max(1024, (int)Mathf.Min(int.MaxValue / 64, (long)m_Settings.arenaVertexCapacity * m_ArenaVertexGrowth));
-            int icap = Mathf.Max(3072, (int)Mathf.Min(int.MaxValue / 8, (long)m_Settings.arenaIndexCapacity * m_ArenaIndexGrowth) / 3 * 3);
+            ArenaCapacities(out int vcap, out int icap);
 
             m_Arena = new Mesh { name = "VGeo Arena", hideFlags = HideFlags.HideAndDontSave };
             m_Arena.vertexBufferTarget |= GraphicsBuffer.Target.Raw;
