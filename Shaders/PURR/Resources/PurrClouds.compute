@@ -7,6 +7,8 @@
 //   Shadow     the clouds' transmittance towards the sun over a square around the camera (HDRP's
 //              VolumetricCloudsTraceShadows: 16 cheap density steps through the layer), as a shadow value
 //   ShadowFilter  3 x 3 blur of it (HDRP's shadow filter)
+//   Sky        the clouds over PURR Sky's capture of the skybox, per cube texel (HDRP's clouds in the sky): reflections and
+//              PURR GI's rays that escape see them
 //   Temporal   the history reprojected with the mean cloud distance into the previous frame's view-projection (the sky has
 //              no motion vectors), clamped to the current 3 x 3 neighbourhood, accumulated: (lighting, transmittance),
 //              (distance, sample count)
@@ -16,6 +18,7 @@
 #pragma kernel Temporal
 #pragma kernel Shadow
 #pragma kernel ShadowFilter
+#pragma kernel Sky
 
 #pragma multi_compile_local _ PURR_CLOUDS_MAP
 #pragma multi_compile_local _ PURR_CLOUDS_MICRO_EROSION
@@ -652,4 +655,42 @@ void ShadowFilter(uint3 id : SV_DispatchThreadID)
             sum += w * _PurrCloudsShadowIn[clamp((int2)id.xy + int2(x, y), 0, res - 1)];
         }
     _PurrCloudsShadowRW[id.xy] = sum / 16.0;
+}
+
+TEXTURECUBE(_PurrCloudsSkySource);   // PURR Sky's capture of the skybox (mip 0)
+RWTexture2DArray<float4> _PurrCloudsSkyRW;
+float4 _PurrCloudsSkyParams;         // x: face size
+
+// direction of a texel of cube face `face` (D3D's face layout, which Unity's cubemaps follow; PurrSky.compute)
+float3 PurrCubeDirection(uint face, float2 uv)
+{
+    switch (face)
+    {
+        case 0: return float3(1.0, -uv.y, -uv.x);
+        case 1: return float3(-1.0, -uv.y, uv.x);
+        case 2: return float3(uv.x, 1.0, uv.y);
+        case 3: return float3(uv.x, -1.0, -uv.y);
+        case 4: return float3(uv.x, -uv.y, 1.0);
+        default: return float3(-uv.x, -uv.y, -1.0);
+    }
+}
+
+[numthreads(8, 8, 1)]
+void Sky(uint3 id : SV_DispatchThreadID)
+{
+    uint size = (uint)_PurrCloudsSkyParams.x;
+    if (any(id.xy >= size))
+        return;
+    float2 uv = (id.xy + 0.5) / size * 2.0 - 1.0;
+    float3 dir = normalize(PurrCubeDirection(id.z, uv));
+    float3 sky = SAMPLE_TEXTURECUBE_LOD(_PurrCloudsSkySource, s_trilinear_clamp_sampler, dir, 0.0).rgb;
+
+    CloudRay cloudRay;
+    ZERO_INITIALIZE(CloudRay, cloudRay);
+    cloudRay.originWS = _PurrCloudsCamera.xyz;
+    cloudRay.direction = dir;
+    cloudRay.maxRayLength = FLT_MAX;
+    cloudRay.integrationNoise = InterleavedGradientNoise((float2)id.xy + id.z * 17.0, 0);
+    VolumetricRayResult result = TraceVolumetricRay(cloudRay);
+    _PurrCloudsSkyRW[id] = float4(sky * result.transmittance + result.scattering, 1.0);
 }

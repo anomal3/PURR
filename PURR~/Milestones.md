@@ -414,6 +414,14 @@ screen-space shadow they already read). URP's lighting faded the screen-space sh
 and URP's lighting reads the screen-space shadow as it is (Shadows.hlsl, MainLightShadow). Transparent objects get no cloud
 shadow (they keep URP's cascades). Demo: UNaniteUnity AgentScripts/CloudsDemo.cs (Assets/UNaniteTest/PURR/Clouds/CloudsDemo.unity).
 
+Step 3 (17.4.18) - the clouds in PURR Sky: PurrSky.Update draws the skybox into its capture, then PurrClouds.RenderIntoSky
+traces the volume's clouds (the default volume stack: the last camera's) per cube texel from the main camera's position
+(kernel Sky, the convolution's face array as scratch, copied back into the capture's mip 0), unexposed physical units; the
+GGX convolution follows. The sky's hash includes the clouds' parameters, the wind offset in steps of 200 m and the
+viewpoint in steps of 500 m: with wind the sky is captured again every few seconds, not every frame. Checked with a mirror
+ball in CloudsDemo (the clouds behind the camera in its reflection). Not done: perceptual blending near the sun, XR, GPU
+cost in a player.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -482,3 +490,4 @@ shadow (they keep URP's cascades). Demo: UNaniteUnity AgentScripts/CloudsDemo.cs
 * 2026-10-16: U15 - PURR Volumetric Clouds (HDRP's cloud model and lighting, own trace / temporal / composite passes),
   package version 17.4.16 (PURR 0.16), author in package.json.
 * 2026-10-16: U15 step 2 - the clouds' shadow on the ground (17.4.17).
+* 2026-10-16: U15 step 3 - the clouds in PURR Sky's reflection cubemap (17.4.18).

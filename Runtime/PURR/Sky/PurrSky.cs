@@ -123,6 +123,7 @@ namespace UnityEngine.Rendering.Universal
             h.Append(sky.GetInstanceID());
             h.Append(sky.ComputeCRC());
             h.Append(size);
+            PurrClouds.AppendSkyHash(ref h); // PURR Volumetric Clouds over the sky
             var sun = RenderSettings.sun;
             if (sun != null && sun.isActiveAndEnabled)
             {
@@ -232,6 +233,8 @@ namespace UnityEngine.Rendering.Universal
                 cmd.DrawMesh(mesh, Matrix4x4.identity, sky, 0, 0);
             }
             cmd.SetGlobalFloat(Ids.Capture, 0f);
+            // PURR Volumetric Clouds over the skybox (the convolution's array as the scratch: it is written again below)
+            PurrClouds.RenderIntoSky(cmd, s_Capture, s_Convolved, size);
             cmd.GenerateMips(s_Capture);
 
             // GGX convolution per mip (URP's PerceptualRoughnessToMipmapLevel: mip = r (1.7 - 0.7 r) x 6)

@@ -10,6 +10,11 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.18] - PURR 0.18 - 2026-10-16
+U15 step 3: PURR Volumetric Clouds in PURR Sky - the clouds traced over the skybox's capture per cube texel before the
+GGX convolution, so smooth and rough reflections and PURR GI's escaping rays see them; the sky is captured again when the
+clouds' parameters change, the wind moves them 200 m or the main camera 500 m.
+
 ### [17.4.17] - PURR 0.17 - 2026-10-16
 U15 step 2: PURR Volumetric Clouds' shadow (Shadows, Shadow Resolution / Distance / Opacity): HDRP's clouds shadow traced over
 a square around the camera before the depth prepass, multiplied into PURR Sun Shadows' screen-space shadow (opaque objects,

@@ -73,7 +73,7 @@ namespace UnityEngine.Rendering.Universal
 
         internal static ComputeShader shader;
         internal static LocalKeyword mapKeyword, microKeyword;
-        internal static int kTrace, kTemporal, kShadow, kShadowFilter;
+        internal static int kTrace, kTemporal, kShadow, kShadowFilter, kSky;
 
         /// <summary>The clouds' shadow of the camera being set up (none: <see cref="ShadowState.active"/> false).</summary>
         internal struct ShadowState
@@ -97,6 +97,7 @@ namespace UnityEngine.Rendering.Universal
                 kTemporal = cs.FindKernel("Temporal");
                 kShadow = cs.FindKernel("Shadow");
                 kShadowFilter = cs.FindKernel("ShadowFilter");
+                kSky = cs.FindKernel("Sky");
             }
             if (s_ShapeNoise == null)
             {
@@ -191,6 +192,84 @@ namespace UnityEngine.Rendering.Universal
             return Mathf.Sqrt((k_EarthRadius + lowerCloudRadius) * (k_EarthRadius + lowerCloudRadius) - k_EarthRadius * earthRadius);
         }
 
+        static readonly Constants s_SkyConstants = new Constants();
+        static readonly int s_SkySource = Shader.PropertyToID("_PurrCloudsSkySource");
+        static readonly int s_SkyRW = Shader.PropertyToID("_PurrCloudsSkyRW");
+        static readonly int s_SkyParams = Shader.PropertyToID("_PurrCloudsSkyParams");
+
+        // the volume's clouds for PURR Sky (the default volume stack: the last camera's), or null
+        static PurrVolumetricClouds SkySettings()
+        {
+            if (!PurrRenderFeatures.Current.volumetricClouds || !SystemInfo.supportsComputeShaders)
+                return null;
+            var s = VolumeManager.instance.stack?.GetComponent<PurrVolumetricClouds>();
+            if (s == null || !s.IsActive())
+                return null;
+            if (shader == null && !Load(Resources.Load<ComputeShader>("PurrClouds")))
+                return null;
+            return s;
+        }
+
+        // the viewpoint of the sky's clouds: the main camera (else the origin)
+        static Vector3 SkyViewpoint()
+        {
+            var cam = Camera.main;
+            return cam != null ? cam.transform.position : Vector3.zero;
+        }
+
+        /// <summary>
+        /// PURR Sky: what its clouds depend on, folded into the sky's hash - the volume's parameters, the wind's offset in
+        /// steps of 200 m, the viewpoint in steps of 500 m (none: no clouds).
+        /// </summary>
+        internal static void AppendSkyHash(ref Hash128 hash)
+        {
+            var s = SkySettings();
+            if (s == null)
+                return;
+            PurrGI.SunParameters(out var towardsSun, out _, true);
+            Fill(s_SkyConstants, s, SkyViewpoint(), 0.1f, 1e6f, towardsSun, Vector3.zero, 0f);
+            var p = s_SkyConstants.parameters;
+            for (int i = 0; i < p.Length; i++)
+                if (i != 5 && i != 7)
+                    hash.Append(ref p[i]);
+            hash.Append(Mathf.Floor(p[5].x / 200f));
+            hash.Append(Mathf.Floor(p[5].y / 200f));
+            hash.Append(Mathf.Floor(p[7].x / 200f));
+            hash.Append(Mathf.Floor(p[7].y / 200f));
+            var v = SkyViewpoint();
+            hash.Append(Mathf.Floor(v.x / 500f));
+            hash.Append(Mathf.Floor(v.y / 500f));
+            hash.Append(Mathf.Floor(v.z / 500f));
+            hash.Append(s_SkyConstants.lut != null ? s_SkyConstants.lut.GetInstanceID() : 0);
+            hash.Append(s_SkyConstants.mapTexture != null ? s_SkyConstants.mapTexture.GetInstanceID() : 0);
+            hash.Append(s.sunLightDimmer.value);
+        }
+
+        /// <summary>
+        /// PURR Sky: the volume's clouds over the skybox's capture (mip 0, unexposed physical units: PURR's exposure is 1
+        /// while the sky renders), through `scratch` (a 2D array of the faces) back into the capture. False: no clouds.
+        /// </summary>
+        internal static bool RenderIntoSky(CommandBuffer cmd, RenderTexture capture, RenderTexture scratch, int size)
+        {
+            var s = SkySettings();
+            if (s == null)
+                return false;
+            PurrGI.SunParameters(out var towardsSun, out var radiance, true);
+            var sunColor = new Vector3(radiance.x, radiance.y, radiance.z) * (Mathf.PI * s.sunLightDimmer.value);
+            var c = s_SkyConstants;
+            Fill(c, s, SkyViewpoint(), 0.1f, 1e6f, towardsSun, sunColor, 0f);
+            var cs = shader;
+            c.Set(cmd, cs);
+            c.BindTextures(cmd, cs, kSky);
+            cmd.SetComputeVectorParam(cs, s_SkyParams, new Vector4(size, 0f, 0f, 0f));
+            cmd.SetComputeTextureParam(cs, kSky, s_SkySource, capture);
+            cmd.SetComputeTextureParam(cs, kSky, s_SkyRW, scratch, 0);
+            cmd.DispatchCompute(cs, kSky, (size + 7) / 8, (size + 7) / 8, 6);
+            for (int face = 0; face < 6; ++face)
+                cmd.CopyTexture(scratch, face, 0, capture, face, 0);
+            return true;
+        }
+
         /// <summary>The cloud model's constants and textures of a volume for a camera (HDRP's UpdateShaderVariablesClouds).</summary>
         internal sealed class Constants
         {
@@ -237,11 +316,13 @@ namespace UnityEngine.Rendering.Universal
             color = new Vector3(vl.finalColor.r * t.x, vl.finalColor.g * t.y, vl.finalColor.b * t.z) * scale;
         }
 
-        internal static void Fill(Constants c, PurrVolumetricClouds s, Camera camera, Vector3 sunDir, Vector3 sunColor, float historyWeight)
+        internal static void Fill(Constants c, PurrVolumetricClouds s, Camera camera, Vector3 sunDir, Vector3 sunColor, float historyWeight) =>
+            Fill(c, s, camera.transform.position, camera.nearClipPlane, camera.farClipPlane, sunDir, sunColor, historyWeight);
+
+        internal static void Fill(Constants c, PurrVolumetricClouds s, Vector3 cameraPos, float near, float far, Vector3 sunDir, Vector3 sunColor, float historyWeight)
         {
             var model = s.GetModel();
             Animate(s);
-            float near = camera.nearClipPlane;
             float lowest = k_PlanetRadius + model.bottom, highest = lowest + model.range;
             float fadeStart, fadeDistance;
             if (s.automaticFadeIn.value)
@@ -257,7 +338,6 @@ namespace UnityEngine.Rendering.Universal
             bool manual = s.cloudControl.value == PurrCloudControl.Manual;
             float windTheta = s.windOrientation.value * Mathf.Deg2Rad;
             var tint = Color.white - s.scatteringTint.value * 0.75f;
-            var cameraPos = camera.transform.position;
 
             c.map = manual;
             c.micro = s.microErosion.value;
@@ -265,7 +345,7 @@ namespace UnityEngine.Rendering.Universal
             c.lut = manual ? (s.cloudLut.value != null ? s.cloudLut.value : s_LutHdrp) : CurveLut(model);
             c.shapeNoise = s_ShapeNoise;
             c.erosionNoise = s.erosionNoiseType.value == PurrCloudErosionNoise.Worley32 ? s_Worley32 : s_Perlin32;
-            c.cameraPos = new Vector4(cameraPos.x, cameraPos.y, cameraPos.z, camera.farClipPlane);
+            c.cameraPos = new Vector4(cameraPos.x, cameraPos.y, cameraPos.z, far);
             c.tiling = new Vector4(s.cloudTiling.value.x, s.cloudTiling.value.y, s.cloudOffset.value.x, s.cloudOffset.value.y);
             c.tint = new Vector4(tint.r, tint.g, tint.b, 0f);
             c.sunDir = sunDir;
