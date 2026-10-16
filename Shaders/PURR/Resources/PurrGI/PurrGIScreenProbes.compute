@@ -1,0 +1,277 @@
+// PURR GI screen probes (Runtime/PURR/GI/PurrGIScreenPass.cs, the HDRP fork's PhrrGIScreenProbes) - a final gather in the
+// spirit of Lumen's screen probes: one probe per tile of the main camera (16 x 16 pixels at 1080p), on the surface of the
+// tile's centre pixel, traces rays over its hemisphere against PURR's ray tracing scene. The hits are lit like PURR GI's
+// probe rays (PurrGIHitShading.hlsl: sun with a shadow ray, lamps, emission, the world probes for the further bounces, the
+// sky on a miss), projected on L1 spherical harmonics of the incoming radiance and accumulated over frames: last frame's
+// probes around the probe's reprojected pixel (the camera's motion: URP draws its motion vectors after the opaque pass,
+// this runs before it), weighted by plane distance and normal. The world probes (1.5 m apart) miss what is smaller than
+// their spacing - the space under a table, a chair against a wall, the light a sunlit floor throws up at an awning; the
+// screen probes see it. The half-resolution resolve (PurrGIScreen.compute) interpolates them per pixel.
+#pragma kernel ScreenProbeTrace
+#pragma kernel ScreenProbeFilter
+#pragma require inlineraytracing
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Packing.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/EntityLighting.hlsl"
+SamplerState s_linear_clamp_sampler;
+SamplerState s_trilinear_clamp_sampler;
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrRtScene.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrRtLights.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrGI.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrGIHitShading.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrGIScreenProbes.hlsl"
+
+#define PURR_SP_RAYS 32   // rays per probe and frame = threads of a group
+#define PURR_SP_PRIOR 8.0 // frames the world probes' irradiance counts for where a probe has no history
+
+Texture2D<float> _PurrSPDepth;    // the camera's device depth
+Texture2D<float4> _PurrSPNormals; // the depth normals prepass: xyz world normal, w smoothness
+
+Texture2D<float4> _PurrSPGeoPrev; // last frame's probes (see PurrGIScreenProbes.hlsl)
+Texture2D<float4> _PurrSPNormalPrev;
+Texture2D<float4> _PurrSPShPrev;
+RWTexture2D<float4> _PurrSPGeoRW; // this frame's
+RWTexture2D<float4> _PurrSPNormalRW;
+RWTexture2D<float4> _PurrSPShRW;
+
+float4 _PurrSPSize;           // xy: the camera's resolution
+float4x4 _PurrSPInvViewProj;  // the camera's (GPU, into a texture)
+float4x4 _PurrSPPrevViewProj; // last frame's
+float4 _PurrSPCamera;         // xyz: camera position
+float4 _PurrSPViewZ;          // the view matrix's z row: linear depth = -dot(row, float4(p, 1))
+float4 _PurrSPJitter;         // xy: the probe's pixel in its tile, z: frame index, w: 1 = last frame's probes are valid
+float4 _PurrSPTrace;          // x: normal offset of the ray origins (m), y: ray start (m), z: brightest ray radiance (x the probe's mean, 0: no limit), w: least weight of this frame
+
+groupshared float3 gs_Sh0[PURR_SP_RAYS];
+groupshared float3 gs_Sh1[PURR_SP_RAYS];
+groupshared float3 gs_Sh2[PURR_SP_RAYS];
+groupshared float3 gs_Sh3[PURR_SP_RAYS];
+groupshared float gs_InvHit[PURR_SP_RAYS];
+groupshared float gs_Limit;
+groupshared float3 gs_H0, gs_H1, gs_H2, gs_H3; // the history (with the prior) this frame's rays blend into
+groupshared float gs_Count, gs_Hit;
+
+uint PurrSPHash(uint2 p)
+{
+    uint h = p.x * 1973u + p.y * 9277u + 26699u;
+    h ^= h >> 15;
+    h *= 0x2c1b3c6du;
+    h ^= h >> 12;
+    return h;
+}
+
+// ray i of n over the hemisphere around `normal`: uniform in solid angle (z = 1 - (i + u) / n), the golden angle apart,
+// turned by `angle`
+float3 PurrSPDirection(uint i, float u, float angle, float3 normal)
+{
+    float z = 1.0 - ((float)i + u) / PURR_SP_RAYS;
+    float r = sqrt(saturate(1.0 - z * z));
+    float phi = (float)i * 2.39996323 + angle;
+    float3 t = abs(normal.y) < 0.999 ? normalize(cross(float3(0.0, 1.0, 0.0), normal)) : float3(1.0, 0.0, 0.0);
+    float3 b = cross(normal, t);
+    return normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + normal * z);
+}
+
+#define PURR_SP_MAX_HIT 100.0 // m: rays that escape count as this far
+
+[numthreads(PURR_SP_RAYS, 1, 1)]
+void ScreenProbeTrace(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
+{
+    uint2 probe = gid.xy;
+    uint tile = (uint)_PurrSPGrid.z;
+    uint2 last = (uint2)_PurrSPSize.xy - 1;
+    uint2 pixel = min(probe * tile + (uint2)_PurrSPJitter.xy, last);
+    float depth = _PurrSPDepth.Load(int3(pixel, 0));
+    if (depth == UNITY_RAW_FAR_CLIP_VALUE)
+    {
+        if (gi == 0)
+        {
+            _PurrSPGeoRW[probe] = 0.0;
+            _PurrSPNormalRW[probe] = 0.0;
+            [unroll] for (uint c = 0; c < 3; ++c)
+                _PurrSPShRW[uint2(probe.x * 3 + c, probe.y)] = 0.0;
+        }
+        return; // the whole group: no barrier below is reached
+    }
+    float2 uv = ((float2)pixel + 0.5) / _PurrSPSize.xy;
+    float3 positionWS = ComputeWorldSpacePosition(uv, depth, _PurrSPInvViewProj);
+    float3 n = normalize(_PurrSPNormals.Load(int3(pixel, 0)).xyz);
+    float linearDepth = -dot(_PurrSPViewZ, float4(positionWS, 1.0));
+
+    // history first (one thread): last frame's probes around this probe's pixel last frame (the camera's reprojection),
+    // completed by a prior from the world probes where they do not match - a new surface starts from the world probes'
+    // irradiance, worth PURR_SP_PRIOR frames, instead of one frame's noisy 32 rays (no sparkles where the camera uncovers
+    // something)
+    if (gi == 0)
+    {
+        float3 world;
+        if (!PurrGIIrradiance(positionWS, n, normalize(_PurrSPCamera.xyz - positionWS), world))
+            world = 0.0;
+        float3 p0 = world * 1.772454, p1 = world * (1.534990 * n.y), p2 = world * (1.534990 * n.z), p3 = world * (1.534990 * n.x);
+        float3 h0 = p0, h1 = p1, h2 = p2, h3 = p3;
+        float hc = PURR_SP_PRIOR, hh = 0.0, m = 0.0;
+        if (_PurrSPJitter.w > 0.5)
+        {
+            float2 prev = ComputeNormalizedDeviceCoordinates(positionWS, _PurrSPPrevViewProj) * _PurrSPSize.xy;
+            float2 tc = prev / (float)tile - 0.5;
+            int2 b = (int2)floor(tc);
+            float2 f = tc - (float2)b;
+            float3 a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0;
+            float sum = 0.0, counts = 0.0, hits = 0.0;
+            [unroll]
+            for (uint k = 0; k < 4; ++k)
+            {
+                int2 o = int2(k & 1, k >> 1);
+                int2 q = b + o;
+                if (any(q < 0) || any(q >= (int2)_PurrSPGrid.xy))
+                    continue;
+                float4 geo = _PurrSPGeoPrev[q];
+                float4 nrm = _PurrSPNormalPrev[q];
+                float2 bw2 = lerp(1.0 - f, f, (float2)o);
+                float wk = bw2.x * bw2.y * PurrSPSimilarity(geo, nrm, positionWS, n, linearDepth);
+                if (wk <= 0.0)
+                    continue;
+                float4 r = _PurrSPShPrev[uint2(q.x * 3, q.y)];
+                float4 g = _PurrSPShPrev[uint2(q.x * 3 + 1, q.y)];
+                float4 bl = _PurrSPShPrev[uint2(q.x * 3 + 2, q.y)];
+                a0 += wk * float3(r.x, g.x, bl.x);
+                a1 += wk * float3(r.y, g.y, bl.y);
+                a2 += wk * float3(r.z, g.z, bl.z);
+                a3 += wk * float3(r.w, g.w, bl.w);
+                counts += wk * nrm.z;
+                hits += wk * nrm.w;
+                sum += wk;
+            }
+            // the matching history's share, the prior's the rest
+            m = saturate(sum);
+            float inv = sum > 0.0 ? 1.0 / sum : 0.0;
+            h0 = lerp(p0, a0 * inv, m);
+            h1 = lerp(p1, a1 * inv, m);
+            h2 = lerp(p2, a2 * inv, m);
+            h3 = lerp(p3, a3 * inv, m);
+            hc = lerp(PURR_SP_PRIOR, counts * inv, m);
+            hh = hits * inv;
+        }
+        gs_H0 = h0;
+        gs_H1 = h1;
+        gs_H2 = h2;
+        gs_H3 = h3;
+        gs_Count = hc;
+        gs_Hit = m > 0.0 ? hh : 0.0; // 0: no history of the hit distance (this frame's alone)
+        // fireflies (a ray that hits a lamp's glowing shade, a lamp picked for its hit's lighting): no ray brighter than
+        // _PurrSPTrace.z x the brighter of the world probes' and the probe's own mean radiance here (+ a floor for dark
+        // places) - the world probes alone are too dark in narrow streets and cut the probe's own light
+        float3 own = PurrSPIrradiance(float4(h0.r, h1.r, h2.r, h3.r), float4(h0.g, h1.g, h2.g, h3.g), float4(h0.b, h1.b, h2.b, h3.b), n);
+        gs_Limit = max(Luminance(world), Luminance(own));
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    // this frame's ray: stratified over the hemisphere, turned per probe and frame
+    uint h = PurrSPHash(probe);
+    float frame = _PurrSPJitter.z;
+    float angle = 6.2831853 * frac(frame * 0.61803399 + (float)(h & 0xFFFFu) / 65536.0);
+    float u = frac(frame * 0.75487767 + (float)(h >> 16) / 65536.0);
+    float3 dir = PurrSPDirection(gi, u, angle, n);
+    float limit = _PurrSPTrace.z * max(gs_Limit, 0.05);
+    float hitT;
+    bool backFace;
+    float3 radiance = PurrGIRayRadiance(positionWS + n * _PurrSPTrace.x, dir, _PurrSPTrace.y, h + gi * 7919u + (uint)frame * 104729u, hitT, backFace);
+    if (_PurrSPTrace.z > 0.0)
+    {
+        float lum = Luminance(radiance);
+        radiance *= lum > limit ? limit / lum : 1.0;
+    }
+
+    // L1 projection of the incoming radiance: uniform hemisphere samples, pdf 1 / (2 PI); the hit distances' harmonic mean
+    float w = 6.2831853 / PURR_SP_RAYS;
+    gs_Sh0[gi] = radiance * (PURR_SP_Y0 * w);
+    gs_Sh1[gi] = radiance * (PURR_SP_Y1 * dir.y * w);
+    gs_Sh2[gi] = radiance * (PURR_SP_Y1 * dir.z * w);
+    gs_Sh3[gi] = radiance * (PURR_SP_Y1 * dir.x * w);
+    gs_InvHit[gi] = 1.0 / clamp(hitT, 0.05, PURR_SP_MAX_HIT);
+    GroupMemoryBarrierWithGroupSync();
+    [unroll]
+    for (uint s = PURR_SP_RAYS / 2; s > 0; s >>= 1)
+    {
+        if (gi < s)
+        {
+            gs_Sh0[gi] += gs_Sh0[gi + s];
+            gs_Sh1[gi] += gs_Sh1[gi + s];
+            gs_Sh2[gi] += gs_Sh2[gi + s];
+            gs_Sh3[gi] += gs_Sh3[gi + s];
+            gs_InvHit[gi] += gs_InvHit[gi + s];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (gi != 0)
+        return;
+    float3 sh0 = gs_Sh0[0], sh1 = gs_Sh1[0], sh2 = gs_Sh2[0], sh3 = gs_Sh3[0];
+    float hit = PURR_SP_RAYS / gs_InvHit[0];
+
+    float count = gs_Count;
+    float a = max(1.0 / (count + 1.0), _PurrSPTrace.w);
+    sh0 = lerp(gs_H0, sh0, a);
+    sh1 = lerp(gs_H1, sh1, a);
+    sh2 = lerp(gs_H2, sh2, a);
+    sh3 = lerp(gs_H3, sh3, a);
+    hit = gs_Hit > 0.0 ? lerp(gs_Hit, hit, max(a, 0.1)) : hit;
+    _PurrSPGeoRW[probe] = float4(positionWS, linearDepth);
+    _PurrSPNormalRW[probe] = PurrSPPackNormal(n, min(count + 1.0, 64.0), hit);
+    _PurrSPShRW[uint2(probe.x * 3, probe.y)] = float4(sh0.r, sh1.r, sh2.r, sh3.r);
+    _PurrSPShRW[uint2(probe.x * 3 + 1, probe.y)] = float4(sh0.g, sh1.g, sh2.g, sh3.g);
+    _PurrSPShRW[uint2(probe.x * 3 + 2, probe.y)] = float4(sh0.b, sh1.b, sh2.b, sh3.b);
+}
+
+#define PURR_SP_FILTER 2 // the spatial filter's radius (probes): 5 x 5
+
+// Spatial filter (after the trace): each probe's SH averaged with its 5 x 5 neighbours that stand for its surface
+// (PurrSPSimilarity) in alike surroundings (PurrSPEnvironment), tent weights - the resolve reads the filtered SH, the
+// next frame's history the unfiltered one
+Texture2D<float4> _PurrSPGeo;
+Texture2D<float4> _PurrSPNormal;
+Texture2D<float4> _PurrSPSh;
+RWTexture2D<float4> _PurrSPShFilteredRW;
+
+[numthreads(8, 8, 1)]
+void ScreenProbeFilter(uint3 id : SV_DispatchThreadID)
+{
+    int2 probe = (int2)id.xy;
+    if (any(probe >= (int2)_PurrSPGrid.xy))
+        return;
+    float4 geo = _PurrSPGeo[probe];
+    float4 nrm = _PurrSPNormal[probe];
+    float4 r = 0.0, g = 0.0, b = 0.0;
+    float sum = 0.0;
+    if (geo.w > 0.0)
+    {
+        [unroll]
+        for (int y = -PURR_SP_FILTER; y <= PURR_SP_FILTER; ++y)
+        {
+            [unroll]
+            for (int x = -PURR_SP_FILTER; x <= PURR_SP_FILTER; ++x)
+            {
+                int2 q = probe + int2(x, y);
+                if (any(q < 0) || any(q >= (int2)_PurrSPGrid.xy))
+                    continue;
+                float w = (float)(PURR_SP_FILTER + 1 - abs(x)) * (float)(PURR_SP_FILTER + 1 - abs(y)); // tent
+                if (x != 0 || y != 0)
+                {
+                    float4 qn = _PurrSPNormal[q];
+                    w *= PurrSPSimilarity(_PurrSPGeo[q], qn, geo.xyz, PurrSPNormalOf(nrm), geo.w) * (_PurrSPGrid.w > 0.5 ? PurrSPEnvironment(qn.w, nrm.w) : 1.0);
+                }
+                if (w <= 0.0)
+                    continue;
+                r += w * _PurrSPSh[uint2(q.x * 3, q.y)];
+                g += w * _PurrSPSh[uint2(q.x * 3 + 1, q.y)];
+                b += w * _PurrSPSh[uint2(q.x * 3 + 2, q.y)];
+                sum += w;
+            }
+        }
+    }
+    float inv = sum > 0.0 ? 1.0 / sum : 0.0;
+    _PurrSPShFilteredRW[uint2(probe.x * 3, probe.y)] = r * inv;
+    _PurrSPShFilteredRW[uint2(probe.x * 3 + 1, probe.y)] = g * inv;
+    _PurrSPShFilteredRW[uint2(probe.x * 3 + 2, probe.y)] = b * inv;
+}

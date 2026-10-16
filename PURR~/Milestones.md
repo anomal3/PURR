@@ -536,6 +536,23 @@ transient texture before FinalAO. GPU at 1920 x 1080 in the quarry (tools/quarry
 half 6.39 / full 18.05 ms, RT shadows 1 ray half 3.60 / full 11.21 ms; frame with GI, clouds, fog, RTAO half 28.2 ms.
 Stills (barrels, the stool's thin legs) show no upsampling seams. 17.4.27.
 
+## U23 - PURR GI Screen Probes (2026-10-17, the list: "screen probes from the HDRP fork")
+
+Port of PHRR's screen probes (PhrrGIScreenProbes.compute / .hlsl, HDRenderPipeline.PhrrGIScreen.cs): Shaders/PURR/Resources/
+PurrGI/PurrGIScreenProbes.compute (ScreenProbeTrace: group = probe, 32 rays, PurrGIRayRadiance, L1 SH reduce in groupshared,
+history + world-probe prior, firefly clamp 8 x; ScreenProbeFilter 5 x 5), ShaderLibrary/PURR/GI/PurrGIScreenProbes.hlsl,
+PurrGIScreen.compute's gather (SH where the probes match, world probes below weight 0.6, reflections dimmed by the probes'
+occlusion), PurrGIScreenPass (persistent probe textures x 2, trace + filter + resolve in one unsafe pass), PurrGI.BindHitShading
+(sun, sky, ambient probe, RT scene, lights, lookup for any ray kernel), volume parameter Screen Probes (implies the
+half-resolution resolve). URP draws motion vectors after the opaque pass: the history is reprojected by last frame's
+view-projection (static scenes). Stills (UNaniteUnity tools/sp_ab.py, café shots): the café interior gets the bounce
+occlusion under tables and chairs, shaded facades darker - moderate, as in the HDRP fork. GPU (tools/gi_sp_qab.py, 1080p):
+Bistro frame 19.7 -> 22.6 ms (pass 3.4 ms), quarry 20.2 -> 25.1 ms (5.3 ms). Found: the render feature GI Half Resolution
+set at runtime did not enqueue the resolve in either scene, and with the screen probes' resolve the opaque pass got only
+0.5 ms cheaper (quarry: 6.3 ms with GI vs 2.5 ms without) - to investigate.
+Also: 17.4.26's enableTriangleCulling on VGeo's proxies hung the GPU entering Play Mode in the Bistro (fence timeout,
+device removed) - PurrRtOccluded skips their back faces in the shader instead (RAY_FLAG_FORCE_NON_OPAQUE). 17.4.28.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -614,3 +631,4 @@ Stills (barrels, the stool's thin legs) show no upsampling seams. 17.4.27.
 * 2026-10-16: U20 - PURR Ray-Traced Ambient Occlusion (17.4.25).
 * 2026-10-16: U21 - shadow rays through VGeo's proxies (17.4.26).
 * 2026-10-16: U22 - half resolution RT shadows and RTAO (17.4.27).
+* 2026-10-17: U23 - PURR GI Screen Probes; RT proxy culling hang fixed (17.4.28).

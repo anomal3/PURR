@@ -71,6 +71,7 @@ namespace UnityEngine.Rendering.Universal
         static PurrReflectionsHistoryPass s_ReflectionsHistoryPass;
         static PurrFogPass s_FogPass;
         static PurrGIScreenPass s_GIScreenPass;
+        static ComputeShader s_GIScreenProbeShader;
         static ComputeShader s_GIScreenShader;
         static Material s_FogMaterial;
         static PurrVolumetricCloudsPass s_CloudsPass;
@@ -102,11 +103,12 @@ namespace UnityEngine.Rendering.Universal
             AddGIScreenPass(universal, ref renderingData);
         }
 
-        // PURR GI at half resolution for the forward opaque lighting (deferred: the lighting keeps its per-pixel lookup)
+        // PURR GI at half resolution for the forward opaque lighting (deferred: the lighting keeps its per-pixel lookup), with
+        // the main camera's screen probes when PURR GI's volume asks for them (they need the resolve)
         static void AddGIScreenPass(UniversalRenderer renderer, ref RenderingData renderingData)
         {
             var type = renderingData.cameraData.cameraType;
-            if (!PurrRenderFeatures.Current.giHalfResolution || !PurrGI.halfResolutionEnabled || !PurrGI.LookupActive || renderer.usesDeferredLighting ||
+            if (!(PurrRenderFeatures.Current.giHalfResolution || PurrGI.Probes.screenProbes) || !PurrGI.halfResolutionEnabled || !PurrGI.LookupActive || renderer.usesDeferredLighting ||
                 !SystemInfo.supportsComputeShaders || (type != CameraType.Game && type != CameraType.SceneView))
                 return;
             if (s_GIScreenShader == null)
@@ -115,8 +117,10 @@ namespace UnityEngine.Rendering.Universal
                 if (s_GIScreenShader == null)
                     return;
             }
+            if (PurrGI.Probes.screenProbes && s_GIScreenProbeShader == null && PurrRtScene.Supported)
+                s_GIScreenProbeShader = Resources.Load<ComputeShader>("PurrGI/PurrGIScreenProbes");
             s_GIScreenPass ??= new PurrGIScreenPass();
-            s_GIScreenPass.Setup(s_GIScreenShader);
+            s_GIScreenPass.Setup(s_GIScreenShader, s_GIScreenProbeShader);
             renderer.EnqueuePass(s_GIScreenPass);
         }
 

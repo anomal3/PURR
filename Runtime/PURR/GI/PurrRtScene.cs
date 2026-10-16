@@ -36,7 +36,7 @@ namespace UnityEngine.Rendering.Universal
             AlphaTest = 2,
             /// <summary>
             /// A simplified stand-in of a rendered surface (VGeo's proxies): shadow rays (PurrRtOccluded) that start under it
-            /// leave through its back faces - single-sided proxies are built with triangle culling and those rays cull back faces.
+            /// leave through its back faces - those rays skip the back faces of single-sided proxies.
             /// </summary>
             Proxy = 4,
         }
@@ -413,18 +413,16 @@ namespace UnityEngine.Rendering.Universal
                     newMeshes.Add(geo.mesh);
                 }
                 bool opaque = (geo.flags & GeometryFlags.AlphaTest) == 0;
-                bool cullBackFaces = (geo.flags & (GeometryFlags.Proxy | GeometryFlags.DoubleSided)) == GeometryFlags.Proxy;
                 var config = new RayTracingMeshInstanceConfig
                 {
                     mesh = geo.mesh,
                     subMeshIndex = (uint)geo.subMesh,
                     subMeshFlags = opaque ? RayTracingSubMeshFlags.Enabled | RayTracingSubMeshFlags.ClosestHitOnly : RayTracingSubMeshFlags.Enabled,
                     material = s_InstanceMaterial,
-                    // triangle culling on single-sided proxies only, for the shadow rays' RAY_FLAG_CULL_BACK_FACING_TRIANGLES
-                    // (P4 had it on every single-sided instance for the reflection rays; the editor's GPU hung after large
-                    // scene changes while it was in use). Skipping a proxy's back-face candidates in the shader instead
-                    // (RAY_FLAG_FORCE_NON_OPAQUE) cost the quarry's RTAO 18 ms, its RT shadows 7.6 ms
-                    enableTriangleCulling = cullBackFaces,
+                    // no triangle culling: P4 had it on every single-sided instance for the reflection rays and the editor's
+                    // GPU hung after large scene changes; 17.4.26 had it on VGeo's proxies for the shadow rays and the GPU hung
+                    // entering Play Mode in the Bistro (PurrRtOccluded skips the proxies' back faces in the shader instead)
+                    enableTriangleCulling = false,
                     mask = 0xFF,
                 };
                 if (rtas.AddInstances(in config, g.matrices, g.count, 0, (uint)instanceTable.Count) == 0)

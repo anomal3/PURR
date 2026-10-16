@@ -10,6 +10,15 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.28] - PURR 0.28 - 2026-10-17
+U23: PURR GI Screen Probes (PURR Global Illumination's Screen Probes, off by default; the HDRP fork's Lumen-style final
+gather): a probe per 16 x 16 pixel tile of the main camera traces 32 rays over its surface's hemisphere each frame (lit as
+PURR GI's probe rays), L1 SH accumulated over frames (camera reprojection, a world-probe prior on new surfaces) and filtered
+5 x 5 by plane, normal and hit distance; the half-resolution GI resolve takes the diffuse from them (world probes fill in
+at edges) and dims the rough reflections by their occlusion. Forward / Forward+ main camera. Cost at 1920 x 1080 (RTX 3060):
+Bistro +2.9 ms, quarry +4.6 ms. Fix: 17.4.26's hardware back-face culling on VGeo's proxies hung the GPU entering Play Mode
+in the Bistro; PurrRtOccluded now skips the proxies' back faces in the shader (RAY_FLAG_FORCE_NON_OPAQUE, same cost).
+
 ### [17.4.27] - PURR 0.27 - 2026-10-16
 U22: half resolution for PURR Ray-Traced Shadows and PURR Ray-Traced Ambient Occlusion (new Full Resolution parameter,
 off by default as HDRP's RTAO): the trace, accumulation and filter run on a w/2 x h/2 grid, each cell the top-left pixel of

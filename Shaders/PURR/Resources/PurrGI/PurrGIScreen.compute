@@ -2,7 +2,8 @@
 // opaque lighting once per 2 x 2 pixels - the block's top-left pixel: diffuse irradiance / PI, the rough reflection's
 // radiance (the probes around the material's dominant reflection direction, as PurrGIApply would read them), its linear
 // depth and normal, from the depth normals prepass (normal + smoothness). The lighting interpolates them (PurrGIScreen in
-// PurrGIScreen.hlsl) and looks the probes up itself where they do not match (edges, thin parts).
+// PurrGIScreen.hlsl) and looks the probes up itself where they do not match (edges, thin parts). With PURR GI Screen
+// Probes (PurrGIScreenProbes.compute, traced just before) the diffuse comes from them where they stand for the pixel.
 #pragma kernel PurrGIScreenResolve
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
@@ -13,6 +14,7 @@
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/CommonMaterial.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/BSDF.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrGI.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrGIScreenProbes.hlsl"
 
 Texture2D<float> _PurrGIScreenDepth;          // the camera's device depth
 Texture2D<float4> _PurrGIScreenNormals;       // the depth normals prepass: xyz world normal, w smoothness
@@ -23,6 +25,66 @@ float4 _PurrGIScreenSize;                     // xy: full-resolution size, zw: h
 float4x4 _PurrGIScreenInvViewProj;            // the camera's (GPU, into a texture)
 float4 _PurrGIScreenCamera;                   // xyz: camera position
 float4 _PurrGIScreenViewZ;                    // the view matrix's z row: linear depth = -dot(row, float4(p, 1))
+Texture2D<float4> _PurrSPGeo;                 // PURR GI screen probes of this frame (PurrGIScreenProbes.hlsl)
+Texture2D<float4> _PurrSPNormal;
+Texture2D<float4> _PurrSPSh;
+float4 _PurrSPResolve;                        // x: 1 = the diffuse comes from the screen probes, y: 1 = the world probes' rough reflections dimmed by the screen probes' occlusion
+
+// the screen probes around pixel p (bilinear over the probe grid x similarity): their SH, weight-normalised; weight: the
+// total similarity (below 0.6 the world probes fill in: edges, thin parts, probes over sky)
+float PurrSPGather(uint2 p, float3 positionWS, float3 n, float linearDepth, out float4 shR, out float4 shG, out float4 shB)
+{
+    float tile = _PurrSPGrid.z;
+    float2 tc = ((float2)p + 0.5) / tile - 0.5;
+    int2 b = (int2)floor(tc);
+    float2 f = tc - (float2)b;
+    shR = 0.0;
+    shG = 0.0;
+    shB = 0.0;
+    float weight = 0.0;
+    [unroll]
+    for (uint k = 0; k < 4; ++k)
+    {
+        int2 o = int2(k & 1, k >> 1);
+        int2 q = clamp(b + o, 0, (int2)_PurrSPGrid.xy - 1);
+        float2 bw2 = lerp(1.0 - f, f, (float2)o);
+        float w = bw2.x * bw2.y * PurrSPSimilarity(_PurrSPGeo[q], _PurrSPNormal[q], positionWS, n, linearDepth);
+        if (w > 0.0)
+        {
+            shR += w * _PurrSPSh[uint2(q.x * 3, q.y)];
+            shG += w * _PurrSPSh[uint2(q.x * 3 + 1, q.y)];
+            shB += w * _PurrSPSh[uint2(q.x * 3 + 2, q.y)];
+            weight += w;
+        }
+    }
+    if (weight > 0.0)
+    {
+        shR /= weight;
+        shG /= weight;
+        shB /= weight;
+    }
+    return weight;
+}
+
+// irradiance / PI along `n` from the gathered screen probes, the world probes filling in below a weight of 0.6; false:
+// neither
+bool PurrSPEvaluate(float4 shR, float4 shG, float4 shB, float weight, float3 positionWS, float3 n, float3 V, out float3 result)
+{
+    float3 sp = weight > 0.0 ? PurrSPIrradiance(shR, shG, shB, n) : 0.0;
+    if (weight >= 0.6)
+    {
+        result = sp;
+        return true;
+    }
+    float3 world;
+    if (PurrGIIrradiance(positionWS, n, V, world))
+    {
+        result = (weight * sp + (0.6 - weight) * world) / 0.6;
+        return true;
+    }
+    result = sp;
+    return weight > 0.0;
+}
 
 [numthreads(8, 8, 1)]
 void PurrGIScreenResolve(uint3 id : SV_DispatchThreadID)
@@ -42,7 +104,18 @@ void PurrGIScreenResolve(uint3 id : SV_DispatchThreadID)
         float3 V = normalize(_PurrGIScreenCamera.xyz - positionWS);
         float linearDepth = -dot(_PurrGIScreenViewZ, float4(positionWS, 1.0));
         float3 diffuse;
-        if (PurrGIIrradiance(positionWS, n, V, diffuse))
+        bool found;
+        float spWeight = 0.0;
+        // (not ?: - HLSL evaluates both sides, and the second call's out parameter overwrote the first's)
+        if (_PurrSPResolve.x > 0.5)
+        {
+            float4 shR, shG, shB;
+            spWeight = PurrSPGather(p, positionWS, n, linearDepth, shR, shG, shB);
+            found = PurrSPEvaluate(shR, shG, shB, spWeight, positionWS, n, V, diffuse);
+        }
+        else
+            found = PurrGIIrradiance(positionWS, n, V, diffuse);
+        if (found)
         {
             diffuseOut = float4(diffuse, linearDepth);
             if (_PurrGIReflect.x > 0.5)
@@ -55,7 +128,14 @@ void PurrGIScreenResolve(uint3 id : SV_DispatchThreadID)
                 dominant = normalize(lerp(dominant, R, saturate(smoothstep(0.0, 1.0, roughness * roughness))));
                 float3 refl;
                 if (PurrGIIrradiance(positionWS, dominant, V, refl))
+                {
+                    // the world probes' reflection dimmed as much as the screen probes' diffuse is below the world probes'
+                    // here (their occlusion: no open-sky sheen under an awning)
+                    float3 worldDiffuse;
+                    if (_PurrSPResolve.x > 0.5 && _PurrSPResolve.y > 0.5 && spWeight > 0.0 && PurrGIIrradiance(positionWS, n, V, worldDiffuse))
+                        refl *= saturate(Luminance(diffuse) / max(Luminance(worldDiffuse), 1e-6));
                     reflOut = float4(refl, 1.0);
+                }
             }
         }
         normalOut = PackNormalOctQuadEncode(n) * 0.5 + 0.5;

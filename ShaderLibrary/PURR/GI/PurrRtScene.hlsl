@@ -126,7 +126,13 @@ bool PurrRtTraceClosest(float3 origin, float3 direction, float tMin, float tMax,
     return PurrRtTraceClosest(origin, direction, tMin, tMax, albedoMip, RAY_FLAG_NONE, hit);
 }
 
-// anything between origin + tMin and origin + tMax (shadow rays)
+#define PURR_RT_PROXY 4u
+
+// anything between origin + tMin and origin + tMax (shadow rays). Every candidate comes to the loop (RAY_FLAG_FORCE_NON_OPAQUE;
+// geometry is built opaque for the closest-hit rays of GI and reflections): the back faces of single-sided proxies
+// (PurrRtScene.GeometryFlags.Proxy, VGeo's coarse cuts) are skipped - a ray that starts under the proxy of the surface it
+// leaves (VGeo's terrain over the dunes' hollows) passes through it; the occluders it meets after are hit from the front.
+// (Hardware back-face culling on the proxies instead hung the GPU in the Bistro.)
 bool PurrRtOccluded(float3 origin, float3 direction, float tMin, float tMax)
 {
     RayDesc ray;
@@ -134,15 +140,18 @@ bool PurrRtOccluded(float3 origin, float3 direction, float tMin, float tMax)
     ray.Direction = direction;
     ray.TMin = tMin;
     ray.TMax = tMax;
-    // back faces culled where the instance allows it - single-sided proxies (PurrRtScene.GeometryFlags.Proxy): a ray that
-    // starts under the coarse proxy of the surface it leaves (VGeo's terrain over the dunes' hollows) passes through it;
-    // the occluders it meets after are hit from the front
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> q;
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_NON_OPAQUE> q;
     q.TraceRayInline(_PurrRtScene, RAY_FLAG_NONE, 0xFF, ray);
     while (q.Proceed())
     {
-        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-            PurrRtAlphaPass(q.CandidateInstanceID(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
+        if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE)
+            continue;
+        uint4 geo;
+        uint3 vi;
+        PurrRtTriangle(q.CandidateInstanceID(), q.CandidatePrimitiveIndex(), geo, vi);
+        if (!q.CandidateTriangleFrontFace() && (geo.w & (PURR_RT_PROXY | PURR_RT_DOUBLE_SIDED)) == PURR_RT_PROXY)
+            continue;
+        if (PurrRtAlphaPass(q.CandidateInstanceID(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
             q.CommitNonOpaqueTriangleHit();
     }
     return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;

@@ -29,6 +29,7 @@ namespace UnityEngine.Rendering.Universal
             public float skyIntensity = 1f;
             public float skyMip = 3f; // the sky cubemap's mip on escaping rays (< 0: the ambient probe only)
             public bool reflections = true; // the sky's reflection from the probes (occluded) instead of the sky cubemap
+            public bool screenProbes = false; // PURR GI screen probes for the main camera (PurrGIScreenPass)
         }
 
         public static readonly ProbeSettings Probes = new ProbeSettings();
@@ -156,6 +157,7 @@ namespace UnityEngine.Rendering.Universal
                 Probes.skyIntensity = volume.skyIntensity.value;
                 Probes.localLights = volume.localLights.value;
                 Probes.decorrelatedRays = volume.decorrelatedRays.value;
+                Probes.screenProbes = volume.screenProbes.value;
             }
             var cmd = CommandBufferPool.Get("PURR GI");
             try
@@ -336,6 +338,11 @@ namespace UnityEngine.Rendering.Universal
             var skyCube = PurrSky.Texture != null ? PurrSky.Texture : CoreUtils.blackCubeTexture;
             cmd.SetComputeTextureParam(s_RayShader, s_KRays, Ids.SkyCube, skyCube);
             cmd.SetComputeVectorParam(s_RayShader, Ids.SkyHdr, PurrSky.Texture != null ? PurrSky.HDRDecodeValues : new Vector4(1f, 1f, 0f, 0f));
+            s_HitSunDir = sunDir;
+            s_HitSunRadiance = sunRad;
+            s_HitSkyParams = new Vector4(s.skyMip, s.skyIntensity, 0f, 0f);
+            s_HitSkyCube = skyCube;
+            s_HitSkyHdr = PurrSky.Texture != null ? PurrSky.HDRDecodeValues : new Vector4(1f, 1f, 0f, 0f);
             cmd.SetComputeMatrixParam(s_BlendShader, Ids.Rotation, rotation);
             cmd.SetComputeVectorParam(s_BlendShader, Ids.Blend, new Vector4(Mathf.Clamp01(s.hysteresis), 1.5f, s.backfaceLimit, Mathf.Clamp(s.presentFade, 0.01f, 1f)));
             cmd.SetComputeTextureParam(s_BlendShader, s_KBlendIrr, Ids.Rays, s_Rays);
@@ -510,6 +517,29 @@ namespace UnityEngine.Rendering.Universal
         // not reach compute shaders - the cascades would read zeros)
         static Texture s_LookupIrradiance;
         static Vector4 s_LookupParams, s_LookupGrid, s_LookupAtlas, s_LookupReflect;
+
+        // this frame's hit shading inputs (sun, sky) for other ray shaders (BindHitShading)
+        static Vector4 s_HitSunDir, s_HitSunRadiance, s_HitSkyParams, s_HitSkyHdr;
+        static Texture s_HitSkyCube;
+
+        /// <summary>
+        /// Binds what PurrGIRayRadiance (PurrGIHitShading.hlsl) needs to a compute kernel - the ray tracing scene, the local
+        /// lights, this frame's sun and sky and the probe lookup (multi-bounce); false while the lookup is off.
+        /// </summary>
+        internal static bool BindHitShading(CommandBuffer cmd, ComputeShader cs, int kernel)
+        {
+            if (!BindLookup(cmd, cs, kernel) || s_AmbientBuffer == null || s_HitSkyCube == null)
+                return false;
+            PurrRtScene.Bind(cmd, cs, kernel);
+            PurrRtLights.Bind(cmd, cs, kernel);
+            cmd.SetComputeVectorParam(cs, Ids.SunDir, s_HitSunDir);
+            cmd.SetComputeVectorParam(cs, Ids.SunRadiance, s_HitSunRadiance);
+            cmd.SetComputeVectorParam(cs, Ids.SkyParams, s_HitSkyParams);
+            cmd.SetComputeVectorParam(cs, Ids.SkyHdr, s_HitSkyHdr);
+            cmd.SetComputeBufferParam(cs, kernel, Ids.Sky, s_AmbientBuffer);
+            cmd.SetComputeTextureParam(cs, kernel, Ids.SkyCube, s_HitSkyCube);
+            return true;
+        }
 
         /// <summary>Binds PURR GI's probe lookup (PurrGIIrradiance) to a compute kernel; false while the lookup is off.</summary>
         internal static bool BindLookup(CommandBuffer cmd, ComputeShader cs, int kernel)

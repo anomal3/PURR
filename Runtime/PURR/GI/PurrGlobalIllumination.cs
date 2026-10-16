@@ -41,5 +41,8 @@ namespace UnityEngine.Rendering.Universal
 
         [Tooltip("Every probe turns its rays by a random rotation of its own (else one rotation for all the probes of a frame): the probes around a point, updated in the same frame, do not sample the same directions and share their errors. No cost. Indoors lit through a door or by lamps the indirect light still 'breathes' a few % with a still camera: more Rays Per Probe and a higher Hysteresis reduce that (the Bistro café: 128 rays / 0.98 - +0.27 ms at 1080p on an RTX 3060 - 2.6 x less than 64 / 0.97).")]
         public BoolParameter decorrelatedRays = new BoolParameter(true);
+
+        [Tooltip("Screen probes (Lumen-style final gather, the HDRP fork's): a probe per 16 x 16 pixel tile of the main camera traces 32 rays over its surface's hemisphere each frame, accumulated over frames and filtered; the opaque lighting's diffuse GI comes from them where they match (the world probes fill in at edges). They see what the world probes (1.5 m apart) miss: under tables, chairs against walls, the bounce under an awning. Forward / Forward+ main camera; implies GI at half resolution.")]
+        public BoolParameter screenProbes = new BoolParameter(false);
     }
 }
