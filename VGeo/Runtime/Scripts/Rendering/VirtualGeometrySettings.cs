@@ -71,8 +71,8 @@ namespace VGeo
     {
         [Tooltip("Maximum projected simplification error in pixels (mobile; XR: pixels of the eye texture). Quest 2, rock scene: 2 px 16.0 ms GPU, 3 px 12.9 ms (38 % fewer triangles, slightly more faceted without normal maps), 4 px 11.7 ms.")]
         [Range(0.25f, 16f)] public float pixelError = 3f;
-        [Tooltip("Maximum projected simplification error in shadow-map texels (mobile).")]
-        [Range(0.25f, 32f)] public float shadowTexelError = 3f;
+        [Tooltip("Maximum projected simplification error in shadow-map texels (mobile). Quest 2, world scene: 3 -> 6 texels cut the shadow casters' triangles by a third (-1.5 ms in a heavy view).")]
+        [Range(0.25f, 32f)] public float shadowTexelError = 6f;
         [Tooltip("Shadow map resolution assumed for shadow LOD selection (mobile).")]
         public int shadowResolution = 1024;
         [Tooltip("Grass density LOD start (m, mobile; 0 = off).")]
