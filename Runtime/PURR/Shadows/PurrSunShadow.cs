@@ -73,6 +73,9 @@ namespace UnityEngine.Rendering.Universal
         static PurrGIScreenPass s_GIScreenPass;
         static ComputeShader s_GIScreenShader;
         static Material s_FogMaterial;
+        static PurrVolumetricCloudsPass s_CloudsPass;
+        static ComputeShader s_CloudsShader;
+        static Material s_CloudsMaterial;
         static int s_PruneFrame;
 
         internal static void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
@@ -85,6 +88,7 @@ namespace UnityEngine.Rendering.Universal
             AddSunShadowPasses(universal, ref renderingData);
             AddHbaoPass(universal, ref renderingData);
             AddReflectionPasses(universal, ref renderingData);
+            AddCloudsPass(universal, ref renderingData);
             AddFogPass(universal, ref renderingData);
             AddGIScreenPass(universal, ref renderingData);
         }
@@ -105,6 +109,36 @@ namespace UnityEngine.Rendering.Universal
             s_GIScreenPass ??= new PurrGIScreenPass();
             s_GIScreenPass.Setup(s_GIScreenShader);
             renderer.EnqueuePass(s_GIScreenPass);
+        }
+
+        // PURR Volumetric Clouds: HDRP's clouds behind the opaque objects, before PURR Fog (enqueued first, same event)
+        static void AddCloudsPass(UniversalRenderer renderer, ref RenderingData renderingData)
+        {
+            ref var cameraData = ref renderingData.cameraData;
+            var type = cameraData.cameraType;
+            if (!PurrRenderFeatures.Current.volumetricClouds || !SystemInfo.supportsComputeShaders || cameraData.xr.enabled ||
+                cameraData.camera.orthographic || cameraData.renderType != CameraRenderType.Base ||
+                (type != CameraType.Game && type != CameraType.SceneView))
+                return;
+            var settings = VolumeManager.instance.stack.GetComponent<PurrVolumetricClouds>();
+            if (settings == null || !settings.IsActive())
+                return;
+            if (s_CloudsShader == null)
+            {
+                s_CloudsShader = Resources.Load<ComputeShader>("PurrClouds");
+                if (s_CloudsShader == null)
+                    return;
+            }
+            if (s_CloudsMaterial == null)
+            {
+                var shader = Resources.Load<Shader>("PurrCloudsComposite");
+                if (shader == null || !shader.isSupported)
+                    return;
+                s_CloudsMaterial = CoreUtils.CreateEngineMaterial(shader);
+            }
+            s_CloudsPass ??= new PurrVolumetricCloudsPass();
+            if (s_CloudsPass.Setup(s_CloudsShader, s_CloudsMaterial, settings))
+                renderer.EnqueuePass(s_CloudsPass);
         }
 
         // PURR Fog: HDRP's fog over the opaque objects and the sky, where a volume enables it
@@ -246,6 +280,11 @@ namespace UnityEngine.Rendering.Universal
             CoreUtils.Destroy(s_FogMaterial);
             s_FogMaterial = null;
             s_FogPass = null;
+            CoreUtils.Destroy(s_CloudsMaterial);
+            s_CloudsMaterial = null;
+            s_CloudsPass = null;
+            s_CloudsShader = null;
+            PurrVolumetricCloudsPass.Cleanup();
             s_GIScreenPass = null;
             s_GIScreenShader = null;
             PurrReflectionsSystem.Cleanup();

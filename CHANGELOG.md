@@ -10,6 +10,11 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.16] - PURR 0.16 - 2026-10-16
+U15: PURR Volumetric Clouds - HDRP's volumetric clouds (cloud model, presets, lighting) as a volume component
+(PURR/Volumetric Clouds) and a render feature switch; traced at half or quarter resolution, accumulated over frames,
+composited behind the opaque objects before PURR Fog. The package's author in package.json.
+
 ### [17.4.15] - PURR 0.15 - 2026-10-16
 The first numbered version: milestones U0-U14 (`PURR~/Milestones.md`) - PURR/Lit, physical light units and exposure, PURR GI
 (ray-traced probes), sun clipmap shadows, contact shadows, HBAO, multi-bounce AO, PURR Reflections and glass, PURR Sky and

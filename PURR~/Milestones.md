@@ -360,6 +360,51 @@ comparison of URP and PURR with and without VGeo; own icons for PURR's component
 * PurrRenderFeatures.stockUrp (tools: every PURR feature off - URP's own passes) for the quarry's 2 x 2 video with and without
   VGeo (quarry_2x2.py); without VGeo PURR GI stays off: its ray tracing scene rebuilt from the raw meshes hung the GPU.
 
+## U15 - PURR Volumetric Clouds (2026-10-16, the user: "clouds as a feature, carry over HDRP's features")
+
+After the Quest work (VGeoQuest) the user asked to go back to porting HDRP's features to PURR, clouds first. Version 17.4.16.
+
+Plan - HDRP's volumetric clouds (VolumetricCloudsUtilities.hlsl: the cloud model and its lighting kept as they are), its
+own passes on URP:
+* **Volume component** `PURR/Volumetric Clouds`: HDRP's parameters of the Simple and Manual modes - presets (Sparse, Cloudy,
+  Overcast, Stormy, Custom) and the Quality mode's micro erosion, altitude and range, density / erosion / AO curves (baked
+  into a 64-texel LUT as HDRP), shape and erosion factor / scale / offset, scattering tint, powder, multi-scattering,
+  ambient and sun dimmers, wind (km/h, orientation, per-layer speed multipliers, vertical speeds), steps, temporal
+  accumulation, a cloud map and LUT for Manual. Advanced mode (cumulus / alto-stratus / cumulonimbus maps): later.
+* **Trace** (compute, half resolution, every pixel each frame - no checkerboard): HDRP's TraceVolumetricRay against the
+  farthest scene depth of its 2 x 2 pixels (sky pixels win: no halo of missing clouds around silhouettes), the start
+  jittered per frame (interleaved gradient noise with a frame offset - PURR has no blue-noise sequence). Output: lighting
+  (pre-exposed) and transmittance, the mean cloud distance.
+* **Lighting**: the sun is URP's main light (`_MainLightColor` x pi: PURR's lights are pre-exposed lux / pi and already
+  attenuated by PURR/Skybox Physical's atmosphere, so no EvaluateSunColorAttenuation); the ambient term from PURR Sky's
+  convolved cubemap (`_GlossyEnvironmentCubeMap`, its blurriest mip straight up and down) instead of HDRP's SH probe with
+  the Cornette-Shanks convolution, times PURR's exposure.
+* **Planet**: centre (0, -R, 0) in world space (URP has no camera-relative rendering), R = 6378.1 km (HDRP's default).
+* **Temporal accumulation** (half resolution): the history reprojected with the mean cloud distance into the previous
+  frame's view-projection (the sky has no motion vectors - HDRP's EvaluateCloudMotionVectors), clamped to the 3 x 3
+  neighbourhood (HDRP's ghosting reduction), blended by the volume's factor; reset when the sun turns more than a few
+  degrees. Per camera ping-pong histories (as PURR HBAO).
+* **Composite** (full resolution, after the skybox, before PURR Fog and the transparent objects): bilinear upsample of
+  the accumulated clouds, rejected where the scene is nearer than the clouds (HDRP's manual z test), blended as colour x
+  transmittance + lighting; PURR Fog then fogs the clouds as the sky. HDRP's perceptual blending (transmittance in
+  tonemapped space near the sun) as an option.
+* Render feature switch "PURR Volumetric Clouds" (Project Settings > Graphics > URP > PURR).
+
+Risks: the trace's cost at 1080p (HDRP: 64 primary x 6 light steps at quarter resolution with checkerboard ~1 ms on an
+RTX 3060) - half resolution without checkerboard is 4 x the rays: quality setting to drop to quarter resolution if it is
+too slow; the clouds in reflections / PURR GI's sky (PURR Sky captures the skybox material only) and cloud shadows on the
+ground - next steps, not this one; XR: single-pass instanced needs TEXTURE2D_X - first version for non-XR cameras.
+
+Done (first version): Runtime/PURR/Clouds (volume component, pass), Shaders/PURR/Resources/PurrClouds.compute (Trace,
+Temporal), PurrCloudsComposite.shader, HDRP's noise textures and LUT copied (new GUIDs). Simple mode (presets, Quality's
+micro erosion) and Manual mode (cloud map, LUT). The trace's ray moves within its pixels per frame (R2): without it the
+clouds near the horizon - smaller than a trace pixel - aliased into fixed blocks. Test scene (AgentScripts/CloudsTest.cs in
+UNaniteUnity): Cloudy / Stormy / Overcast / Sparse look as HDRP's, the block in front cuts them cleanly. The first test
+render hung the GPU once (TDR: both open editors went down) - not reproduced since; the march loop has a hard iteration
+bound now. Cost not measured yet (the editor's frame is CPU-bound, ~5 ms with or without clouds at 1080p). Next: GPU time
+in a player, cloud shadows on the ground, the clouds in PURR Sky's cubemap (reflections, GI), perceptual blending near the
+sun, XR.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -425,3 +470,5 @@ comparison of URP and PURR with and without VGeo; own icons for PURR's component
 * 2026-10-01: U14 - back face shadowing, sun contact shadows (kerbs, cornices), horizon occlusion, TAA before depth of field,
   the physical sky attenuates the sun (the desert's colour as HDRP's), PURR Skinning batched and measured, component icons,
   stock URP switch; video PURR_Quarry_2x2.
+* 2026-10-16: U15 - PURR Volumetric Clouds (HDRP's cloud model and lighting, own trace / temporal / composite passes),
+  package version 17.4.16 (PURR 0.16), author in package.json.
