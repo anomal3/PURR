@@ -472,8 +472,13 @@ distribution uniformity, light / ambient dimmers, voxel size, slices, history we
 * Test (UNaniteUnity AgentScripts/FogTest.cs, scene Assets/UNaniteTest/PURR/Fog/FogDemo.unity: a low sun behind a
   colonnade): the forward-scattering glow around the sun and the pillars' shadows in the fog. GPU at 1920 x 1080 (RTX 3060,
   tools/fog_qab.py): 0.246 ms (8 px, 64 slices), 0.636 (4 px), 0.528 (128 slices); PURR Fog's pass unchanged (0.07).
-Next: point / spot lights in the fog (HDRP's local lights - the café's lamps), VGeo's sun clipmap shadow beyond the
-cascades, local fog volumes, the XY filter (HDRP's VolumetricLightingFiltering). 17.4.22.
+Step 2 (17.4.23) - point and spot lights: the 32 nearest that reach into the volumetric range, gathered when the pass
+is enqueued (UniversalRenderPipeline.InitializeLightConstants_Common: PURR's units, URP's distance / angle attenuation;
+x pi as for the sun), per froxel with the Henyey-Greenstein phase, no shadows; Volumetric Local Lights Dimmer. Gathering
+them while recording broke the frame (black): Forward+'s TilingJob / ZBinningJob were still using the visible lights.
+Night test (FogTest lamps): glows around the lamps, the spot light's cone in the fog.
+Next: the lamps' shadows in the fog, VGeo's sun clipmap shadow beyond the cascades, local fog volumes, the XY filter
+(HDRP's VolumetricLightingFiltering).
 
 ## Log
 
@@ -548,3 +553,4 @@ cascades, local fog volumes, the XY filter (HDRP's VolumetricLightingFiltering).
 * 2026-10-16: U16 - URP decals checked on PURR/Lit and VGeo, VGeo terrain resolve receives decals (17.4.20).
 * 2026-10-16: U17 - PURR Reflections in deferred (17.4.21).
 * 2026-10-16: U18 - PURR Volumetric Fog (17.4.22).
+* 2026-10-16: U18 step 2 - point and spot lights in the volumetric fog (17.4.23).

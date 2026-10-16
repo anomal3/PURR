@@ -188,7 +188,7 @@ namespace UnityEngine.Rendering.Universal
             {
                 s_VolumetricFogShader ??= Resources.Load<ComputeShader>("PurrVolumetricFog");
                 s_VolumetricFogPass ??= new PurrVolumetricFogPass();
-                if (s_VolumetricFogPass.Setup(s_VolumetricFogShader, settings))
+                if (s_VolumetricFogPass.Setup(s_VolumetricFogShader, settings, ref renderingData))
                     renderer.EnqueuePass(s_VolumetricFogPass);
             }
             s_FogPass ??= new PurrFogPass();

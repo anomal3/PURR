@@ -10,6 +10,10 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.23] - PURR 0.23 - 2026-10-16
+U18 step 2: point and spot lights in PURR Volumetric Fog (the 32 nearest that reach into its range, URP's attenuation,
+no shadows; PURR Fog's Volumetric Local Lights Dimmer).
+
 ### [17.4.22] - PURR 0.22 - 2026-10-16
 U18: PURR Volumetric Fog (PURR Fog's Volumetric Fog, HDRP's volumetric fog): a froxel grid (8 px columns, 64 logarithmic
 slices up to Volumetric Fog Distance) of PURR Fog's height fog lit by the main light with its shadow cascades (light

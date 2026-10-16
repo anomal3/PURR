@@ -4,7 +4,8 @@
 // uniformity) - holds, per column, the fog in front of each slice's far end integrated from the camera:
 //
 //   Column    per froxel: PURR Fog's height fog density at its (jittered) centre, lit by the main light (URP's shadow
-//             cascades, Henyey-Greenstein phase of the anisotropy) and PURR Sky's ambient light; the in-scattered radiance
+//             cascades, Henyey-Greenstein phase of the anisotropy), the point and spot lights near the camera (URP's
+//             attenuation, no shadows) and PURR Sky's ambient light; the in-scattered radiance
 //             blended with the previous frame's at the reprojected centre (the jitter averages over the froxel); then
 //             integrated along the column as HDRP: in-scattered light (pre-exposed) and transmittance up to the slice's end,
 //             stopped at the depth buffer's geometry
@@ -52,7 +53,9 @@ float4 _PurrVolFogMedium;      // x: extinction at the base, y: base height, z: 
 float4 _PurrVolFogAlbedo;      // rgb: single-scattering albedo, w: history weight
 float4 _PurrVolFogSunDir;      // towards the sun
 float4 _PurrVolFogSunColor;    // pre-exposed illuminance (lux x exposure), times the volumetric dimmer
-float4 _PurrVolFogAmbient;     // x: ambient dimmer, y: sky mip
+float4 _PurrVolFogAmbient;     // x: ambient dimmer, y: sky mip, z: point / spot lights
+StructuredBuffer<float4> _PurrVolFogLights; // per point / spot light: (position), (pre-exposed intensity x dimmer), URP's
+                                            // attenuation (1 / range^2, -, spot scale, spot offset), (spot direction, 1 = spot)
 
 float LinearEyeDepthVf(float d)
 {
@@ -141,6 +144,27 @@ void Column(uint3 id : SV_DispatchThreadID)
 
         float extinction = Extinction(positionWS);
         float3 radiance = _PurrVolFogSunColor.rgb * (phase * MainLightShadow(positionWS)) + ambient;
+        // point and spot lights (HDRP's local lights in the fog; URP's distance and angle attenuation)
+        uint lightCount = (uint)_PurrVolFogAmbient.z;
+        for (uint li = 0; li < lightCount; li++)
+        {
+            float4 lp = _PurrVolFogLights[li * 4 + 0];
+            float4 lc = _PurrVolFogLights[li * 4 + 1];
+            float4 la = _PurrVolFogLights[li * 4 + 2];
+            float4 ls = _PurrVolFogLights[li * 4 + 3];
+            float3 toLight = lp.xyz - positionWS;
+            float d2 = max(dot(toLight, toLight), 1e-2);
+            float3 l = toLight * rsqrt(d2);
+            float factor = d2 * la.x;
+            float smooth = saturate(1.0 - factor * factor);
+            float atten = smooth * smooth / d2;
+            if (ls.w > 0.0)
+            {
+                float a = saturate(dot(ls.xyz, l) * la.z + la.w);
+                atten *= a * a;
+            }
+            radiance += lc.rgb * (atten * HenyeyGreensteinPhaseFunction(_PurrVolFogMedium.w, dot(dir, l)));
+        }
 
         // temporal: the previous frame's radiance at this point (the jitter averages the froxel)
         if (_PurrVolFogScreen.w > 0.0)

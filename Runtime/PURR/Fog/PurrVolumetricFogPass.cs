@@ -34,6 +34,7 @@ namespace UnityEngine.Rendering.Universal
             public static readonly int SunDir = Shader.PropertyToID("_PurrVolFogSunDir");
             public static readonly int SunColor = Shader.PropertyToID("_PurrVolFogSunColor");
             public static readonly int Ambient = Shader.PropertyToID("_PurrVolFogAmbient");
+            public static readonly int Lights = Shader.PropertyToID("_PurrVolFogLights");
             // PurrFog.hlsl
             public static readonly int Texture = Shader.PropertyToID("_PurrVolFogTexture");
             public static readonly int Params = Shader.PropertyToID("_PurrVolFogParams");
@@ -72,6 +73,10 @@ namespace UnityEngine.Rendering.Universal
         }
         internal static Result current;
 
+        const int k_MaxLights = 32;
+        static GraphicsBuffer s_LightBuffer;
+        static readonly List<(float distance, int index)> s_LightOrder = new List<(float, int)>();
+
         ComputeShader m_Shader;
         int m_Kernel;
         PurrFog m_Settings;
@@ -82,8 +87,17 @@ namespace UnityEngine.Rendering.Universal
             renderPassEvent = RenderPassEvent.BeforeRenderingTransparents;
         }
 
-        internal bool Setup(ComputeShader shader, PurrFog settings)
+        // the camera's point / spot lights, gathered when the pass is enqueued: during the recording Forward+'s jobs
+        // (TilingJob, ZBinningJob) are using the visible lights - touching them there threw and broke the frame
+        readonly Vector4[] m_Lights = new Vector4[k_MaxLights * 4];
+        int m_LightCount;
+
+        internal bool Setup(ComputeShader shader, PurrFog settings, ref RenderingData renderingData)
         {
+            var camera = renderingData.cameraData.camera;
+            float range = Mathf.Max(settings.volumetricFogDistance.value, camera.nearClipPlane * 2f);
+            m_LightCount = CollectLights(renderingData.lightData.visibleLights, renderingData.lightData.mainLightIndex,
+                camera.transform.position, range, settings.volumetricLocalLightsDimmer.value, m_Lights);
             if (shader == null)
                 return false;
             if (m_Shader != shader)
@@ -102,6 +116,8 @@ namespace UnityEngine.Rendering.Universal
                 h.Release();
             s_Histories.Clear();
             current = default;
+            s_LightBuffer?.Release();
+            s_LightBuffer = null;
         }
 
         static RTHandle Alloc3D(Vector3Int size, string name) =>
@@ -149,6 +165,40 @@ namespace UnityEngine.Rendering.Universal
             public TextureHandle depth, historyPrev, historyCurr, output;
             public Vector4 size, screen, proj, z, camera, decode, encode, prevOffset, medium, albedo, sunDir, sunColor, ambient;
             public Matrix4x4 viewToWorld, reproject;
+            public Vector4[] lights = new Vector4[k_MaxLights * 4];
+            public int lightCount;
+            public GraphicsBuffer lightBuffer;
+        }
+
+        // the point and spot lights that reach into the volumetric range, nearest first (URP's light constants: PURR's units)
+        static int CollectLights(Unity.Collections.NativeArray<VisibleLight> lights, int mainLightIndex, Vector3 cameraPos, float range, float dimmer, Vector4[] output)
+        {
+            if (dimmer <= 0f || !lights.IsCreated)
+                return 0;
+            s_LightOrder.Clear();
+            for (int i = 0; i < lights.Length; i++)
+            {
+                if (i == mainLightIndex)
+                    continue;
+                var vl = lights[i];
+                if (vl.lightType != LightType.Point && vl.lightType != LightType.Spot)
+                    continue;
+                float d = Vector3.Distance(vl.localToWorldMatrix.GetColumn(3), cameraPos);
+                if (d - vl.range < range)
+                    s_LightOrder.Add((d, i));
+            }
+            s_LightOrder.Sort((a, b) => a.distance.CompareTo(b.distance));
+            int n = Mathf.Min(s_LightOrder.Count, k_MaxLights);
+            for (int k = 0; k < n; k++)
+            {
+                UniversalRenderPipeline.InitializeLightConstants_Common(lights, s_LightOrder[k].index, out var pos, out var color, out var atten, out var spotDir, out _);
+                bool spot = lights[s_LightOrder[k].index].lightType == LightType.Spot;
+                output[k * 4 + 0] = pos;
+                output[k * 4 + 1] = color * (Mathf.PI * dimmer); // URP's colour is intensity x exposure / pi in PURR
+                output[k * 4 + 2] = atten;
+                output[k * 4 + 3] = new Vector4(spotDir.x, spotDir.y, spotDir.z, spot ? 1f : 0f);
+            }
+            return n;
         }
 
         // HDRP: exp(-d / H) = 0.001 at the layer's depth d (PurrFogPass)
@@ -216,7 +266,11 @@ namespace UnityEngine.Rendering.Universal
                 data.albedo = new Vector4(albedo.r, albedo.g, albedo.b, s.volumetricHistoryWeight.value);
                 data.sunDir = sunDir;
                 data.sunColor = sunColor;
-                data.ambient = new Vector4(s.volumetricAmbientDimmer.value, PurrClouds.k_SkyMip, 0f, 0f);
+                data.lightCount = m_LightCount;
+                System.Array.Copy(m_Lights, data.lights, m_LightCount * 4);
+                s_LightBuffer ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured, k_MaxLights * 4, 16) { name = "PURR Volumetric Fog lights" };
+                data.lightBuffer = s_LightBuffer;
+                data.ambient = new Vector4(s.volumetricAmbientDimmer.value, PurrClouds.k_SkyMip, data.lightCount, 0f);
                 data.depth = depth;
                 data.historyPrev = renderGraph.ImportTexture(history.aIsCurrent ? history.a : history.b);
                 data.historyCurr = renderGraph.ImportTexture(history.aIsCurrent ? history.b : history.a);
@@ -247,6 +301,9 @@ namespace UnityEngine.Rendering.Universal
                     cmd.SetComputeVectorParam(cs, Ids.SunDir, d.sunDir);
                     cmd.SetComputeVectorParam(cs, Ids.SunColor, d.sunColor);
                     cmd.SetComputeVectorParam(cs, Ids.Ambient, d.ambient);
+                    if (d.lightCount > 0)
+                        cmd.SetBufferData(d.lightBuffer, d.lights, 0, 0, d.lightCount * 4);
+                    cmd.SetComputeBufferParam(cs, d.kernel, Ids.Lights, d.lightBuffer);
                     cmd.SetComputeTextureParam(cs, d.kernel, Ids.Depth, (RTHandle)d.depth);
                     cmd.SetComputeTextureParam(cs, d.kernel, Ids.History, (RTHandle)d.historyPrev);
                     cmd.SetComputeTextureParam(cs, d.kernel, Ids.HistoryOut, (RTHandle)d.historyCurr);
