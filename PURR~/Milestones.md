@@ -524,6 +524,18 @@ scene (~230 M rays/s); the demo scene's 0.46 / 0.66 ms were a trivial BVH. Next 
 rays for RTAO, a ray budget per frame. Pitfall: the P4 note (culling on every instance, a GPU hang in the HDRP fork) - watch
 for hangs. 17.4.26.
 
+## U22 - half resolution ray-traced shadows and AO (2026-10-16)
+
+U21 showed the real cost of the RT effects in a big scene (quarry, 183 M instanced triangles). Both components got Full
+Resolution (default off, HDRP's RTAO default): PurrRtShadows.compute's Trace / TraceAO / Temporal / Blur run on a grid of
+(w+1)/2 x (h+1)/2 cells (_PurrRtsSize: the grid, _PurrRtsFull: the camera's size and pixels per cell; CellPixel: the 2 x 2
+block's top-left pixel, whose depth and normal the rays start from), the new Upsample kernel returns every pixel the
+2 x 2 nearest cells weighted bilinear x exp(-32 x relative depth difference), the closest in depth when none matches
+(thin objects). RT shadows keep a full-resolution result texture for the sun shadows' resolve; RTAO upsamples into a
+transient texture before FinalAO. GPU at 1920 x 1080 in the quarry (tools/quarry_feat_qab.py, descent pose): RTAO 2 rays
+half 6.39 / full 18.05 ms, RT shadows 1 ray half 3.60 / full 11.21 ms; frame with GI, clouds, fog, RTAO half 28.2 ms.
+Stills (barrels, the stool's thin legs) show no upsampling seams. 17.4.27.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -601,3 +613,4 @@ for hangs. 17.4.26.
 * 2026-10-16: U19 - PURR Ray-Traced Shadows (17.4.24).
 * 2026-10-16: U20 - PURR Ray-Traced Ambient Occlusion (17.4.25).
 * 2026-10-16: U21 - shadow rays through VGeo's proxies (17.4.26).
+* 2026-10-16: U22 - half resolution RT shadows and RTAO (17.4.27).

@@ -10,11 +10,15 @@
 //   TraceAO   PURR Ray-Traced Ambient Occlusion (PurrRtaoPass, HDRP's RTAO): cosine-distributed rays over the normal's
 //             hemisphere, occluded within the radius: (visibility, linear depth); Temporal and Blur filter it as the shadow
 //   FinalAO   visibility ^ intensity into URP's SSAO texture (R8)
+//   Upsample  half resolution (Full Resolution off): Trace / TraceAO, Temporal and Blur run on a w/2 x h/2 grid, each cell
+//             the top-left pixel of its 2 x 2 block; this brings the result back to every pixel - the 2 x 2 nearest cells,
+//             bilinear weights x depth similarity (joint bilateral)
 #pragma kernel Trace
 #pragma kernel Temporal
 #pragma kernel Blur
 #pragma kernel TraceAO
 #pragma kernel FinalAO
+#pragma kernel Upsample
 #pragma require inlineraytracing
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
@@ -28,7 +32,8 @@ Texture2D<float2> _PurrRtsHistory;    // the previous frame's
 RWTexture2D<float2> _PurrRtsOutput;
 SamplerState s_linear_clamp_sampler;
 
-float4 _PurrRtsSize;        // xy: resolution, z: frame index, w: rays per pixel
+float4 _PurrRtsSize;        // xy: the grid's resolution (traced cells), z: frame index, w: rays per pixel
+float4 _PurrRtsFull;        // xy: the camera's resolution, z: pixels per cell (1: full resolution, 2: half)
 float4 _PurrRtsProj;        // x: 1 / P00, y: 1 / P11, z: far plane, w: tan of the sun's angular radius
 float4 _PurrRtsZ;           // _ZBufferParams of the camera
 float4 _PurrRtsCamera;      // xyz: camera position, w: max ray length (m)
@@ -44,10 +49,16 @@ float LinearEyeDepthRts(float d)
     return 1.0 / (_PurrRtsZ.z * d + _PurrRtsZ.w);
 }
 
-// view direction (world, unnormalised view-space length in w) of a pixel (OpenGL rows: the textures' memory rows)
+// the camera pixel a grid cell stands for (half resolution: its 2 x 2 block's top-left)
+uint2 CellPixel(uint2 id)
+{
+    return min(id * (uint)_PurrRtsFull.z, (uint2)_PurrRtsFull.xy - 1u);
+}
+
+// view direction (world, unnormalised view-space length in w) of a camera pixel position (OpenGL rows: the textures' memory rows)
 float4 ViewRay(float2 pos)
 {
-    float2 ndc = pos / _PurrRtsSize.xy * 2.0 - 1.0;
+    float2 ndc = pos / _PurrRtsFull.xy * 2.0 - 1.0;
     float3 viewDir = float3(ndc.x * _PurrRtsProj.x, ndc.y * _PurrRtsProj.y, -1.0);
     float len = length(viewDir);
     return float4(mul((float3x3)_PurrRtsViewToWorld, viewDir) / len, len);
@@ -58,15 +69,16 @@ void Trace(uint3 id : SV_DispatchThreadID)
 {
     if (any(id.xy >= (uint2)_PurrRtsSize.xy))
         return;
-    float eye = LinearEyeDepthRts(_PurrRtsDepth[id.xy]);
+    uint2 px = CellPixel(id.xy);
+    float eye = LinearEyeDepthRts(_PurrRtsDepth[px]);
     if (eye >= _PurrRtsProj.z * 0.999)
     {
         _PurrRtsOutput[id.xy] = float2(1.0, eye);
         return;
     }
-    float4 ray = ViewRay((float2)id.xy + 0.5);
+    float4 ray = ViewRay((float2)px + 0.5);
     float3 P = _PurrRtsCamera.xyz + ray.xyz * (eye * ray.w);
-    float3 N = _PurrRtsNormals[id.xy].xyz;
+    float3 N = _PurrRtsNormals[px].xyz;
     N = dot(N, N) > 1e-6 ? normalize(N) : -ray.xyz;
     float3 L = _PurrRtsSun.xyz;
     // off the surface along its normal (and towards the camera), scaled with the distance (depth precision)
@@ -98,7 +110,7 @@ void Temporal(uint3 id : SV_DispatchThreadID)
     float2 result = current;
     if (_PurrRtsParams.x > 0.0 && current.y < _PurrRtsProj.z * 0.999)
     {
-        float4 ray = ViewRay((float2)id.xy + 0.5);
+        float4 ray = ViewRay((float2)CellPixel(id.xy) + 0.5);
         float4 prevClip = mul(_PurrRtsReproject, float4(ray.xyz * (current.y * ray.w), 1.0));
         float2 prevUV = prevClip.xy / prevClip.w * 0.5 + 0.5;
         if (prevClip.w > 0.0 && all(prevUV > 0.0) && all(prevUV < 1.0))
@@ -138,15 +150,16 @@ void TraceAO(uint3 id : SV_DispatchThreadID)
 {
     if (any(id.xy >= (uint2)_PurrRtsSize.xy))
         return;
-    float eye = LinearEyeDepthRts(_PurrRtsDepth[id.xy]);
+    uint2 px = CellPixel(id.xy);
+    float eye = LinearEyeDepthRts(_PurrRtsDepth[px]);
     if (eye >= _PurrRtsProj.z * 0.999)
     {
         _PurrRtsOutput[id.xy] = float2(1.0, eye);
         return;
     }
-    float4 ray = ViewRay((float2)id.xy + 0.5);
+    float4 ray = ViewRay((float2)px + 0.5);
     float3 P = _PurrRtsCamera.xyz + ray.xyz * (eye * ray.w);
-    float3 N = _PurrRtsNormals[id.xy].xyz;
+    float3 N = _PurrRtsNormals[px].xyz;
     N = dot(N, N) > 1e-6 ? normalize(N) : -ray.xyz;
     float3 origin = P + N * (_PurrRtsParams.w * (1.0 + eye));
     float3 T = normalize(cross(abs(N.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0), N));
@@ -172,4 +185,36 @@ void FinalAO(uint3 id : SV_DispatchThreadID)
     if (any(id.xy >= (uint2)_PurrRtsSize.xy))
         return;
     _PurrRtsFinal[id.xy] = pow(saturate(_PurrRtsInput[id.xy].x), _PurrRtsAo.y);
+}
+
+[numthreads(8, 8, 1)]
+void Upsample(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_PurrRtsFull.xy))
+        return;
+    float eye = LinearEyeDepthRts(_PurrRtsDepth[id.xy]);
+    // the cell of this pixel's block and its neighbours towards the pixel (odd pixels lie between two cells' pixels)
+    int2 cell = (int2)(id.xy >> 1);
+    int2 side = int2((id.x & 1u) != 0u ? 1 : -1, (id.y & 1u) != 0u ? 1 : -1);
+    float2 f = (float2)(id.xy & 1u) * 0.5; // bilinear: 0 on a cell's pixel, 0.5 half way to the next one
+    int2 maxCell = (int2)_PurrRtsSize.xy - 1;
+    float sum = 0.0, weight = 0.0, nearest = 1.0, nearestDelta = 1e30;
+    [unroll]
+    for (int j = 0; j < 4; j++)
+    {
+        int2 o = int2(j & 1, j >> 1);
+        float2 s = _PurrRtsInput[clamp(cell + o * side, 0, maxCell)];
+        float bilinear = (o.x != 0 ? f.x : 1.0 - f.x) * (o.y != 0 ? f.y : 1.0 - f.y);
+        float delta = abs(s.y - eye) / max(eye, 1e-3);
+        float w = bilinear * exp(-delta * 32.0);
+        sum += s.x * w;
+        weight += w;
+        if (bilinear > 0.0 && delta < nearestDelta)
+        {
+            nearestDelta = delta;
+            nearest = s.x;
+        }
+    }
+    // no cell on this surface (a thin object between cells): the closest in depth
+    _PurrRtsOutput[id.xy] = float2(weight > 1e-4 ? sum / weight : nearest, eye);
 }

@@ -55,6 +55,9 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("Soft shadows: the bilateral filter after the accumulation.")]
         public BoolParameter denoise = new BoolParameter(true);
 
+        [Tooltip("Rays for every pixel. Off: for one pixel of each 2 x 2 block (a quarter of the rays), brought back to every pixel by depth (joint bilateral upsampling).")]
+        public BoolParameter fullResolution = new BoolParameter(false);
+
         /// <summary>Whether the shadows run.</summary>
         public bool IsActive() => enable.value;
     }
@@ -72,6 +75,7 @@ namespace UnityEngine.Rendering.Universal
             public static readonly int History = Shader.PropertyToID("_PurrRtsHistory");
             public static readonly int Output = Shader.PropertyToID("_PurrRtsOutput");
             public static readonly int Size = Shader.PropertyToID("_PurrRtsSize");
+            public static readonly int Full = Shader.PropertyToID("_PurrRtsFull");
             public static readonly int Proj = Shader.PropertyToID("_PurrRtsProj");
             public static readonly int Z = Shader.PropertyToID("_PurrRtsZ");
             public static readonly int Camera = Shader.PropertyToID("_PurrRtsCamera");
@@ -86,10 +90,10 @@ namespace UnityEngine.Rendering.Universal
 
         sealed class History
         {
-            public RTHandle a, b, final, temp;
+            public RTHandle a, b, final, temp, full; // full: the upsampled result (half resolution only)
             public bool aIsCurrent, valid;
             public Matrix4x4 prevViewProj;
-            public int width, height, frame;
+            public int width, height, traceWidth, traceHeight, frame;
 
             public void Release()
             {
@@ -97,7 +101,8 @@ namespace UnityEngine.Rendering.Universal
                 b?.Release();
                 final?.Release();
                 temp?.Release();
-                a = b = final = temp = null;
+                full?.Release();
+                a = b = final = temp = full = null;
             }
         }
 
@@ -114,7 +119,7 @@ namespace UnityEngine.Rendering.Universal
         internal static Result current;
 
         ComputeShader m_Shader;
-        int m_KTrace, m_KTemporal, m_KBlur;
+        int m_KTrace, m_KTemporal, m_KBlur, m_KUpsample;
         PurrRtShadows m_Settings;
 
         public PurrRtShadowsPass()
@@ -132,6 +137,7 @@ namespace UnityEngine.Rendering.Universal
                 m_KTrace = shader.FindKernel("Trace");
                 m_KTemporal = shader.FindKernel("Temporal");
                 m_KBlur = shader.FindKernel("Blur");
+                m_KUpsample = shader.FindKernel("Upsample");
             }
             m_Settings = settings;
             ConfigureInput(ScriptableRenderPassInput.Depth | ScriptableRenderPassInput.Normal);
@@ -150,7 +156,8 @@ namespace UnityEngine.Rendering.Universal
             RTHandles.Alloc(w, h, colorFormat: GraphicsFormat.R16G16_SFloat, enableRandomWrite: true, filterMode: FilterMode.Bilinear,
                 wrapMode: TextureWrapMode.Clamp, name: name);
 
-        static History HistoryFor(Camera camera, int width, int height)
+        // width x height: the camera's; traceWidth x traceHeight: the traced grid's (half resolution: half of it)
+        static History HistoryFor(Camera camera, int width, int height, int traceWidth, int traceHeight)
         {
             s_Dead.Clear();
             foreach (var kv in s_Histories)
@@ -163,15 +170,19 @@ namespace UnityEngine.Rendering.Universal
             }
             if (!s_Histories.TryGetValue(camera, out var h))
                 s_Histories[camera] = h = new History();
-            if (h.a == null || h.width != width || h.height != height)
+            if (h.a == null || h.width != width || h.height != height || h.traceWidth != traceWidth || h.traceHeight != traceHeight)
             {
                 h.Release();
-                h.a = Alloc(width, height, "PURR RT Shadows History A " + camera.name);
-                h.b = Alloc(width, height, "PURR RT Shadows History B " + camera.name);
-                h.final = Alloc(width, height, "PURR RT Shadows " + camera.name);
-                h.temp = Alloc(width, height, "PURR RT Shadows Temp " + camera.name);
+                h.a = Alloc(traceWidth, traceHeight, "PURR RT Shadows History A " + camera.name);
+                h.b = Alloc(traceWidth, traceHeight, "PURR RT Shadows History B " + camera.name);
+                h.final = Alloc(traceWidth, traceHeight, "PURR RT Shadows " + camera.name);
+                h.temp = Alloc(traceWidth, traceHeight, "PURR RT Shadows Temp " + camera.name);
+                if (traceWidth != width || traceHeight != height)
+                    h.full = Alloc(width, height, "PURR RT Shadows Full " + camera.name);
                 h.width = width;
                 h.height = height;
+                h.traceWidth = traceWidth;
+                h.traceHeight = traceHeight;
                 h.valid = false;
             }
             return h;
@@ -180,10 +191,10 @@ namespace UnityEngine.Rendering.Universal
         class PassData
         {
             public ComputeShader cs;
-            public int kTrace, kTemporal, kBlur, width, height;
-            public bool soft, denoise;
-            public TextureHandle depth, normals, historyPrev, historyCurr, final, temp;
-            public Vector4 size, proj, z, camera, sun, parameters;
+            public int kTrace, kTemporal, kBlur, kUpsample, width, height, traceWidth, traceHeight;
+            public bool soft, denoise, half;
+            public TextureHandle depth, normals, historyPrev, historyCurr, final, temp, full;
+            public Vector4 size, fullSize, proj, z, camera, sun, parameters;
             public Matrix4x4 viewToWorld, reproject;
         }
 
@@ -200,7 +211,9 @@ namespace UnityEngine.Rendering.Universal
                 return;
             var camera = cameraData.camera;
             int w = cameraData.cameraTargetDescriptor.width, h = cameraData.cameraTargetDescriptor.height;
-            var history = HistoryFor(camera, w, h);
+            bool half = !s.fullResolution.value;
+            int tw = half ? (w + 1) / 2 : w, th = half ? (h + 1) / 2 : h;
+            var history = HistoryFor(camera, w, h, tw, th);
 
             float angularDiameter = PurrRenderFeatures.Current.sunAngularDiameter;
             bool soft = angularDiameter > 0f;
@@ -224,11 +237,16 @@ namespace UnityEngine.Rendering.Universal
                 data.kTrace = m_KTrace;
                 data.kTemporal = m_KTemporal;
                 data.kBlur = m_KBlur;
+                data.kUpsample = m_KUpsample;
                 data.width = w;
                 data.height = h;
+                data.traceWidth = tw;
+                data.traceHeight = th;
                 data.soft = soft;
                 data.denoise = soft && s.denoise.value;
-                data.size = new Vector4(w, h, frame, soft ? s.rayCount.value : 1);
+                data.half = half;
+                data.size = new Vector4(tw, th, frame, soft ? s.rayCount.value : 1);
+                data.fullSize = new Vector4(w, h, half ? 2f : 1f, 0f);
                 data.proj = new Vector4(1f / Mathf.Abs(proj.m00), 1f / Mathf.Abs(proj.m11), far, Mathf.Tan(angularDiameter * 0.5f * Mathf.Deg2Rad));
                 data.z = zParams;
                 data.camera = new Vector4(cameraPos.x, cameraPos.y, cameraPos.z, s.maxDistance.value);
@@ -243,6 +261,11 @@ namespace UnityEngine.Rendering.Universal
                 history.aIsCurrent = !history.aIsCurrent;
                 data.final = renderGraph.ImportTexture(history.final);
                 data.temp = renderGraph.ImportTexture(history.temp);
+                if (half)
+                {
+                    data.full = renderGraph.ImportTexture(history.full);
+                    builder.UseTexture(data.full, AccessFlags.Write);
+                }
                 builder.UseTexture(depth, AccessFlags.Read);
                 builder.UseTexture(normals, AccessFlags.Read);
                 builder.UseTexture(data.historyPrev, AccessFlags.Read);
@@ -256,6 +279,7 @@ namespace UnityEngine.Rendering.Universal
                     var cmd = CommandBufferHelpers.GetNativeCommandBuffer(ctx.cmd);
                     var cs = d.cs;
                     cmd.SetComputeVectorParam(cs, Ids.Size, d.size);
+                    cmd.SetComputeVectorParam(cs, Ids.Full, d.fullSize);
                     cmd.SetComputeVectorParam(cs, Ids.Proj, d.proj);
                     cmd.SetComputeVectorParam(cs, Ids.Z, d.z);
                     cmd.SetComputeVectorParam(cs, Ids.Camera, d.camera);
@@ -263,41 +287,49 @@ namespace UnityEngine.Rendering.Universal
                     cmd.SetComputeMatrixParam(cs, Ids.Reproject, d.reproject);
                     cmd.SetComputeVectorParam(cs, Ids.Sun, d.sun);
                     cmd.SetComputeVectorParam(cs, Ids.Params, d.parameters);
-                    int gx = (d.width + 7) / 8, gy = (d.height + 7) / 8;
+                    int gx = (d.traceWidth + 7) / 8, gy = (d.traceHeight + 7) / 8;
 
-                    // hard shadows: the trace is the result; soft: trace -> temporal (the history) -> blur x -> blur y
+                    // hard shadows: the trace is the result; soft: trace -> temporal (the history) -> blur x -> blur y;
+                    // half resolution: then upsampled to every pixel
                     PurrRtScene.Bind(cmd, cs, d.kTrace);
                     cmd.SetComputeTextureParam(cs, d.kTrace, Ids.Depth, (RTHandle)d.depth);
                     cmd.SetComputeTextureParam(cs, d.kTrace, Ids.Normals, (RTHandle)d.normals);
                     cmd.SetComputeTextureParam(cs, d.kTrace, Ids.Output, d.soft ? (RTHandle)d.temp : (RTHandle)d.final);
                     cmd.DispatchCompute(cs, d.kTrace, gx, gy, 1);
-                    if (!d.soft)
-                        return;
-
-                    cmd.SetComputeTextureParam(cs, d.kTemporal, Ids.Input, (RTHandle)d.temp);
-                    cmd.SetComputeTextureParam(cs, d.kTemporal, Ids.History, (RTHandle)d.historyPrev);
-                    cmd.SetComputeTextureParam(cs, d.kTemporal, Ids.Output, d.denoise ? (RTHandle)d.historyCurr : (RTHandle)d.final);
-                    cmd.DispatchCompute(cs, d.kTemporal, gx, gy, 1);
-                    if (!d.denoise)
+                    if (d.soft)
                     {
-                        cmd.CopyTexture((RTHandle)d.final, (RTHandle)d.historyCurr);
-                        return;
+                        cmd.SetComputeTextureParam(cs, d.kTemporal, Ids.Input, (RTHandle)d.temp);
+                        cmd.SetComputeTextureParam(cs, d.kTemporal, Ids.History, (RTHandle)d.historyPrev);
+                        cmd.SetComputeTextureParam(cs, d.kTemporal, Ids.Output, d.denoise ? (RTHandle)d.historyCurr : (RTHandle)d.final);
+                        cmd.DispatchCompute(cs, d.kTemporal, gx, gy, 1);
+                        if (!d.denoise)
+                            cmd.CopyTexture((RTHandle)d.final, (RTHandle)d.historyCurr);
+                        else
+                        {
+                            cmd.SetComputeVectorParam(cs, Ids.Params, new Vector4(d.parameters.x, 0f, d.parameters.z, d.parameters.w));
+                            cmd.SetComputeTextureParam(cs, d.kBlur, Ids.Input, (RTHandle)d.historyCurr);
+                            cmd.SetComputeTextureParam(cs, d.kBlur, Ids.Output, (RTHandle)d.temp);
+                            cmd.DispatchCompute(cs, d.kBlur, gx, gy, 1);
+                            cmd.SetComputeVectorParam(cs, Ids.Params, new Vector4(d.parameters.x, 1f, d.parameters.z, d.parameters.w));
+                            cmd.SetComputeTextureParam(cs, d.kBlur, Ids.Input, (RTHandle)d.temp);
+                            cmd.SetComputeTextureParam(cs, d.kBlur, Ids.Output, (RTHandle)d.final);
+                            cmd.DispatchCompute(cs, d.kBlur, gx, gy, 1);
+                        }
                     }
-                    cmd.SetComputeVectorParam(cs, Ids.Params, new Vector4(d.parameters.x, 0f, d.parameters.z, d.parameters.w));
-                    cmd.SetComputeTextureParam(cs, d.kBlur, Ids.Input, (RTHandle)d.historyCurr);
-                    cmd.SetComputeTextureParam(cs, d.kBlur, Ids.Output, (RTHandle)d.temp);
-                    cmd.DispatchCompute(cs, d.kBlur, gx, gy, 1);
-                    cmd.SetComputeVectorParam(cs, Ids.Params, new Vector4(d.parameters.x, 1f, d.parameters.z, d.parameters.w));
-                    cmd.SetComputeTextureParam(cs, d.kBlur, Ids.Input, (RTHandle)d.temp);
-                    cmd.SetComputeTextureParam(cs, d.kBlur, Ids.Output, (RTHandle)d.final);
-                    cmd.DispatchCompute(cs, d.kBlur, gx, gy, 1);
+                    if (d.half)
+                    {
+                        cmd.SetComputeTextureParam(cs, d.kUpsample, Ids.Depth, (RTHandle)d.depth);
+                        cmd.SetComputeTextureParam(cs, d.kUpsample, Ids.Input, (RTHandle)d.final);
+                        cmd.SetComputeTextureParam(cs, d.kUpsample, Ids.Output, (RTHandle)d.full);
+                        cmd.DispatchCompute(cs, d.kUpsample, (d.width + 7) / 8, (d.height + 7) / 8, 1);
+                    }
                 });
             }
 
             current = new Result
             {
                 active = true,
-                texture = history.final,
+                texture = half ? history.full : history.final,
                 mode = s.mode.value == PurrRtShadowMode.Replace ? 1f : 2f,
             };
         }

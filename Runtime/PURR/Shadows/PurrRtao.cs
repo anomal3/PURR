@@ -36,6 +36,9 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("The previous frames' share (temporal accumulation).")]
         public ClampedFloatParameter temporalAccumulation = new ClampedFloatParameter(0.9f, 0f, 0.98f);
 
+        [Tooltip("Rays for every pixel. Off (HDRP's default): for one pixel of each 2 x 2 block (a quarter of the rays), brought back to every pixel by depth (joint bilateral upsampling).")]
+        public BoolParameter fullResolution = new BoolParameter(false);
+
         /// <summary>Whether it runs.</summary>
         public bool IsActive() => enable.value && intensity.value > 0f;
     }
@@ -56,6 +59,7 @@ namespace UnityEngine.Rendering.Universal
             public static readonly int Output = Shader.PropertyToID("_PurrRtsOutput");
             public static readonly int Final = Shader.PropertyToID("_PurrRtsFinal");
             public static readonly int Size = Shader.PropertyToID("_PurrRtsSize");
+            public static readonly int Full = Shader.PropertyToID("_PurrRtsFull");
             public static readonly int Proj = Shader.PropertyToID("_PurrRtsProj");
             public static readonly int Z = Shader.PropertyToID("_PurrRtsZ");
             public static readonly int Camera = Shader.PropertyToID("_PurrRtsCamera");
@@ -84,7 +88,7 @@ namespace UnityEngine.Rendering.Universal
         static readonly List<Camera> s_Dead = new List<Camera>();
 
         ComputeShader m_Shader;
-        int m_KTrace, m_KTemporal, m_KBlur, m_KFinal;
+        int m_KTrace, m_KTemporal, m_KBlur, m_KFinal, m_KUpsample;
         PurrRtao m_Settings;
 
         public PurrRtaoPass()
@@ -103,6 +107,7 @@ namespace UnityEngine.Rendering.Universal
                 m_KTemporal = shader.FindKernel("Temporal");
                 m_KBlur = shader.FindKernel("Blur");
                 m_KFinal = shader.FindKernel("FinalAO");
+                m_KUpsample = shader.FindKernel("Upsample");
             }
             m_Settings = settings;
             ConfigureInput(ScriptableRenderPassInput.Depth | ScriptableRenderPassInput.Normal);
@@ -144,9 +149,10 @@ namespace UnityEngine.Rendering.Universal
         class PassData
         {
             public ComputeShader cs;
-            public int kTrace, kTemporal, kBlur, kFinal, width, height;
-            public TextureHandle depth, normals, historyPrev, historyCurr, temp, temp2, final;
-            public Vector4 size, proj, z, camera, parameters, ao;
+            public int kTrace, kTemporal, kBlur, kFinal, kUpsample, width, height, traceWidth, traceHeight;
+            public bool half;
+            public TextureHandle depth, normals, historyPrev, historyCurr, temp, temp2, full, final;
+            public Vector4 size, fullSize, proj, z, camera, parameters, ao;
             public Matrix4x4 viewToWorld, reproject;
         }
 
@@ -166,7 +172,10 @@ namespace UnityEngine.Rendering.Universal
                 return;
             var camera = cameraData.camera;
             int w = cameraData.cameraTargetDescriptor.width, h = cameraData.cameraTargetDescriptor.height;
-            var history = HistoryFor(camera, w, h);
+            // half resolution: the trace, history and filter on a w/2 x h/2 grid (HistoryFor's size), then upsampled
+            bool half = !s.fullResolution.value;
+            int tw = half ? (w + 1) / 2 : w, th = half ? (h + 1) / 2 : h;
+            var history = HistoryFor(camera, tw, th);
 
             var proj = camera.projectionMatrix;
             var view = camera.worldToCameraMatrix;
@@ -188,9 +197,14 @@ namespace UnityEngine.Rendering.Universal
                 data.kTemporal = m_KTemporal;
                 data.kBlur = m_KBlur;
                 data.kFinal = m_KFinal;
+                data.kUpsample = m_KUpsample;
                 data.width = w;
                 data.height = h;
-                data.size = new Vector4(w, h, frame, s.rayCount.value);
+                data.traceWidth = tw;
+                data.traceHeight = th;
+                data.half = half;
+                data.size = new Vector4(tw, th, frame, s.rayCount.value);
+                data.fullSize = new Vector4(w, h, half ? 2f : 1f, 0f);
                 data.proj = new Vector4(1f / Mathf.Abs(proj.m00), 1f / Mathf.Abs(proj.m11), far, 0f);
                 data.z = zParams;
                 data.camera = new Vector4(cameraPos.x, cameraPos.y, cameraPos.z, s.radius.value);
@@ -203,10 +217,12 @@ namespace UnityEngine.Rendering.Universal
                 data.historyPrev = renderGraph.ImportTexture(history.aIsCurrent ? history.a : history.b);
                 data.historyCurr = renderGraph.ImportTexture(history.aIsCurrent ? history.b : history.a);
                 history.aIsCurrent = !history.aIsCurrent;
-                var desc = new TextureDesc(w, h) { format = GraphicsFormat.R16G16_SFloat, enableRandomWrite = true, name = "PURR RTAO Temp" };
+                var desc = new TextureDesc(tw, th) { format = GraphicsFormat.R16G16_SFloat, enableRandomWrite = true, name = "PURR RTAO Temp" };
                 data.temp = builder.CreateTransientTexture(desc);
                 desc.name = "PURR RTAO Temp 2";
                 data.temp2 = builder.CreateTransientTexture(desc);
+                if (half)
+                    data.full = builder.CreateTransientTexture(new TextureDesc(w, h) { format = GraphicsFormat.R16G16_SFloat, enableRandomWrite = true, name = "PURR RTAO Full" });
                 var finalFormat = SystemInfo.IsFormatSupported(GraphicsFormat.R8_UNorm, GraphicsFormatUsage.LoadStore) ? GraphicsFormat.R8_UNorm : GraphicsFormat.R16_SFloat;
                 data.final = renderGraph.CreateTexture(new TextureDesc(w, h) { format = finalFormat, enableRandomWrite = true, filterMode = FilterMode.Bilinear, name = "_ScreenSpaceOcclusionTexture" });
                 builder.UseTexture(depth, AccessFlags.Read);
@@ -223,6 +239,7 @@ namespace UnityEngine.Rendering.Universal
                     var cmd = CommandBufferHelpers.GetNativeCommandBuffer(ctx.cmd);
                     var cs = d.cs;
                     cmd.SetComputeVectorParam(cs, Ids.Size, d.size);
+                    cmd.SetComputeVectorParam(cs, Ids.Full, d.fullSize);
                     cmd.SetComputeVectorParam(cs, Ids.Proj, d.proj);
                     cmd.SetComputeVectorParam(cs, Ids.Z, d.z);
                     cmd.SetComputeVectorParam(cs, Ids.Camera, d.camera);
@@ -230,9 +247,9 @@ namespace UnityEngine.Rendering.Universal
                     cmd.SetComputeMatrixParam(cs, Ids.Reproject, d.reproject);
                     cmd.SetComputeVectorParam(cs, Ids.Params, d.parameters);
                     cmd.SetComputeVectorParam(cs, Ids.Ao, d.ao);
-                    int gx = (d.width + 7) / 8, gy = (d.height + 7) / 8;
+                    int gx = (d.traceWidth + 7) / 8, gy = (d.traceHeight + 7) / 8;
 
-                    // trace -> temporal (the history) -> blur x -> blur y -> visibility ^ intensity
+                    // trace -> temporal (the history) -> blur x -> blur y (-> upsampled to every pixel) -> visibility ^ intensity
                     PurrRtScene.Bind(cmd, cs, d.kTrace);
                     cmd.SetComputeTextureParam(cs, d.kTrace, Ids.Depth, (RTHandle)d.depth);
                     cmd.SetComputeTextureParam(cs, d.kTrace, Ids.Normals, (RTHandle)d.normals);
@@ -250,9 +267,18 @@ namespace UnityEngine.Rendering.Universal
                     cmd.SetComputeTextureParam(cs, d.kBlur, Ids.Input, (RTHandle)d.temp);
                     cmd.SetComputeTextureParam(cs, d.kBlur, Ids.Output, (RTHandle)d.temp2);
                     cmd.DispatchCompute(cs, d.kBlur, gx, gy, 1);
-                    cmd.SetComputeTextureParam(cs, d.kFinal, Ids.Input, (RTHandle)d.temp2);
+                    if (d.half)
+                    {
+                        cmd.SetComputeTextureParam(cs, d.kUpsample, Ids.Depth, (RTHandle)d.depth);
+                        cmd.SetComputeTextureParam(cs, d.kUpsample, Ids.Input, (RTHandle)d.temp2);
+                        cmd.SetComputeTextureParam(cs, d.kUpsample, Ids.Output, (RTHandle)d.full);
+                        cmd.DispatchCompute(cs, d.kUpsample, (d.width + 7) / 8, (d.height + 7) / 8, 1);
+                    }
+                    // FinalAO runs on every pixel (its bounds: _PurrRtsSize)
+                    cmd.SetComputeVectorParam(cs, Ids.Size, new Vector4(d.width, d.height, d.size.z, d.size.w));
+                    cmd.SetComputeTextureParam(cs, d.kFinal, Ids.Input, d.half ? (RTHandle)d.full : (RTHandle)d.temp2);
                     cmd.SetComputeTextureParam(cs, d.kFinal, Ids.Final, (RTHandle)d.final);
-                    cmd.DispatchCompute(cs, d.kFinal, gx, gy, 1);
+                    cmd.DispatchCompute(cs, d.kFinal, (d.width + 7) / 8, (d.height + 7) / 8, 1);
                 });
             }
 

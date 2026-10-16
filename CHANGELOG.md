@@ -10,6 +10,12 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.27] - PURR 0.27 - 2026-10-16
+U22: half resolution for PURR Ray-Traced Shadows and PURR Ray-Traced Ambient Occlusion (new Full Resolution parameter,
+off by default as HDRP's RTAO): the trace, accumulation and filter run on a w/2 x h/2 grid, each cell the top-left pixel of
+its 2 x 2 block, and a joint bilateral upsample (the 2 x 2 nearest cells, bilinear x depth similarity) brings the result
+back to every pixel. Quarry at 1920 x 1080 (RTX 3060): RTAO 2 rays 18.1 -> 6.4 ms, RT shadows 1 ray 11.2 -> 3.6 ms.
+
 ### [17.4.26] - PURR 0.26 - 2026-10-16
 U21: shadow rays through VGeo's coarse proxies. PURR's ray tracing scene holds VGeo meshes as proxies (a coarser cut of
 their DAG); in the quarry the terrain's proxy lies above the dunes' hollows, so PURR Ray-Traced Shadows drew black
