@@ -455,6 +455,26 @@ floor's mean colour below the cubes 0.111 / 0.138 / 0.184 -> 0.122 / 0.142 / 0.1
 0.139 / 0.184 -> 0.123 / 0.142 / 0.183 in deferred - the same reflection. Cost in deferred: the depth normals prepass
 (only while PURR Reflections run). 17.4.21.
 
+## U18 - PURR Volumetric Fog (2026-10-16, the user's list: "volumetric fog")
+
+HDRP's volumetric fog on URP, as part of PURR Fog (Volumetric Fog and its parameters: albedo, anisotropy, distance, slice
+distribution uniformity, light / ambient dimmers, voxel size, slices, history weight):
+* PurrVolumetricFog.compute (kernel Column, one thread per 8 x 8 pixel column): per slice (HDRP's
+  EncodeLogarithmicDepthGeneralized distribution, c = 2 - 2 x uniformity) PURR Fog's medium (homogeneous below Base
+  Height, exponential above - OpticalDepthHeightFog's) at a jittered point (R2 in the column, interleaved gradient noise
+  along the ray), lit by the main light (pre-exposed lux as PURR's lights, through PURR/Skybox Physical's atmosphere) x
+  Henyey-Greenstein phase x URP's cascade shadow (its globals, hard compare - no derivatives in compute) plus PURR Sky's
+  mean radiance (6 directions of the blurriest mip); the radiance blended with the previous frame's at the reprojected
+  point (history weight 0.9); integrated as HDRP (transmittance x scattering x radiance x the interval's transmittance
+  integral), clipped at the depth buffer's geometry; per slice the in-scattered light and transmittance to its far end.
+* PurrFog.hlsl: PurrFogEvaluateScreen samples it (texel i = the fog to slice i's end) up to the range and continues with
+  the analytic fog behind it; the fog pass and transparent surfaces (PurrFogTransparent) use it.
+* Test (UNaniteUnity AgentScripts/FogTest.cs, scene Assets/UNaniteTest/PURR/Fog/FogDemo.unity: a low sun behind a
+  colonnade): the forward-scattering glow around the sun and the pillars' shadows in the fog. GPU at 1920 x 1080 (RTX 3060,
+  tools/fog_qab.py): 0.246 ms (8 px, 64 slices), 0.636 (4 px), 0.528 (128 slices); PURR Fog's pass unchanged (0.07).
+Next: point / spot lights in the fog (HDRP's local lights - the café's lamps), VGeo's sun clipmap shadow beyond the
+cascades, local fog volumes, the XY filter (HDRP's VolumetricLightingFiltering). 17.4.22.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -527,3 +547,4 @@ floor's mean colour below the cubes 0.111 / 0.138 / 0.184 -> 0.122 / 0.142 / 0.1
 * 2026-10-16: U15 step 4 - perceptual blending, GPU cost measured (17.4.19).
 * 2026-10-16: U16 - URP decals checked on PURR/Lit and VGeo, VGeo terrain resolve receives decals (17.4.20).
 * 2026-10-16: U17 - PURR Reflections in deferred (17.4.21).
+* 2026-10-16: U18 - PURR Volumetric Fog (17.4.22).

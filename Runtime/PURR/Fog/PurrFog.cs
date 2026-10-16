@@ -56,6 +56,36 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("Distance (m) where the sky colour is at its sharpest.")]
         public MinFloatParameter mipFogFar = new MinFloatParameter(1000f, 0f);
 
+        [Tooltip("HDRP's volumetric fog up to Volumetric Fog Distance: the fog lit per froxel by the main light with its shadows (light shafts) and PURR Sky's ambient light, accumulated over frames; the analytic fog continues beyond (Project Settings > Graphics > URP > PURR: PURR Fog). Needs compute shaders.")]
+        public BoolParameter volumetricFog = new BoolParameter(false);
+
+        [Tooltip("Volumetric fog: the fog's single-scattering albedo (its colour under light).")]
+        public ColorParameter albedo = new ColorParameter(Color.white, hdr: false, showAlpha: false, showEyeDropper: true);
+
+        [Tooltip("Volumetric fog: forward (> 0) or backward (< 0) scattering of the light (Henyey-Greenstein); 0: isotropic. Bright halos towards the sun at 0.6-0.8.")]
+        public ClampedFloatParameter anisotropy = new ClampedFloatParameter(0f, -1f, 1f);
+
+        [Tooltip("Volumetric fog: the distance (m) the froxel grid covers; beyond it the analytic fog.")]
+        public MinFloatParameter volumetricFogDistance = new MinFloatParameter(64f, 1f);
+
+        [Tooltip("Volumetric fog: 0 slices concentrated near the camera (logarithmic), 1 evenly spread (HDRP's slice distribution uniformity).")]
+        public ClampedFloatParameter sliceDistributionUniformity = new ClampedFloatParameter(0.75f, 0f, 1f);
+
+        [Tooltip("Volumetric fog: the main light's contribution (HDRP's per-light volumetric multiplier).")]
+        public MinFloatParameter volumetricLightDimmer = new MinFloatParameter(1f, 0f);
+
+        [Tooltip("Volumetric fog: PURR Sky's ambient light in the fog.")]
+        public MinFloatParameter volumetricAmbientDimmer = new MinFloatParameter(1f, 0f);
+
+        [Tooltip("Volumetric fog: screen pixels per froxel column (HDRP's screen resolution percentage: 8 = 12.5 %).")]
+        public ClampedIntParameter volumetricVoxelSize = new ClampedIntParameter(8, 4, 16);
+
+        [Tooltip("Volumetric fog: slices of the froxel grid.")]
+        public ClampedIntParameter volumetricSliceCount = new ClampedIntParameter(64, 16, 128);
+
+        [Tooltip("Volumetric fog: the previous frames' share of each froxel's light (temporal accumulation; HDRP ~0.9). Lower: less ghosting behind moving lights, more noise.")]
+        public ClampedFloatParameter volumetricHistoryWeight = new ClampedFloatParameter(0.9f, 0f, 0.98f);
+
         /// <summary>Whether the fog shows.</summary>
         public bool IsActive() => enabled.value && meanFreePath.value < 1e6f;
     }

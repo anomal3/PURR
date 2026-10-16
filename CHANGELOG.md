@@ -10,6 +10,12 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.22] - PURR 0.22 - 2026-10-16
+U18: PURR Volumetric Fog (PURR Fog's Volumetric Fog, HDRP's volumetric fog): a froxel grid (8 px columns, 64 logarithmic
+slices up to Volumetric Fog Distance) of PURR Fog's height fog lit by the main light with its shadow cascades (light
+shafts, Henyey-Greenstein anisotropy) and PURR Sky's ambient light, accumulated over frames, integrated from the camera;
+the fog pass and transparent objects read it, the analytic fog continues beyond. 0.25 ms at 1920 x 1080 (RTX 3060).
+
 ### [17.4.21] - PURR 0.21 - 2026-10-16
 U17: PURR Reflections in deferred rendering - URP draws a depth normals prepass for them (normal + smoothness), the trace
 runs before the GBuffer, whose GlobalIllumination() reads it as forward rendering does.

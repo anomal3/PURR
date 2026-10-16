@@ -74,6 +74,8 @@ namespace UnityEngine.Rendering.Universal
         static ComputeShader s_GIScreenShader;
         static Material s_FogMaterial;
         static PurrVolumetricCloudsPass s_CloudsPass;
+        static PurrVolumetricFogPass s_VolumetricFogPass;
+        static ComputeShader s_VolumetricFogShader;
         static PurrCloudShadowPass s_CloudShadowPass;
         static ComputeShader s_CloudsShader;
         static Material s_CloudsMaterial;
@@ -177,6 +179,17 @@ namespace UnityEngine.Rendering.Universal
                 if (shader == null || !shader.isSupported)
                     return;
                 s_FogMaterial = CoreUtils.CreateEngineMaterial(shader);
+            }
+            // PURR Volumetric Fog before the fog pass that reads it (same event, enqueued first)
+            PurrVolumetricFogPass.current = default;
+            ref var cameraData = ref renderingData.cameraData;
+            if (settings.volumetricFog.value && SystemInfo.supportsComputeShaders && !cameraData.xr.enabled && !cameraData.camera.orthographic &&
+                (cameraData.cameraType == CameraType.Game || cameraData.cameraType == CameraType.SceneView))
+            {
+                s_VolumetricFogShader ??= Resources.Load<ComputeShader>("PurrVolumetricFog");
+                s_VolumetricFogPass ??= new PurrVolumetricFogPass();
+                if (s_VolumetricFogPass.Setup(s_VolumetricFogShader, settings))
+                    renderer.EnqueuePass(s_VolumetricFogPass);
             }
             s_FogPass ??= new PurrFogPass();
             s_FogPass.Setup(s_FogMaterial, settings);
@@ -306,6 +319,9 @@ namespace UnityEngine.Rendering.Universal
             s_CloudsMaterial = null;
             s_CloudsPass = null;
             s_CloudShadowPass = null;
+            s_VolumetricFogPass = null;
+            s_VolumetricFogShader = null;
+            PurrVolumetricFogPass.Cleanup();
             s_CloudsShader = null;
             PurrVolumetricCloudsPass.Cleanup();
             s_GIScreenPass = null;

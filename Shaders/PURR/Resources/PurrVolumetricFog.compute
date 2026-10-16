@@ -1,0 +1,175 @@
+// PURR Volumetric Fog (Runtime/PURR/Fog/PurrVolumetricFogPass.cs, PURR Fog's Volumetric Fog): HDRP's volumetric fog
+// (VolumetricLighting.compute's VBuffer) on URP. A froxel grid - one column per 8 x 8 pixels, the slices distributed
+// logarithmically up to the volumetric fog distance (HDRP's EncodeLogarithmicDepthGeneralized, slice distribution
+// uniformity) - holds, per column, the fog in front of each slice's far end integrated from the camera:
+//
+//   Column    per froxel: PURR Fog's height fog density at its (jittered) centre, lit by the main light (URP's shadow
+//             cascades, Henyey-Greenstein phase of the anisotropy) and PURR Sky's ambient light; the in-scattered radiance
+//             blended with the previous frame's at the reprojected centre (the jitter averages over the froxel); then
+//             integrated along the column as HDRP: in-scattered light (pre-exposed) and transmittance up to the slice's end,
+//             stopped at the depth buffer's geometry
+//
+// PurrFog.hlsl samples the result for the opaque fog pass and transparent surfaces; beyond the range the analytic fog
+// continues.
+#pragma kernel Column
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/VolumeRendering.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/EntityLighting.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/ImageBasedLighting.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Random.hlsl"
+
+Texture2D<float> _PurrVolFogDepth;            // the camera's depth (device), full resolution
+Texture3D<float4> _PurrVolFogHistory;         // previous frame's per-froxel in-scattered radiance (rgb), validity (a)
+RWTexture3D<float4> _PurrVolFogHistoryOut;    // this frame's
+RWTexture3D<float4> _PurrVolFogOutput;        // integrated: in-scattered light (pre-exposed, rgb), transmittance (a)
+SamplerState s_linear_clamp_sampler;
+SamplerState s_trilinear_clamp_sampler;
+
+TEXTURECUBE(_GlossyEnvironmentCubeMap);       // PURR Sky
+float4 _GlossyEnvironmentCubeMap_HDR;
+float4 _PurrExposureParams;
+
+// URP's main light shadow (its globals, sampled as Shadows.hlsl does with hard compare - no derivatives in compute)
+Texture2D _MainLightShadowmapTexture;
+SamplerComparisonState sampler_LinearClampCompare;
+float4x4 _MainLightWorldToShadow[5];
+float4 _CascadeShadowSplitSpheres0, _CascadeShadowSplitSpheres1, _CascadeShadowSplitSpheres2, _CascadeShadowSplitSpheres3;
+float4 _CascadeShadowSplitSphereRadii;
+float4 _MainLightShadowParams;                // x: strength
+
+float4 _PurrVolFogSize;        // xyz: grid (columns x, y, slices), w: voxel size (pixels)
+float4 _PurrVolFogScreen;      // xy: full resolution, z: frame index, w: 1 = the history is valid
+float4 _PurrVolFogProj;        // x: 1 / P00, y: 1 / P11, z: near plane, w: 1 = the main light casts shadows here
+float4 _PurrVolFogZ;           // _ZBufferParams of the camera (linear eye depth = 1 / (z * d + w))
+float4 _PurrVolFogCamera;      // xyz: camera position, w: far plane
+float4x4 _PurrVolFogViewToWorld;
+float4x4 _PurrVolFogReproject; // camera-relative world position -> previous frame's clip space (OpenGL)
+float4 _PurrVolFogDecode;      // DecodeLogarithmicDepthGeneralized parameters
+float4 _PurrVolFogEncode;      // EncodeLogarithmicDepthGeneralized parameters (the previous frame's are the same)
+float4 _PurrVolFogPrevOffset;  // xyz: this frame's camera position - the previous frame's
+float4 _PurrVolFogMedium;      // x: extinction at the base, y: base height, z: 1 / scale height, w: anisotropy
+float4 _PurrVolFogAlbedo;      // rgb: single-scattering albedo, w: history weight
+float4 _PurrVolFogSunDir;      // towards the sun
+float4 _PurrVolFogSunColor;    // pre-exposed illuminance (lux x exposure), times the volumetric dimmer
+float4 _PurrVolFogAmbient;     // x: ambient dimmer, y: sky mip
+
+float LinearEyeDepthVf(float d)
+{
+    return 1.0 / (_PurrVolFogZ.z * d + _PurrVolFogZ.w);
+}
+
+// URP's ComputeCascadeIndex
+float CascadeIndex(float3 positionWS)
+{
+    float3 fromCenter0 = positionWS - _CascadeShadowSplitSpheres0.xyz;
+    float3 fromCenter1 = positionWS - _CascadeShadowSplitSpheres1.xyz;
+    float3 fromCenter2 = positionWS - _CascadeShadowSplitSpheres2.xyz;
+    float3 fromCenter3 = positionWS - _CascadeShadowSplitSpheres3.xyz;
+    float4 distances2 = float4(dot(fromCenter0, fromCenter0), dot(fromCenter1, fromCenter1), dot(fromCenter2, fromCenter2), dot(fromCenter3, fromCenter3));
+    float4 weights = float4(distances2 < _CascadeShadowSplitSphereRadii);
+    weights.yzw = saturate(weights.yzw - weights.xyz);
+    return 4.0 - dot(weights, float4(4, 3, 2, 1));
+}
+
+float MainLightShadow(float3 positionWS)
+{
+    if (_PurrVolFogProj.w <= 0.0)
+        return 1.0;
+    int cascade = (int)CascadeIndex(positionWS);
+    float3 coord = mul(_MainLightWorldToShadow[cascade], float4(positionWS, 1.0)).xyz;
+    if (coord.z <= 0.0 || coord.z >= 1.0)
+        return 1.0; // beyond the shadow distance
+    float s = _MainLightShadowmapTexture.SampleCmpLevelZero(sampler_LinearClampCompare, coord.xy, coord.z);
+    return lerp(1.0, s, _MainLightShadowParams.x);
+}
+
+float3 SkyRadiance(float3 dir)
+{
+    half4 encoded = SAMPLE_TEXTURECUBE_LOD(_GlossyEnvironmentCubeMap, s_trilinear_clamp_sampler, dir, _PurrVolFogAmbient.y);
+    return DecodeHDREnvironment(encoded, _GlossyEnvironmentCubeMap_HDR);
+}
+
+// PURR Fog's density: homogeneous below the base height, exponential above it (OpticalDepthHeightFog's medium)
+float Extinction(float3 positionWS)
+{
+    return _PurrVolFogMedium.x * exp(-max(positionWS.y - _PurrVolFogMedium.y, 0.0) * _PurrVolFogMedium.z);
+}
+
+[numthreads(8, 8, 1)]
+void Column(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_PurrVolFogSize.xy))
+        return;
+    uint slices = (uint)_PurrVolFogSize.z;
+    float frame = _PurrVolFogScreen.z;
+
+    // the column's ray through a jittered point of its pixels (R2 sequence)
+    float2 jitter = frac(0.5 + frame * float2(0.7548777, 0.5698403));
+    float2 fullPos = ((float2)id.xy + jitter) * _PurrVolFogSize.w;
+    float2 ndc = fullPos / _PurrVolFogScreen.xy * 2.0 - 1.0;
+    float3 viewDir = float3(ndc.x * _PurrVolFogProj.x, ndc.y * _PurrVolFogProj.y, -1.0);
+    float lenView = length(viewDir);
+    float3 dir = mul((float3x3)_PurrVolFogViewToWorld, viewDir) / lenView;
+
+    // the geometry along the ray (distance)
+    int2 pixel = min((int2)fullPos, (int2)_PurrVolFogScreen.xy - 1);
+    float eye = LinearEyeDepthVf(_PurrVolFogDepth[pixel]);
+    float geomDist = eye >= _PurrVolFogCamera.w * 0.999 ? FLT_MAX : eye * lenView;
+
+    // the light that does not depend on the position: phase towards the sun, the sky's mean radiance (isotropic)
+    float3 sunDir = _PurrVolFogSunDir.xyz;
+    float phase = HenyeyGreensteinPhaseFunction(_PurrVolFogMedium.w, dot(dir, sunDir));
+    float exposure = _PurrExposureParams.x > 0.0 ? _PurrExposureParams.x : 1.0;
+    float3 ambient = (SkyRadiance(float3(1, 0, 0)) + SkyRadiance(float3(-1, 0, 0)) + SkyRadiance(float3(0, 1, 0)) +
+                      SkyRadiance(float3(0, -1, 0)) + SkyRadiance(float3(0, 0, 1)) + SkyRadiance(float3(0, 0, -1))) * (exposure * _PurrVolFogAmbient.x / 6.0);
+
+    float depthJitter = InterleavedGradientNoise((float2)id.xy, (int)frame);
+    float3 inScattered = 0.0;
+    float opticalDepth = 0.0;
+    float de = 1.0 / slices;
+    float t0 = _PurrVolFogProj.z * lenView;
+    for (uint slice = 0; slice < slices; slice++)
+    {
+        uint3 voxel = uint3(id.xy, slice);
+        float t1 = max(t0, DecodeLogarithmicDepthGeneralized((slice + 1) * de, _PurrVolFogDecode));
+        float tEnd = min(t1, geomDist);
+        float dt = max(tEnd - t0, 0.0);
+        // the froxel's sample point: jittered along the ray within the slice (HDRP: per-pixel random offset in log space)
+        float t = DecodeLogarithmicDepthGeneralized((slice + depthJitter) * de, _PurrVolFogDecode);
+        float3 positionWS = _PurrVolFogCamera.xyz + dir * t;
+
+        float extinction = Extinction(positionWS);
+        float3 radiance = _PurrVolFogSunColor.rgb * (phase * MainLightShadow(positionWS)) + ambient;
+
+        // temporal: the previous frame's radiance at this point (the jitter averages the froxel)
+        if (_PurrVolFogScreen.w > 0.0)
+        {
+            float3 relative = dir * t;
+            float4 prevClip = mul(_PurrVolFogReproject, float4(relative, 1.0));
+            if (prevClip.w > 0.0)
+            {
+                float prevDistance = length(relative + _PurrVolFogPrevOffset.xyz);
+                float3 uvw = float3(prevClip.xy / prevClip.w * 0.5 + 0.5, EncodeLogarithmicDepthGeneralized(prevDistance, _PurrVolFogEncode));
+                if (all(uvw > 0.0) && all(uvw < 1.0))
+                {
+                    float4 history = SAMPLE_TEXTURE3D_LOD(_PurrVolFogHistory, s_linear_clamp_sampler, uvw, 0);
+                    if (history.a > 0.5 && all(isfinite(history.rgb)))
+                        radiance = lerp(radiance, history.rgb, _PurrVolFogAlbedo.w);
+                }
+            }
+        }
+        _PurrVolFogHistoryOut[voxel] = float4(radiance, 1.0);
+
+        // HDRP's integration over the (geometry-clipped) interval: transmittance to t0 x scattering x radiance x
+        // Integral{transmittance}
+        if (dt > 0.0 && extinction > 1e-7)
+        {
+            float3 scattering = extinction * _PurrVolFogAlbedo.rgb;
+            inScattered += TransmittanceFromOpticalDepth(opticalDepth) * scattering * radiance * TransmittanceIntegralHomogeneousMedium(extinction, dt);
+            opticalDepth += extinction * dt;
+        }
+        _PurrVolFogOutput[voxel] = float4(inScattered, TransmittanceFromOpticalDepth(opticalDepth));
+        t0 = t1;
+    }
+}

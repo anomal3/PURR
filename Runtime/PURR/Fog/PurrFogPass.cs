@@ -31,12 +31,18 @@ namespace UnityEngine.Rendering.Universal
 
         /// <summary>No fog for the camera about to render (PurrGlobalsPass: transparent surfaces fog themselves where the pass
         /// runs).</summary>
-        internal static void SetOff(CommandBuffer cmd) => cmd.SetGlobalVector(s_Params0Id, Vector4.zero);
+        internal static void SetOff(CommandBuffer cmd)
+        {
+            cmd.SetGlobalVector(s_Params0Id, Vector4.zero);
+            PurrVolumetricFogPass.Bind(cmd, default);
+        }
 
         class PassData
         {
             public Material material;
             public Vector4 params0, params1, color;
+            public PurrVolumetricFogPass.Result volumetric;
+            public TextureHandle volumetricTexture;
         }
 
         // HDRP: exp(-d / H) = 0.001 at the layer's depth d
@@ -62,6 +68,12 @@ namespace UnityEngine.Rendering.Universal
                 float mipRange = Mathf.Max(s.mipFogFar.value - s.mipFogNear.value, 1e-3f);
                 data.params1 = new Vector4(s.maxFogDistance.value, s.mipFogNear.value, 1f / mipRange, s.mipFogMaxMip.value);
                 data.color = new Vector4(c.r, c.g, c.b, skyColor ? 1f : 0f);
+                data.volumetric = PurrVolumetricFogPass.current; // this camera's (its pass recorded first, or none)
+                if (data.volumetric.active)
+                {
+                    data.volumetricTexture = renderGraph.ImportTexture(data.volumetric.texture);
+                    builder.UseTexture(data.volumetricTexture, AccessFlags.Read);
+                }
                 builder.SetRenderAttachment(resourceData.activeColorTexture, 0, AccessFlags.ReadWrite);
                 builder.UseTexture(depth, AccessFlags.Read);
                 builder.AllowGlobalStateModification(true);
@@ -70,6 +82,7 @@ namespace UnityEngine.Rendering.Universal
                     ctx.cmd.SetGlobalVector(s_Params0Id, d.params0);
                     ctx.cmd.SetGlobalVector(s_Params1Id, d.params1);
                     ctx.cmd.SetGlobalVector(s_ColorId, d.color);
+                    PurrVolumetricFogPass.Bind(ctx.cmd, d.volumetric, d.volumetricTexture);
                     Blitter.BlitTexture(ctx.cmd, new Vector4(1f, 1f, 0f, 0f), d.material, 0);
                 });
             }

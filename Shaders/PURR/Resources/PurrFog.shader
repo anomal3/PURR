@@ -38,7 +38,8 @@ Shader "Hidden/PURR/Fog"
                 float3 toPixel = positionWS - _WorldSpaceCameraPos;
                 float3 dir = normalize(toPixel);
                 float distance = isSky ? _PurrFogParams1.x : length(toPixel);
-                return PurrFogEvaluate(dir, distance);
+                // PURR Volumetric Fog where it runs (its grid: the target's pixel rows, as the depth texture's)
+                return PurrFogEvaluateScreen(input.positionCS.xy / _ScaledScreenParams.xy, dir, distance);
             }
             ENDHLSL
         }
