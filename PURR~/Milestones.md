@@ -495,6 +495,17 @@ the horizon. GPU at 1920 x 1080 (tools/rts_qab.py): 0.458 ms 1 ray (denoised), 1
 Not yet: the Bistro / VGeo scenes (the RT scene's VGeo proxies are coarse: their shadows would be the proxies'), RTAO.
 17.4.24.
 
+## U20 - PURR Ray-Traced Ambient Occlusion (2026-10-16)
+
+HDRP's RTAO on URP: volume component PURR/Ray-Traced Ambient Occlusion (intensity, direct lighting strength, radius, rays,
+normal bias, temporal accumulation). PurrRtShadows.compute's TraceAO (cosine-distributed rays over the depth normals'
+hemisphere, R2 per frame rotated per pixel, occluded within the radius), the shadows' Temporal and Blur, FinalAO
+(visibility ^ intensity into an R8 _ScreenSpaceOcclusionTexture, URP's SSAO keyword and _AmbientOcclusionParam as PURR
+HBAO). It takes PURR HBAO's slot (same events) and URP's SSAO feature steps aside (PurrPasses.HbaoReplacesSsao). Test
+(AgentScripts/RtaoTest.cs: boxes, gaps, an overhang under a dim sun): the gaps between slabs and the contacts darken as the
+screen cannot show (URP's SSAO in the same scene: thin rims). GPU at 1920 x 1080 (tools/rtao_qab.py, the RT shadows demo):
+0.655 ms 2 rays, 1.118 ms 4 rays (URP's SSAO 0.331). 17.4.25.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -570,3 +581,4 @@ Not yet: the Bistro / VGeo scenes (the RT scene's VGeo proxies are coarse: their
 * 2026-10-16: U18 - PURR Volumetric Fog (17.4.22).
 * 2026-10-16: U18 step 2 - point and spot lights in the volumetric fog (17.4.23).
 * 2026-10-16: U19 - PURR Ray-Traced Shadows (17.4.24).
+* 2026-10-16: U20 - PURR Ray-Traced Ambient Occlusion (17.4.25).

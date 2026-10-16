@@ -10,6 +10,11 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.25] - PURR 0.25 - 2026-10-16
+U20: PURR Ray-Traced Ambient Occlusion (volume component PURR/Ray-Traced Ambient Occlusion, HDRP's RTAO): cosine-distributed
+rays over each pixel's hemisphere through PURR's ray tracing scene, accumulated and filtered, in the slot of URP's SSAO -
+instead of PURR HBAO and URP's SSAO where it runs. 0.66 ms at 1920 x 1080 with 2 rays (RTX 3060, simple scene).
+
 ### [17.4.24] - PURR 0.24 - 2026-10-16
 U19: PURR Ray-Traced Shadows (volume component PURR/Ray-Traced Shadows, HDRP's ray-traced directional shadow): rays
 towards the sun through PURR's ray tracing scene within the sun's angular diameter (contact-hardening penumbrae, any
