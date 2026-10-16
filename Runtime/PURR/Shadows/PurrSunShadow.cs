@@ -76,6 +76,8 @@ namespace UnityEngine.Rendering.Universal
         static PurrVolumetricCloudsPass s_CloudsPass;
         static PurrVolumetricFogPass s_VolumetricFogPass;
         static PurrRtShadowsPass s_RtShadowsPass;
+        static PurrRtaoPass s_RtaoPass;
+        static ComputeShader s_RtaoShader;
         static ComputeShader s_RtShadowsShader;
         static ComputeShader s_VolumetricFogShader;
         static PurrCloudShadowPass s_CloudShadowPass;
@@ -264,12 +266,40 @@ namespace UnityEngine.Rendering.Universal
             return hbao != null && hbao.enable.value && hbao.intensity.value > 0f && !camera.orthographic ? hbao : null;
         }
 
-        /// <summary>URP's SSAO feature steps aside for the cameras PURR HBAO runs for (ScreenSpaceAmbientOcclusion.AddRenderPasses).</summary>
+        // PURR Ray-Traced Ambient Occlusion's settings for the camera being set up, or null where it does not run (it takes
+        // PURR HBAO's and URP's SSAO's place)
+        static PurrRtao RtaoSettings(ref RenderingData renderingData)
+        {
+            ref var cameraData = ref renderingData.cameraData;
+            var type = cameraData.cameraType;
+            if (!PurrRenderFeatures.Current.hbao || !PurrRtScene.Supported || cameraData.xr.enabled || cameraData.renderType != CameraRenderType.Base ||
+                (type != CameraType.Game && type != CameraType.SceneView) || cameraData.camera.orthographic)
+                return null;
+            var rtao = VolumeManager.instance.stack?.GetComponent<PurrRtao>();
+            return rtao != null && rtao.IsActive() ? rtao : null;
+        }
+
+        /// <summary>URP's SSAO feature steps aside for the cameras PURR HBAO or PURR RTAO run for (ScreenSpaceAmbientOcclusion.AddRenderPasses).</summary>
         internal static bool HbaoReplacesSsao(ref RenderingData renderingData) =>
-            !UniversalRenderer.IsOffscreenDepthTexture(ref renderingData.cameraData) && HbaoSettings(ref renderingData) != null;
+            !UniversalRenderer.IsOffscreenDepthTexture(ref renderingData.cameraData) &&
+            (RtaoSettings(ref renderingData) != null || HbaoSettings(ref renderingData) != null);
 
         static void AddHbaoPass(UniversalRenderer renderer, ref RenderingData renderingData)
         {
+            var rtao = RtaoSettings(ref renderingData);
+            if (rtao != null)
+            {
+                s_RtaoShader ??= Resources.Load<ComputeShader>("PurrRtShadows");
+                s_RtaoPass ??= new PurrRtaoPass();
+                if (s_RtaoPass.Setup(s_RtaoShader, rtao))
+                {
+                    s_RtaoPass.renderPassEvent = renderer.usesDeferredLighting
+                        ? RenderPassEvent.AfterRenderingGbuffer + 1
+                        : RenderPassEvent.AfterRenderingPrePasses + 2;
+                    renderer.EnqueuePass(s_RtaoPass);
+                    return;
+                }
+            }
             var settings = HbaoSettings(ref renderingData);
             if (settings == null || !SystemInfo.supportsComputeShaders)
                 return;
@@ -348,6 +378,9 @@ namespace UnityEngine.Rendering.Universal
             s_RtShadowsPass = null;
             s_RtShadowsShader = null;
             PurrRtShadowsPass.Cleanup();
+            s_RtaoPass = null;
+            s_RtaoShader = null;
+            PurrRtaoPass.Cleanup();
             s_VolumetricFogShader = null;
             PurrVolumetricFogPass.Cleanup();
             s_CloudsShader = null;

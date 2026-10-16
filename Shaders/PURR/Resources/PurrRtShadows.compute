@@ -7,9 +7,14 @@
 //   Trace     full resolution: (visibility, linear depth)
 //   Temporal  the previous frames' visibility reprojected by the camera, depth rejection
 //   Blur      bilateral 7 taps, one axis per dispatch
+//   TraceAO   PURR Ray-Traced Ambient Occlusion (PurrRtaoPass, HDRP's RTAO): cosine-distributed rays over the normal's
+//             hemisphere, occluded within the radius: (visibility, linear depth); Temporal and Blur filter it as the shadow
+//   FinalAO   visibility ^ intensity into URP's SSAO texture (R8)
 #pragma kernel Trace
 #pragma kernel Temporal
 #pragma kernel Blur
+#pragma kernel TraceAO
+#pragma kernel FinalAO
 #pragma require inlineraytracing
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
@@ -31,6 +36,8 @@ float4x4 _PurrRtsViewToWorld;
 float4x4 _PurrRtsReproject; // camera-relative world position -> previous frame's clip space (OpenGL)
 float4 _PurrRtsSun;         // towards the sun
 float4 _PurrRtsParams;      // x: history weight (0: none), y: blur axis, z: blur depth sharpness, w: normal bias (m at 1 m)
+float4 _PurrRtsAo;          // x: radius (m), y: intensity
+RWTexture2D<float> _PurrRtsFinal;
 
 float LinearEyeDepthRts(float d)
 {
@@ -124,4 +131,45 @@ void Blur(uint3 id : SV_DispatchThreadID)
         weight += w;
     }
     _PurrRtsOutput[id.xy] = float2(sum / weight, center.y);
+}
+
+[numthreads(8, 8, 1)]
+void TraceAO(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_PurrRtsSize.xy))
+        return;
+    float eye = LinearEyeDepthRts(_PurrRtsDepth[id.xy]);
+    if (eye >= _PurrRtsProj.z * 0.999)
+    {
+        _PurrRtsOutput[id.xy] = float2(1.0, eye);
+        return;
+    }
+    float4 ray = ViewRay((float2)id.xy + 0.5);
+    float3 P = _PurrRtsCamera.xyz + ray.xyz * (eye * ray.w);
+    float3 N = _PurrRtsNormals[id.xy].xyz;
+    N = dot(N, N) > 1e-6 ? normalize(N) : -ray.xyz;
+    float3 origin = P + N * (_PurrRtsParams.w * (1.0 + eye));
+    float3 T = normalize(cross(abs(N.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0), N));
+    float3 B = cross(N, T);
+    int rays = (int)_PurrRtsSize.w;
+    float rotation = InterleavedGradientNoise((float2)id.xy, 0);
+    float visible = 0.0;
+    for (int i = 0; i < rays; i++)
+    {
+        // cosine-distributed directions (Malley), R2 per frame, rotated per pixel
+        float2 u = frac(0.5 + (_PurrRtsSize.z * rays + i) * float2(0.7548777, 0.5698403) + rotation);
+        float r = sqrt(u.x);
+        float phi = u.y * 2.0 * PI;
+        float3 dir = T * (r * cos(phi)) + B * (r * sin(phi)) + N * sqrt(saturate(1.0 - u.x));
+        visible += PurrRtOccluded(origin, dir, 0.0, _PurrRtsAo.x) ? 0.0 : 1.0;
+    }
+    _PurrRtsOutput[id.xy] = float2(visible / rays, eye);
+}
+
+[numthreads(8, 8, 1)]
+void FinalAO(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_PurrRtsSize.xy))
+        return;
+    _PurrRtsFinal[id.xy] = pow(saturate(_PurrRtsInput[id.xy].x), _PurrRtsAo.y);
 }
