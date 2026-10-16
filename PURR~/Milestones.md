@@ -480,6 +480,21 @@ Night test (FogTest lamps): glows around the lamps, the spot light's cone in the
 Next: the lamps' shadows in the fog, VGeo's sun clipmap shadow beyond the cascades, local fog volumes, the XY filter
 (HDRP's VolumetricLightingFiltering).
 
+## U19 - PURR Ray-Traced Shadows (2026-10-16, the user: "ray tracing - do we have it?")
+
+PURR had inline ray tracing for GI and reflections only. HDRP's ray-traced directional shadow on URP: volume component
+PURR/Ray-Traced Shadows (mode Replace / Combine, rays per pixel, max distance, normal bias, temporal accumulation, denoise).
+PurrRtShadows.compute: Trace (full resolution, from the depth buffer's surface + the depth normals prepass' normal, rays
+through PurrRtScene's PurrRtOccluded - alpha-tested geometry included - within the cone of the project's Sun Angular
+Diameter, R2 per frame rotated per pixel), Temporal (reprojected by the camera, depth rejection), Blur (bilateral 7 taps x
+2). The pass runs before PURR Sun Shadows' resolve (forward: AfterRenderingPrePasses; deferred: AfterRenderingGbuffer,
+enqueued first), the resolve uses it after the shadow maps' fade (it reaches any distance), before contact shadows and the
+clouds' shadow. Test (UNaniteUnity AgentScripts/RtShadowTest.cs, Assets/UNaniteTest/PURR/RtShadows/RtShadowsDemo.unity:
+towers 20-400 m, a fence, low sun): the penumbrae widen with the distance to the occluder, the far towers' shadows reach
+the horizon. GPU at 1920 x 1080 (tools/rts_qab.py): 0.458 ms 1 ray (denoised), 1.301 ms 4 rays, 0.388 without the filter.
+Not yet: the Bistro / VGeo scenes (the RT scene's VGeo proxies are coarse: their shadows would be the proxies'), RTAO.
+17.4.24.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -554,3 +569,4 @@ Next: the lamps' shadows in the fog, VGeo's sun clipmap shadow beyond the cascad
 * 2026-10-16: U17 - PURR Reflections in deferred (17.4.21).
 * 2026-10-16: U18 - PURR Volumetric Fog (17.4.22).
 * 2026-10-16: U18 step 2 - point and spot lights in the volumetric fog (17.4.23).
+* 2026-10-16: U19 - PURR Ray-Traced Shadows (17.4.24).

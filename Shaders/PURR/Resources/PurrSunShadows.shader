@@ -28,6 +28,8 @@ Shader "Hidden/PURR/SunShadows"
         float4 _PurrContactShadowParams0; // x: length (m), y: distance scale factor, z: fade end (m), w: 1 / fade range
         float4 _PurrContactShadowParams1; // x: min distance (m), y: fade-in end (m), z: ray bias, w: thickness
         float4 _PurrContactShadowParams2; // x: samples, y: opacity
+        TEXTURE2D(_PurrRtShadowTexture);    // PURR Ray-Traced Shadows (PurrRtShadowsPass): visibility (x)
+        float _PurrRtShadowMode;            // 0: none, 1: it replaces the shadow maps, 2: the darker of both
         TEXTURE2D(_PurrCloudShadowTexture); // PURR Volumetric Clouds' shadow (PurrCloudShadowPass)
         SAMPLER(sampler_PurrCloudShadowTexture);
         float4 _PurrCloudShadowOrigin;    // xyz: the shadow's centre, w: 1 / its size (m)
@@ -172,12 +174,17 @@ Shader "Hidden/PURR/SunShadows"
                 return providerHit ? providerVisibility * 0.4 : 0.5;
         #endif
 
+            // the fade at the shadow distance here (URP's lighting does it for the cascades; the screen-space path reads this as
+            // it is), then the ray-traced shadow (any distance), contact shadows and the clouds' shadow, which reach farther
+            visibility = lerp(visibility, 1.0, GetMainLightShadowFade(P));
+            if (_PurrRtShadowMode > 0.5)
+            {
+                half rt = LOAD_TEXTURE2D(_PurrRtShadowTexture, pixel).x;
+                visibility = _PurrRtShadowMode < 1.5 ? rt : min(visibility, rt);
+            }
         #ifdef PURR_CONTACT_SHADOWS
             visibility = min(visibility, PurrContactShadow(P, LinearEyeDepth(depth, _ZBufferParams), input.positionCS.xy));
         #endif
-            // the fade at the shadow distance here (URP's lighting does it for the cascades; the screen-space path reads this as
-            // it is), then the clouds' shadow, which reaches farther
-            visibility = lerp(visibility, 1.0, GetMainLightShadowFade(P));
             return visibility * PurrCloudShadow(P);
         }
 

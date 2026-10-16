@@ -1,0 +1,127 @@
+// PURR Ray-Traced Shadows (Runtime/PURR/Shadows/PurrRtShadowsPass.cs, volume component PURR/Ray-Traced Shadows): HDRP's
+// ray-traced directional shadow on URP - per pixel, rays from the depth buffer's surface towards the sun through PURR's ray
+// tracing scene (inline ray queries), within the cone of the sun's angular diameter (contact-hardening penumbrae), then
+// (soft shadows) accumulated over frames and filtered; PURR Sun Shadows' resolve uses the result instead of the cascades or
+// with them.
+//
+//   Trace     full resolution: (visibility, linear depth)
+//   Temporal  the previous frames' visibility reprojected by the camera, depth rejection
+//   Blur      bilateral 7 taps, one axis per dispatch
+#pragma kernel Trace
+#pragma kernel Temporal
+#pragma kernel Blur
+#pragma require inlineraytracing
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Random.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrRtScene.hlsl"
+
+Texture2D<float> _PurrRtsDepth;       // the camera's depth (device)
+Texture2D<float4> _PurrRtsNormals;    // the depth normals prepass: world normal (xyz)
+Texture2D<float2> _PurrRtsInput;      // (visibility, linear depth)
+Texture2D<float2> _PurrRtsHistory;    // the previous frame's
+RWTexture2D<float2> _PurrRtsOutput;
+SamplerState s_linear_clamp_sampler;
+
+float4 _PurrRtsSize;        // xy: resolution, z: frame index, w: rays per pixel
+float4 _PurrRtsProj;        // x: 1 / P00, y: 1 / P11, z: far plane, w: tan of the sun's angular radius
+float4 _PurrRtsZ;           // _ZBufferParams of the camera
+float4 _PurrRtsCamera;      // xyz: camera position, w: max ray length (m)
+float4x4 _PurrRtsViewToWorld;
+float4x4 _PurrRtsReproject; // camera-relative world position -> previous frame's clip space (OpenGL)
+float4 _PurrRtsSun;         // towards the sun
+float4 _PurrRtsParams;      // x: history weight (0: none), y: blur axis, z: blur depth sharpness, w: normal bias (m at 1 m)
+
+float LinearEyeDepthRts(float d)
+{
+    return 1.0 / (_PurrRtsZ.z * d + _PurrRtsZ.w);
+}
+
+// view direction (world, unnormalised view-space length in w) of a pixel (OpenGL rows: the textures' memory rows)
+float4 ViewRay(float2 pos)
+{
+    float2 ndc = pos / _PurrRtsSize.xy * 2.0 - 1.0;
+    float3 viewDir = float3(ndc.x * _PurrRtsProj.x, ndc.y * _PurrRtsProj.y, -1.0);
+    float len = length(viewDir);
+    return float4(mul((float3x3)_PurrRtsViewToWorld, viewDir) / len, len);
+}
+
+[numthreads(8, 8, 1)]
+void Trace(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_PurrRtsSize.xy))
+        return;
+    float eye = LinearEyeDepthRts(_PurrRtsDepth[id.xy]);
+    if (eye >= _PurrRtsProj.z * 0.999)
+    {
+        _PurrRtsOutput[id.xy] = float2(1.0, eye);
+        return;
+    }
+    float4 ray = ViewRay((float2)id.xy + 0.5);
+    float3 P = _PurrRtsCamera.xyz + ray.xyz * (eye * ray.w);
+    float3 N = _PurrRtsNormals[id.xy].xyz;
+    N = dot(N, N) > 1e-6 ? normalize(N) : -ray.xyz;
+    float3 L = _PurrRtsSun.xyz;
+    // off the surface along its normal (and towards the camera), scaled with the distance (depth precision)
+    float3 origin = P + (N + -ray.xyz * 0.5) * (_PurrRtsParams.w * (1.0 + eye));
+
+    // the sun's disk: a cone around L (R2 sequence per frame, rotated per pixel)
+    float3 T = normalize(cross(abs(L.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0), L));
+    float3 B = cross(L, T);
+    int rays = (int)_PurrRtsSize.w;
+    float rotation = InterleavedGradientNoise((float2)id.xy, 0) * 2.0 * PI;
+    float visible = 0.0;
+    for (int i = 0; i < rays; i++)
+    {
+        float2 u = frac(0.5 + (_PurrRtsSize.z * rays + i) * float2(0.7548777, 0.5698403));
+        float r = sqrt(u.x) * _PurrRtsProj.w;
+        float phi = u.y * 2.0 * PI + rotation;
+        float3 dir = normalize(L + (T * cos(phi) + B * sin(phi)) * r);
+        visible += PurrRtOccluded(origin, dir, 0.0, _PurrRtsCamera.w) ? 0.0 : 1.0;
+    }
+    _PurrRtsOutput[id.xy] = float2(visible / rays, eye);
+}
+
+[numthreads(8, 8, 1)]
+void Temporal(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_PurrRtsSize.xy))
+        return;
+    float2 current = _PurrRtsInput[id.xy];
+    float2 result = current;
+    if (_PurrRtsParams.x > 0.0 && current.y < _PurrRtsProj.z * 0.999)
+    {
+        float4 ray = ViewRay((float2)id.xy + 0.5);
+        float4 prevClip = mul(_PurrRtsReproject, float4(ray.xyz * (current.y * ray.w), 1.0));
+        float2 prevUV = prevClip.xy / prevClip.w * 0.5 + 0.5;
+        if (prevClip.w > 0.0 && all(prevUV > 0.0) && all(prevUV < 1.0))
+        {
+            float2 history = _PurrRtsHistory.SampleLevel(s_linear_clamp_sampler, prevUV, 0);
+            // the history's surface must be this one (its linear depth, from the previous camera: ~the same here)
+            if (abs(history.y / max(prevClip.w, 1e-4) - 1.0) < 0.05)
+                result.x = lerp(current.x, history.x, _PurrRtsParams.x);
+        }
+    }
+    _PurrRtsOutput[id.xy] = result;
+}
+
+[numthreads(8, 8, 1)]
+void Blur(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_PurrRtsSize.xy))
+        return;
+    float2 center = _PurrRtsInput[id.xy];
+    int2 axis = _PurrRtsParams.y > 0.5 ? int2(0, 1) : int2(1, 0);
+    int2 maxCoord = (int2)_PurrRtsSize.xy - 1;
+    float sum = center.x, weight = 1.0;
+    for (int i = -3; i <= 3; i++)
+    {
+        if (i == 0)
+            continue;
+        float2 s = _PurrRtsInput[clamp((int2)id.xy + axis * i, 0, maxCoord)];
+        float w = exp(-abs(s.y - center.y) / max(center.y, 1e-3) * _PurrRtsParams.z) * (1.0 - abs(i) / 4.0);
+        sum += s.x * w;
+        weight += w;
+    }
+    _PurrRtsOutput[id.xy] = float2(sum / weight, center.y);
+}

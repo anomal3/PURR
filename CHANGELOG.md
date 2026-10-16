@@ -10,6 +10,12 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.24] - PURR 0.24 - 2026-10-16
+U19: PURR Ray-Traced Shadows (volume component PURR/Ray-Traced Shadows, HDRP's ray-traced directional shadow): rays
+towards the sun through PURR's ray tracing scene within the sun's angular diameter (contact-hardening penumbrae, any
+distance), accumulated and filtered, in PURR Sun Shadows' screen-space shadow - replacing or combined with the shadow maps.
+0.46 ms at 1920 x 1080 with 1 ray (RTX 3060, simple scene).
+
 ### [17.4.23] - PURR 0.23 - 2026-10-16
 U18 step 2: point and spot lights in PURR Volumetric Fog (the 32 nearest that reach into its range, URP's attenuation,
 no shadows; PURR Fog's Volumetric Local Lights Dimmer).
