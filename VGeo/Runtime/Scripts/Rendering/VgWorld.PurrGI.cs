@@ -27,6 +27,7 @@ namespace VGeo
 
         PurrGIProvider m_PurrGIProvider;
         readonly Dictionary<VirtualGeometryMesh, Mesh> m_PurrGIProxies = new Dictionary<VirtualGeometryMesh, Mesh>();
+        readonly Dictionary<VirtualGeometryMesh, float> m_PurrGIProxyErrors = new Dictionary<VirtualGeometryMesh, float>();
 
         /// <summary>PURR GI diagnostics: proxy meshes built, their triangles.</summary>
         public (int meshes, long triangles) PurrGIProxyStats
@@ -61,6 +62,7 @@ namespace VGeo
                 if (m != null)
                     PurrRtScene.DestroyAfterScene(m);
             m_PurrGIProxies.Clear();
+            m_PurrGIProxyErrors.Clear();
         }
 
         // instances were added, removed, enabled or changed their materials: the scene is rebuilt on its next use
@@ -102,14 +104,20 @@ namespace VGeo
                     continue;
                 if (!m_PurrGIProxies.TryGetValue(asset, out var proxy))
                 {
-                    proxy = VgProxy.Extract(asset, maxTris, out _);
+                    proxy = VgProxy.Extract(asset, maxTris, out float error);
                     if (proxy != null)
                         proxy.hideFlags = HideFlags.HideAndDontSave;
                     m_PurrGIProxies[asset] = proxy;
+                    m_PurrGIProxyErrors[asset] = error;
                 }
                 if (proxy == null || kv.Key.slot >= proxy.subMeshCount || proxy.GetIndexCount(kv.Key.slot) == 0)
                     continue;
-                int geometry = builder.AddGeometry(proxy, kv.Key.slot, builder.AddMaterial(source), PurrRtScene.Builder.FlagsOf(source));
+                // a coarser cut than the rendered one: shadow rays cull its back faces (the terrain's proxy above the dunes'
+                // hollows shadowed them in PURR Ray-Traced Shadows and darkened PURR RTAO everywhere)
+                var flags = PurrRtScene.Builder.FlagsOf(source);
+                if (m_PurrGIProxyErrors.TryGetValue(asset, out float proxyError) && proxyError > 0f)
+                    flags |= PurrRtScene.GeometryFlags.Proxy;
+                int geometry = builder.AddGeometry(proxy, kv.Key.slot, builder.AddMaterial(source), flags);
                 if (geometry >= 0)
                     builder.AddInstances(geometry, kv.Value.ToArray(), kv.Value.Count);
             }

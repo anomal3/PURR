@@ -134,7 +134,10 @@ bool PurrRtOccluded(float3 origin, float3 direction, float tMin, float tMax)
     ray.Direction = direction;
     ray.TMin = tMin;
     ray.TMax = tMax;
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
+    // back faces culled where the instance allows it - single-sided proxies (PurrRtScene.GeometryFlags.Proxy): a ray that
+    // starts under the coarse proxy of the surface it leaves (VGeo's terrain over the dunes' hollows) passes through it;
+    // the occluders it meets after are hit from the front
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> q;
     q.TraceRayInline(_PurrRtScene, RAY_FLAG_NONE, 0xFF, ray);
     while (q.Proceed())
     {

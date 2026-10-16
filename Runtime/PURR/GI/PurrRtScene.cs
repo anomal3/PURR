@@ -34,6 +34,11 @@ namespace UnityEngine.Rendering.Universal
             DoubleSided = 1,
             /// <summary>The material's base map alpha is tested (the geometry is traced as non-opaque).</summary>
             AlphaTest = 2,
+            /// <summary>
+            /// A simplified stand-in of a rendered surface (VGeo's proxies): shadow rays (PurrRtOccluded) that start under it
+            /// leave through its back faces - single-sided proxies are built with triangle culling and those rays cull back faces.
+            /// </summary>
+            Proxy = 4,
         }
 
         internal const int k_AlbedoSize = 128;
@@ -408,15 +413,18 @@ namespace UnityEngine.Rendering.Universal
                     newMeshes.Add(geo.mesh);
                 }
                 bool opaque = (geo.flags & GeometryFlags.AlphaTest) == 0;
+                bool cullBackFaces = (geo.flags & (GeometryFlags.Proxy | GeometryFlags.DoubleSided)) == GeometryFlags.Proxy;
                 var config = new RayTracingMeshInstanceConfig
                 {
                     mesh = geo.mesh,
                     subMeshIndex = (uint)geo.subMesh,
                     subMeshFlags = opaque ? RayTracingSubMeshFlags.Enabled | RayTracingSubMeshFlags.ClosestHitOnly : RayTracingSubMeshFlags.Enabled,
                     material = s_InstanceMaterial,
-                    // no triangle culling (P4 tried RAY_FLAG_CULL_BACK_FACING_TRIANGLES on single-sided instances for the
-                    // reflection rays; the editor's GPU hung after large scene changes while it was in use)
-                    enableTriangleCulling = false,
+                    // triangle culling on single-sided proxies only, for the shadow rays' RAY_FLAG_CULL_BACK_FACING_TRIANGLES
+                    // (P4 had it on every single-sided instance for the reflection rays; the editor's GPU hung after large
+                    // scene changes while it was in use). Skipping a proxy's back-face candidates in the shader instead
+                    // (RAY_FLAG_FORCE_NON_OPAQUE) cost the quarry's RTAO 18 ms, its RT shadows 7.6 ms
+                    enableTriangleCulling = cullBackFaces,
                     mask = 0xFF,
                 };
                 if (rtas.AddInstances(in config, g.matrices, g.count, 0, (uint)instanceTable.Count) == 0)

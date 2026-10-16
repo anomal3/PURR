@@ -10,6 +10,16 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.26] - PURR 0.26 - 2026-10-16
+U21: shadow rays through VGeo's coarse proxies. PURR's ray tracing scene holds VGeo meshes as proxies (a coarser cut of
+their DAG); in the quarry the terrain's proxy lies above the dunes' hollows, so PURR Ray-Traced Shadows drew black
+sharp-edged blots there and PURR RTAO occluded almost every pixel at once. Proxies are now marked
+(PurrRtScene.GeometryFlags.Proxy, set by VGeo when the cut's error is above 0), single-sided proxies are built with
+triangle culling, and PurrRtOccluded (RT shadows, RTAO, the sun's shadow rays of PURR GI and reflections) culls back faces:
+a ray that starts under its own surface's proxy leaves through the proxy's back. The closest-hit rays of GI and
+reflections are unchanged. The quarry at 1920 x 1080 (RTX 3060, 9334 instances, 183 M instanced triangles) now pays the
+real cost of the rays: RTAO 2 rays 17.7 ms, RT shadows 1 ray 8.3 ms (before: ~0, the rays ended at the first proxy).
+
 ### [17.4.25] - PURR 0.25 - 2026-10-16
 U20: PURR Ray-Traced Ambient Occlusion (volume component PURR/Ray-Traced Ambient Occlusion, HDRP's RTAO): cosine-distributed
 rays over each pixel's hemisphere through PURR's ray tracing scene, accumulated and filtered, in the slot of URP's SSAO -

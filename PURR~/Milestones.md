@@ -506,6 +506,24 @@ HBAO). It takes PURR HBAO's slot (same events) and URP's SSAO feature steps asid
 screen cannot show (URP's SSAO in the same scene: thin rims). GPU at 1920 x 1080 (tools/rtao_qab.py, the RT shadows demo):
 0.655 ms 2 rays, 1.118 ms 4 rays (URP's SSAO 0.331). 17.4.25.
 
+## U21 - shadow rays through VGeo's proxies (2026-10-16, found while shooting the PURR 0.25 video)
+
+The quarry video (UNaniteUnity tools/purr_features_video.py: URP vs PURR 0.25, plates; Downloads/UNanite/PURR_Features_0.25)
+showed PURR Ray-Traced Shadows drawing black sharp-edged blots in the dunes' hollows: VGeo puts each mesh into PURR's ray
+tracing scene as a proxy (the finest uniform cut with at most purrGIProxyTriangles triangles; the terrain tiles' root cuts
+have ~25 k), and the terrain's proxy lies above the rendered surface in the hollows - the shadow rays started under it and
+hit it. PURR RTAO hit it too (almost every AO ray ended at t ~ 0, which is why it cost nothing there).
+Tried: (1) the proxy's error bound (VgProxy.Extract) per geometry, proxies non-opaque, PurrRtOccluded skipping back-face
+candidates closer than error x scale / cos - correct, but non-opaque proxies made every GI ray run the candidate loop
+(quarry frame 17.7 -> 34.9 ms); (2) the same skip with RAY_FLAG_FORCE_NON_OPAQUE on the shadow rays only - the same
+cost as (3). (3), kept: PurrRtScene.GeometryFlags.Proxy (VGeo sets it when the cut's error > 0), single-sided proxies built
+with enableTriangleCulling, PurrRtOccluded traces with RAY_FLAG_CULL_BACK_FACING_TRIANGLES; GI / reflection closest-hit rays
+do not cull. Result: no blots, wall and rock shadows kept. GPU at 1920 x 1080 in the quarry (tools/quarry_feat_qab.py,
+descent pose): PURR RTAO 2 rays 17.7 ms, PURR Ray-Traced Shadows 1 ray 8.3 ms - the rays' real cost in a 183 M triangle
+scene (~230 M rays/s); the demo scene's 0.46 / 0.66 ms were a trivial BVH. Next for RT effects: half resolution and fewer
+rays for RTAO, a ray budget per frame. Pitfall: the P4 note (culling on every instance, a GPU hang in the HDRP fork) - watch
+for hangs. 17.4.26.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -582,3 +600,4 @@ screen cannot show (URP's SSAO in the same scene: thin rims). GPU at 1920 x 1080
 * 2026-10-16: U18 step 2 - point and spot lights in the volumetric fog (17.4.23).
 * 2026-10-16: U19 - PURR Ray-Traced Shadows (17.4.24).
 * 2026-10-16: U20 - PURR Ray-Traced Ambient Occlusion (17.4.25).
+* 2026-10-16: U21 - shadow rays through VGeo's proxies (17.4.26).
