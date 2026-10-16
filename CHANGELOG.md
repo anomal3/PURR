@@ -10,6 +10,11 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.20] - PURR 0.20 - 2026-10-16
+U16: URP decals checked on PURR/Lit and VGeo - DBuffer and Screen Space decals on PURR/Lit as on URP Lit (Forward+ and
+deferred), on VGeo meshes through the PURR/Lit resolve; VGeo's terrain resolve receives DBuffer decals now (as URP's
+TerrainLit).
+
 ### [17.4.19] - PURR 0.19 - 2026-10-16
 U15 step 4: PURR Volumetric Clouds' Perceptual Blending (HDRP's: the transmittance in tonemapped space of the background's
 luminance - thin edges in front of the sun dim it as seen; a copy of the camera colour). GPU cost measured at 1920 x 1080

@@ -255,6 +255,7 @@ Shader "Hidden/VGeo/URP/TerrainLitResolve"
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile_fragment _ _LIGHT_COOKIES
+            #pragma multi_compile_fragment _ _DBUFFER_MRT1 _DBUFFER_MRT2 _DBUFFER_MRT3
             #pragma multi_compile _ _LIGHT_LAYERS
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
@@ -267,6 +268,7 @@ Shader "Hidden/VGeo/URP/TerrainLitResolve"
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrAntiFlicker.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DBuffer.hlsl"
             #include "../../ShaderLibrary/VgUrpResolve.hlsl"
 
             void VgTerrainForwardFragment(VgResolveVaryings tile, out half4 outColor : SV_Target0
@@ -278,6 +280,17 @@ Shader "Hidden/VGeo/URP/TerrainLitResolve"
                 VgUrpSurface s = VgUrpResolvePixel(tile);
                 UNITY_SETUP_INSTANCE_ID(s);
                 VgTerrainSurface t = VgTerrainBlend(s.uv0);
+            #if defined(_DBUFFER)
+                // URP decals (DBuffer), as URP's TerrainLit
+                half3 decalAlbedo = t.albedo, decalSpecular = 0.0, decalNormal = t.normalWS;
+                half decalMetallic = t.metallic, decalOcclusion = t.occlusion, decalSmoothness = t.smoothness;
+                ApplyDecal(s.positionCS, decalAlbedo, decalSpecular, decalNormal, decalMetallic, decalOcclusion, decalSmoothness);
+                t.albedo = decalAlbedo;
+                t.normalWS = decalNormal;
+                t.metallic = decalMetallic;
+                t.occlusion = decalOcclusion;
+                t.smoothness = decalSmoothness;
+            #endif
 
                 InputData inputData = (InputData)0;
                 inputData.positionWS = s.positionWS;

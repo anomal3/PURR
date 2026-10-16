@@ -428,6 +428,20 @@ RTX 3060): trace + temporal 0.506 ms half resolution / 0.249 quarter / 0.634 Sto
 0.033, and PURR Sun Shadows' resolve 0.055 where only the clouds need it - ~0.65 ms in all at half resolution (HDRP's
 quarter-resolution clouds ~1 ms on the same GPU). Not done: XR (parked with VR), cloud shadows on transparent objects.
 
+## U16 - HDRP feature audit: decals (2026-10-16)
+
+The user's list after the clouds: "decals - do they work?". URP's Decal renderer feature with PURR's shaders, checked in
+UNaniteUnity with AgentScripts/DecalTest.cs (a test-only Decal feature added to PURR_Renderer and removed again - the
+project's renderer has none; a PURR/Lit and a URP Lit plane side by side under one Shader Graphs/Decal projector, red-pixel
+counts of both halves):
+* DBuffer, Forward+: PURR/Lit as URP Lit; a VGeo rock (Rock_C_01, VGeo's PURR/Lit resolve) receives the decal.
+* Screen Space, Forward+: 29 818 vs 29 760 red pixels (PURR/Lit / URP Lit).
+* DBuffer, Deferred: PURR/Lit and the VGeo rock (GBuffer resolve) receive it.
+* VGeo's terrain resolve had no _DBUFFER variants: added (ApplyDecal before the lighting, as URP's TerrainLit) - the
+  variant compiles (AgentScripts/CompileVariant.cs); not yet seen on a VGeo terrain in a scene.
+Pitfall for tools: EditorSceneManager.NewScene unloads unused objects - a renderer feature made by CreateInstance before it
+is destroyed (the renderer then holds null: no decals at all). 17.4.20.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -498,3 +512,4 @@ quarter-resolution clouds ~1 ms on the same GPU). Not done: XR (parked with VR),
 * 2026-10-16: U15 step 2 - the clouds' shadow on the ground (17.4.17).
 * 2026-10-16: U15 step 3 - the clouds in PURR Sky's reflection cubemap (17.4.18).
 * 2026-10-16: U15 step 4 - perceptual blending, GPU cost measured (17.4.19).
+* 2026-10-16: U16 - URP decals checked on PURR/Lit and VGeo, VGeo terrain resolve receives decals (17.4.20).
