@@ -1245,7 +1245,8 @@ namespace VGeo
 
         /// <summary>Profiling of the expansion (VgCull.compute Expand, _Iteration.w): 0 normal, 1 positions only decoded
         /// (other attributes constant), 2 no vertices written (indices only), 3 neither vertices nor indices written, 4 the
-        /// kernel returns at once. Images are wrong in 1-4.</summary>
+        /// kernel returns at once, 5 headers only, 6 + triangle decode, 8 no vertex allocation atomic (vertices overlap), 9 the
+        /// atomic but overlapping vertices. Images are wrong in 1-9.</summary>
         public static int DebugExpandMode;
 
         // Rows the LOD error is measured in: an XR camera renders each eye into the eye texture (Quest 2: 1584 rows), while its

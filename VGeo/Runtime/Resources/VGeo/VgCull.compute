@@ -1077,8 +1077,14 @@ void Expand(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
                 else
                     VG_ShadowRecords[vb] = vis;
             }
+            else if (_Iteration.w == 8)
+                vb = 0; // VgWorld.DebugExpandMode 8: no global vertex allocation atomic (profiling only, vertices overlap)
             else
+            {
                 InterlockedAdd(VG_ArenaCounters[A_VERTICES], c.vertexCount, vb);
+                if (_Iteration.w == 9)
+                    vb = 0; // 9: the atomic, but overlapping vertices like 8 (profiling only)
+            }
             if (!pulled && !programmable && vb + c.vertexCount > _Capacities.z)
             {
                 SetOverflow(8);
@@ -1104,6 +1110,9 @@ void Expand(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         if (inst.flags & VG_INSTANCE_MIRRORED)
             t = t.xzy;
         visible = !triCull || TriangleVisible(gs_TriPos[t.x], gs_TriPos[t.y], gs_TriPos[t.z], (binFlags & VG_BIN_DOUBLE_SIDED) == 0, triFlags);
+        // Quest 2 (Adreno) measurements of the alternatives: LDS atomics here cost ~1 ms per frame (racy plain ORs:
+        // -1.0 ms), but flags + mask words built by 4 threads behind one more barrier were +0.3 ms and every thread
+        // building the words itself (32 LDS reads, the mask live in registers) +3.6 ms - occupancy
         if (visible)
             InterlockedOr(gs_TriMask[gi >> 5], 1u << (gi & 31u));
     }
