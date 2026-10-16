@@ -4,6 +4,9 @@
 //
 //   Trace      one ray per 2 x 2 or 4 x 4 pixels, to the farthest scene depth of its pixels (the sky wins at silhouettes),
 //              the start jittered per frame: (pre-exposed lighting, transmittance), mean cloud distance
+//   Shadow     the clouds' transmittance towards the sun over a square around the camera (HDRP's
+//              VolumetricCloudsTraceShadows: 16 cheap density steps through the layer), as a shadow value
+//   ShadowFilter  3 x 3 blur of it (HDRP's shadow filter)
 //   Temporal   the history reprojected with the mean cloud distance into the previous frame's view-projection (the sky has
 //              no motion vectors), clamped to the current 3 x 3 neighbourhood, accumulated: (lighting, transmittance),
 //              (distance, sample count)
@@ -11,12 +14,15 @@
 // Hidden/PURR/CloudsComposite then upsamples the accumulated clouds behind the opaque objects.
 #pragma kernel Trace
 #pragma kernel Temporal
+#pragma kernel Shadow
+#pragma kernel ShadowFilter
 
 #pragma multi_compile_local _ PURR_CLOUDS_MAP
 #pragma multi_compile_local _ PURR_CLOUDS_MICRO_EROSION
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Random.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/VolumeRendering.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/EntityLighting.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/ImageBasedLighting.hlsl"
@@ -581,4 +587,69 @@ void Temporal(uint3 id : SV_DispatchThreadID)
     }
     _PurrCloudsOutput[id.xy] = result;
     _PurrCloudsOutputAux[id.xy] = float2(outDistance, count);
+}
+
+RWTexture2D<float> _PurrCloudsShadowRW;
+Texture2D<float> _PurrCloudsShadowIn;
+float4 _PurrCloudsShadow0;      // xyz: the area's centre (the camera), w: its size (m)
+float4 _PurrCloudsShadow1;      // xyz: the light's right axis, w: resolution
+float4 _PurrCloudsShadow2;      // xyz: the light's up axis, w: opacity
+
+// distance along a ray from a point inside a sphere (planet space, radius r) to where it leaves the sphere - without
+// subtracting squared planet-sized numbers (float precision)
+float ExitSphere(float3 positionPS, float3 dir, float radius)
+{
+    float r = length(positionPS);
+    float b = dot(positionPS, dir);
+    return -b + sqrt(max(b * b - (r - radius) * (r + radius), 0.0));
+}
+
+[numthreads(8, 8, 1)]
+void Shadow(uint3 id : SV_DispatchThreadID)
+{
+    float res = _PurrCloudsShadow1.w;
+    if (any((float2)id.xy >= res))
+        return;
+    float3 sun = _PurrCloudsSunDirection.xyz;
+    if (sun.y <= 0.0)
+    {
+        _PurrCloudsShadowRW[id.xy] = 1.0;
+        return;
+    }
+    // the line through this texel parallel to the sun: every point below the clouds on it has this shadow
+    float2 uv = ((float2)id.xy + 0.5) / res - 0.5;
+    float3 positionWS = _PurrCloudsShadow0.xyz + (_PurrCloudsShadow1.xyz * uv.x + _PurrCloudsShadow2.xyz * uv.y) * _PurrCloudsShadow0.w;
+    float3 positionPS = ConvertToPS(positionWS);
+    float3 cameraPS = ConvertToPS(_PurrCloudsCamera.xyz);
+    float tLow = ExitSphere(positionPS, sun, _LowestCloudAltitude);
+    float tHigh = ExitSphere(positionPS, sun, _HighestCloudAltitude);
+    float stepSize = max(tHigh - tLow, 0.0) / 16.0;
+    float opticalDepth = 0.0;
+    for (int i = 0; i < 16; i++)
+    {
+        float3 p = positionPS + sun * (tLow + (i + 0.5) * stepSize);
+        CloudProperties cloudProperties;
+        EvaluateCloudProperties(p, 0.0, 0.0, true, true, cloudProperties);
+        // the camera's fade in, to match the clouds it sees
+        cloudProperties.density *= DensityFadeValue(length(p - cameraPS));
+        opticalDepth += cloudProperties.density * cloudProperties.sigmaT * stepSize;
+    }
+    float transmittance = Luminance(exp(-_PurrCloudsScatteringTint.xyz * opticalDepth));
+    _PurrCloudsShadowRW[id.xy] = lerp(1.0 - _PurrCloudsShadow2.w, 1.0, transmittance);
+}
+
+[numthreads(8, 8, 1)]
+void ShadowFilter(uint3 id : SV_DispatchThreadID)
+{
+    int res = (int)_PurrCloudsShadow1.w;
+    if (any((int2)id.xy >= res))
+        return;
+    float sum = 0.0;
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++)
+        {
+            float w = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
+            sum += w * _PurrCloudsShadowIn[clamp((int2)id.xy + int2(x, y), 0, res - 1)];
+        }
+    _PurrCloudsShadowRW[id.xy] = sum / 16.0;
 }

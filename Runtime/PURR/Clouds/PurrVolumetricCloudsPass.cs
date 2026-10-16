@@ -5,15 +5,13 @@ using UnityEngine.Rendering.RenderGraphModule;
 namespace UnityEngine.Rendering.Universal
 {
     /// <summary>
-    /// PURR Volumetric Clouds: HDRP's volumetric clouds traced at a reduced resolution (PurrClouds.compute: Trace), accumulated
-    /// over frames by reprojecting the mean cloud distance (Temporal), then composited behind the opaque objects before PURR
-    /// Fog and the transparent objects (Hidden/PURR/CloudsComposite) - see <see cref="PurrVolumetricClouds"/>.
+    /// PURR Volumetric Clouds: what the clouds' passes share - the textures, HDRP's cloud model constants of the volume, the
+    /// wind animation, the sun - and the clouds' shadow of the camera being rendered (<see cref="PurrCloudShadowPass"/>, read
+    /// by PURR Sun Shadows' resolve).
     /// </summary>
-    sealed class PurrVolumetricCloudsPass : ScriptableRenderPass
+    static class PurrClouds
     {
-        static readonly ProfilingSampler s_Sampler = new ProfilingSampler("PURR Volumetric Clouds");
-
-        static class Ids
+        internal static class Ids
         {
             public static readonly int Depth = Shader.PropertyToID("_PurrCloudsDepth");
             public static readonly int Trace = Shader.PropertyToID("_PurrCloudsTrace");
@@ -41,6 +39,16 @@ namespace UnityEngine.Rendering.Universal
             public static readonly int ResultAux = Shader.PropertyToID("_PurrCloudsResultAux");
             public static readonly int CompositeSize = Shader.PropertyToID("_PurrCloudsCompositeSize");
             public static readonly int CompositeProj = Shader.PropertyToID("_PurrCloudsCompositeProj");
+            public static readonly int ShadowRW = Shader.PropertyToID("_PurrCloudsShadowRW");
+            public static readonly int ShadowIn = Shader.PropertyToID("_PurrCloudsShadowIn");
+            public static readonly int Shadow0 = Shader.PropertyToID("_PurrCloudsShadow0");
+            public static readonly int Shadow1 = Shader.PropertyToID("_PurrCloudsShadow1");
+            public static readonly int Shadow2 = Shader.PropertyToID("_PurrCloudsShadow2");
+            // PURR Sun Shadows' resolve
+            public static readonly int ShadowTexture = Shader.PropertyToID("_PurrCloudShadowTexture");
+            public static readonly int ShadowOrigin = Shader.PropertyToID("_PurrCloudShadowOrigin");
+            public static readonly int ShadowRight = Shader.PropertyToID("_PurrCloudShadowRight");
+            public static readonly int ShadowUp = Shader.PropertyToID("_PurrCloudShadowUp");
             public static readonly int[] Params =
             {
                 Shader.PropertyToID("_PurrClouds0"), Shader.PropertyToID("_PurrClouds1"), Shader.PropertyToID("_PurrClouds2"),
@@ -50,30 +58,9 @@ namespace UnityEngine.Rendering.Universal
         }
 
         // HDRP's planet (Visual Environment's default radius, km)
-        const float k_PlanetRadius = 6378100f;
+        internal const float k_PlanetRadius = 6378100f;
         const int k_LutSize = 64;
-
-        // per camera: the accumulated clouds (ping-pong) and the previous frame's camera and sun
-        sealed class History
-        {
-            public RTHandle colorA, colorB, auxA, auxB;
-            public bool aIsCurrent, valid;
-            public Matrix4x4 prevViewProj;
-            public Vector3 prevSun;
-            public int width, height, frame;
-
-            public void Release()
-            {
-                colorA?.Release();
-                colorB?.Release();
-                auxA?.Release();
-                auxB?.Release();
-                colorA = colorB = auxA = auxB = null;
-            }
-        }
-
-        static readonly Dictionary<Camera, History> s_Histories = new Dictionary<Camera, History>();
-        static readonly List<Camera> s_Dead = new List<Camera>();
+        internal const int k_SkyMip = 6; // UNITY_SPECCUBE_LOD_STEPS: PURR Sky's blurriest mip
 
         // HDRP's cloud animation: shared by every camera, advanced once per frame
         static Vector2 s_WindOffset;
@@ -84,30 +71,33 @@ namespace UnityEngine.Rendering.Universal
         static Texture2D s_LutHdrp, s_Lut, s_WhiteMap;
         static readonly Color[] s_LutPixels = new Color[k_LutSize];
 
-        ComputeShader m_Shader;
-        Material m_Material;
-        LocalKeyword m_MapKeyword, m_MicroKeyword;
-        int m_KTrace, m_KTemporal;
-        PurrVolumetricClouds m_Settings;
+        internal static ComputeShader shader;
+        internal static LocalKeyword mapKeyword, microKeyword;
+        internal static int kTrace, kTemporal, kShadow, kShadowFilter;
 
-        public PurrVolumetricCloudsPass()
+        /// <summary>The clouds' shadow of the camera being set up (none: <see cref="ShadowState.active"/> false).</summary>
+        internal struct ShadowState
         {
-            profilingSampler = s_Sampler;
-            renderPassEvent = RenderPassEvent.BeforeRenderingTransparents;
+            public bool active;
+            public RTHandle texture;
+            public Vector4 origin, right, up;
         }
+        internal static ShadowState currentShadow;
 
-        internal bool Setup(ComputeShader shader, Material material, PurrVolumetricClouds settings)
+        internal static bool Load(ComputeShader cs)
         {
-            if (m_Shader != shader)
+            if (cs == null)
+                return false;
+            if (shader != cs)
             {
-                m_Shader = shader;
-                m_MapKeyword = new LocalKeyword(shader, "PURR_CLOUDS_MAP");
-                m_MicroKeyword = new LocalKeyword(shader, "PURR_CLOUDS_MICRO_EROSION");
-                m_KTrace = shader.FindKernel("Trace");
-                m_KTemporal = shader.FindKernel("Temporal");
+                shader = cs;
+                mapKeyword = new LocalKeyword(cs, "PURR_CLOUDS_MAP");
+                microKeyword = new LocalKeyword(cs, "PURR_CLOUDS_MICRO_EROSION");
+                kTrace = cs.FindKernel("Trace");
+                kTemporal = cs.FindKernel("Temporal");
+                kShadow = cs.FindKernel("Shadow");
+                kShadowFilter = cs.FindKernel("ShadowFilter");
             }
-            m_Material = material;
-            m_Settings = settings;
             if (s_ShapeNoise == null)
             {
                 s_ShapeNoise = Resources.Load<Texture3D>("PurrClouds/WorleyNoise128RGBA");
@@ -115,52 +105,17 @@ namespace UnityEngine.Rendering.Universal
                 s_Perlin32 = Resources.Load<Texture3D>("PurrClouds/PerlinNoise32RGB");
                 s_LutHdrp = Resources.Load<Texture2D>("PurrClouds/CloudLutRainAO");
             }
-            if (s_ShapeNoise == null || s_Worley32 == null || s_Perlin32 == null)
-                return false;
-            ConfigureInput(ScriptableRenderPassInput.Depth);
-            return true;
+            return s_ShapeNoise != null && s_Worley32 != null && s_Perlin32 != null;
         }
 
         internal static void Cleanup()
         {
-            foreach (var h in s_Histories.Values)
-                h.Release();
-            s_Histories.Clear();
             CoreUtils.Destroy(s_Lut);
             CoreUtils.Destroy(s_WhiteMap);
             s_Lut = null;
             s_WhiteMap = null;
-        }
-
-        static void PruneHistories()
-        {
-            s_Dead.Clear();
-            foreach (var kv in s_Histories)
-                if (kv.Key == null)
-                    s_Dead.Add(kv.Key);
-            foreach (var c in s_Dead)
-            {
-                s_Histories[c].Release();
-                s_Histories.Remove(c);
-            }
-        }
-
-        static History HistoryFor(Camera camera, int width, int height)
-        {
-            if (!s_Histories.TryGetValue(camera, out var h))
-                s_Histories[camera] = h = new History();
-            if (h.colorA == null || h.width != width || h.height != height)
-            {
-                h.Release();
-                h.colorA = RTHandles.Alloc(width, height, colorFormat: GraphicsFormat.R16G16B16A16_SFloat, enableRandomWrite: true, filterMode: FilterMode.Bilinear, name: "PURR Clouds History A " + camera.name);
-                h.colorB = RTHandles.Alloc(width, height, colorFormat: GraphicsFormat.R16G16B16A16_SFloat, enableRandomWrite: true, filterMode: FilterMode.Bilinear, name: "PURR Clouds History B " + camera.name);
-                h.auxA = RTHandles.Alloc(width, height, colorFormat: GraphicsFormat.R32G32_SFloat, enableRandomWrite: true, filterMode: FilterMode.Point, name: "PURR Clouds History Aux A " + camera.name);
-                h.auxB = RTHandles.Alloc(width, height, colorFormat: GraphicsFormat.R32G32_SFloat, enableRandomWrite: true, filterMode: FilterMode.Point, name: "PURR Clouds History Aux B " + camera.name);
-                h.width = width;
-                h.height = height;
-                h.valid = false;
-            }
-            return h;
+            shader = null;
+            currentShadow = default;
         }
 
         // HDRP's UpdateVolumetricClouds: the wind moves the clouds (km/h -> m/s), once per frame
@@ -176,7 +131,7 @@ namespace UnityEngine.Rendering.Universal
             if (UnityEditor.EditorApplication.isPaused)
                 dt = 0f;
 #endif
-            dt *= -0.277778f;
+            dt = Mathf.Min(dt, 1f) * -0.277778f;
             float theta = s.windOrientation.value * Mathf.Deg2Rad;
             s_WindOffset += dt * s.windSpeed.value * new Vector2(Mathf.Cos(theta), Mathf.Sin(theta));
             s_VerticalShapeOffset += dt * s.verticalShapeWindSpeed.value;
@@ -236,17 +191,196 @@ namespace UnityEngine.Rendering.Universal
             return Mathf.Sqrt((k_EarthRadius + lowerCloudRadius) * (k_EarthRadius + lowerCloudRadius) - k_EarthRadius * earthRadius);
         }
 
+        /// <summary>The cloud model's constants and textures of a volume for a camera (HDRP's UpdateShaderVariablesClouds).</summary>
+        internal sealed class Constants
+        {
+            public bool map, micro;
+            public Texture mapTexture, lut, shapeNoise, erosionNoise;
+            public Vector4 cameraPos, tiling, tint, sunDir, sunColor;
+            public readonly Vector4[] parameters = new Vector4[9];
+
+            public void Set(CommandBuffer cmd, ComputeShader cs)
+            {
+                cmd.SetKeyword(cs, mapKeyword, map);
+                cmd.SetKeyword(cs, microKeyword, micro);
+                cmd.SetComputeVectorParam(cs, Ids.Camera, cameraPos);
+                cmd.SetComputeVectorParam(cs, Ids.Tiling, tiling);
+                cmd.SetComputeVectorParam(cs, Ids.ScatteringTint, tint);
+                cmd.SetComputeVectorParam(cs, Ids.SunDirection, sunDir);
+                cmd.SetComputeVectorParam(cs, Ids.SunColor, sunColor);
+                for (int i = 0; i < parameters.Length; i++)
+                    cmd.SetComputeVectorParam(cs, Ids.Params[i], parameters[i]);
+            }
+
+            public void BindTextures(CommandBuffer cmd, ComputeShader cs, int kernel)
+            {
+                cmd.SetComputeTextureParam(cs, kernel, Ids.Map, mapTexture);
+                cmd.SetComputeTextureParam(cs, kernel, Ids.Lut, lut);
+                cmd.SetComputeTextureParam(cs, kernel, Ids.ShapeNoise, shapeNoise);
+                cmd.SetComputeTextureParam(cs, kernel, Ids.ErosionNoise, erosionNoise);
+            }
+        }
+
+        /// <summary>The sun: URP's main light in PURR's units (pre-exposed lux / pi, through PURR/Skybox Physical's atmosphere).</summary>
+        internal static void Sun(UniversalLightData lightData, float dimmer, out Vector3 dir, out Vector3 color, out Matrix4x4 lightToWorld)
+        {
+            dir = Vector3.up;
+            color = Vector3.zero;
+            lightToWorld = Matrix4x4.identity;
+            if (lightData.mainLightIndex < 0)
+                return;
+            var vl = lightData.visibleLights[lightData.mainLightIndex];
+            lightToWorld = vl.localToWorldMatrix;
+            dir = -(Vector3)lightToWorld.GetColumn(2);
+            var t = PurrSky.SunTransmittance(dir);
+            float scale = PurrExposureSystem.lightScale * Mathf.PI * dimmer;
+            color = new Vector3(vl.finalColor.r * t.x, vl.finalColor.g * t.y, vl.finalColor.b * t.z) * scale;
+        }
+
+        internal static void Fill(Constants c, PurrVolumetricClouds s, Camera camera, Vector3 sunDir, Vector3 sunColor, float historyWeight)
+        {
+            var model = s.GetModel();
+            Animate(s);
+            float near = camera.nearClipPlane;
+            float lowest = k_PlanetRadius + model.bottom, highest = lowest + model.range;
+            float fadeStart, fadeDistance;
+            if (s.automaticFadeIn.value)
+            {
+                fadeStart = Mathf.Max(model.range * 0.2f, near);
+                fadeDistance = model.range * 0.3f;
+            }
+            else
+            {
+                fadeStart = Mathf.Max(s.fadeInStart.value, near);
+                fadeDistance = s.fadeInDistance.value;
+            }
+            bool manual = s.cloudControl.value == PurrCloudControl.Manual;
+            float windTheta = s.windOrientation.value * Mathf.Deg2Rad;
+            var tint = Color.white - s.scatteringTint.value * 0.75f;
+            var cameraPos = camera.transform.position;
+
+            c.map = manual;
+            c.micro = s.microErosion.value;
+            c.mapTexture = manual && s.cloudMap.value != null ? s.cloudMap.value : WhiteMap();
+            c.lut = manual ? (s.cloudLut.value != null ? s.cloudLut.value : s_LutHdrp) : CurveLut(model);
+            c.shapeNoise = s_ShapeNoise;
+            c.erosionNoise = s.erosionNoiseType.value == PurrCloudErosionNoise.Worley32 ? s_Worley32 : s_Perlin32;
+            c.cameraPos = new Vector4(cameraPos.x, cameraPos.y, cameraPos.z, camera.farClipPlane);
+            c.tiling = new Vector4(s.cloudTiling.value.x, s.cloudTiling.value.y, s.cloudOffset.value.x, s.cloudOffset.value.y);
+            c.tint = new Vector4(tint.r, tint.g, tint.b, 0f);
+            c.sunDir = sunDir;
+            c.sunColor = sunColor;
+            var p = c.parameters;
+            p[0] = new Vector4(lowest, highest, k_PlanetRadius, model.range / 8f);
+            p[1] = new Vector4(s.numPrimarySteps.value, s.numLightSteps.value, model.density * model.density * 2f, s.powderEffectIntensity.value);
+            p[2] = new Vector4(model.shapeFactor, model.shapeScale, model.erosionFactor, model.erosionScale);
+            p[3] = new Vector4(model.microFactor, model.microScale, s.erosionOcclusion.value, s.erosionNoiseType.value == PurrCloudErosionNoise.Perlin32 ? 0.75f : 1f);
+            p[4] = new Vector4(1f - s.multiScattering.value * 0.95f, NormalizationFactor(k_PlanetRadius, (lowest + highest) * 0.5f - k_PlanetRadius), fadeStart, fadeDistance);
+            p[5] = new Vector4(s_WindOffset.x, s_WindOffset.y, -Mathf.Cos(windTheta), -Mathf.Sin(windTheta));
+            p[6] = new Vector4(s.cloudMapSpeedMultiplier.value, s.shapeSpeedMultiplier.value, s.erosionSpeedMultiplier.value, s.altitudeDistortion.value * 0.25f);
+            p[7] = new Vector4(s_VerticalShapeOffset, s_VerticalErosionOffset, s.shapeOffset.value.x, s.shapeOffset.value.z);
+            p[8] = new Vector4(s.shapeOffset.value.y, s.ambientLightProbeDimmer.value, historyWeight, k_SkyMip);
+        }
+    }
+
+    /// <summary>
+    /// PURR Volumetric Clouds: HDRP's volumetric clouds traced at a reduced resolution (PurrClouds.compute: Trace), accumulated
+    /// over frames by reprojecting the mean cloud distance (Temporal), then composited behind the opaque objects before PURR
+    /// Fog and the transparent objects (Hidden/PURR/CloudsComposite) - see <see cref="PurrVolumetricClouds"/>.
+    /// </summary>
+    sealed class PurrVolumetricCloudsPass : ScriptableRenderPass
+    {
+        static readonly ProfilingSampler s_Sampler = new ProfilingSampler("PURR Volumetric Clouds");
+        static readonly ProfilingSampler s_CompositeSampler = new ProfilingSampler("PURR Volumetric Clouds Composite");
+
+        // per camera: the accumulated clouds (ping-pong) and the previous frame's camera and sun
+        sealed class History
+        {
+            public RTHandle colorA, colorB, auxA, auxB;
+            public bool aIsCurrent, valid;
+            public Matrix4x4 prevViewProj;
+            public Vector3 prevSun;
+            public int width, height, frame;
+
+            public void Release()
+            {
+                colorA?.Release();
+                colorB?.Release();
+                auxA?.Release();
+                auxB?.Release();
+                colorA = colorB = auxA = auxB = null;
+            }
+        }
+
+        static readonly Dictionary<Camera, History> s_Histories = new Dictionary<Camera, History>();
+        static readonly List<Camera> s_Dead = new List<Camera>();
+
+        Material m_Material;
+        PurrVolumetricClouds m_Settings;
+
+        public PurrVolumetricCloudsPass()
+        {
+            profilingSampler = s_Sampler;
+            renderPassEvent = RenderPassEvent.BeforeRenderingTransparents;
+        }
+
+        internal bool Setup(ComputeShader shader, Material material, PurrVolumetricClouds settings)
+        {
+            m_Material = material;
+            m_Settings = settings;
+            if (!PurrClouds.Load(shader))
+                return false;
+            ConfigureInput(ScriptableRenderPassInput.Depth);
+            return true;
+        }
+
+        internal static void Cleanup()
+        {
+            foreach (var h in s_Histories.Values)
+                h.Release();
+            s_Histories.Clear();
+            PurrCloudShadowPass.Cleanup();
+            PurrClouds.Cleanup();
+        }
+
+        static void PruneHistories()
+        {
+            s_Dead.Clear();
+            foreach (var kv in s_Histories)
+                if (kv.Key == null)
+                    s_Dead.Add(kv.Key);
+            foreach (var c in s_Dead)
+            {
+                s_Histories[c].Release();
+                s_Histories.Remove(c);
+            }
+        }
+
+        static History HistoryFor(Camera camera, int width, int height)
+        {
+            if (!s_Histories.TryGetValue(camera, out var h))
+                s_Histories[camera] = h = new History();
+            if (h.colorA == null || h.width != width || h.height != height)
+            {
+                h.Release();
+                h.colorA = RTHandles.Alloc(width, height, colorFormat: GraphicsFormat.R16G16B16A16_SFloat, enableRandomWrite: true, filterMode: FilterMode.Bilinear, name: "PURR Clouds History A " + camera.name);
+                h.colorB = RTHandles.Alloc(width, height, colorFormat: GraphicsFormat.R16G16B16A16_SFloat, enableRandomWrite: true, filterMode: FilterMode.Bilinear, name: "PURR Clouds History B " + camera.name);
+                h.auxA = RTHandles.Alloc(width, height, colorFormat: GraphicsFormat.R32G32_SFloat, enableRandomWrite: true, filterMode: FilterMode.Point, name: "PURR Clouds History Aux A " + camera.name);
+                h.auxB = RTHandles.Alloc(width, height, colorFormat: GraphicsFormat.R32G32_SFloat, enableRandomWrite: true, filterMode: FilterMode.Point, name: "PURR Clouds History Aux B " + camera.name);
+                h.width = width;
+                h.height = height;
+                h.valid = false;
+            }
+            return h;
+        }
+
         class PassData
         {
             public ComputeShader cs;
-            public Material material;
-            public LocalKeyword mapKeyword, microKeyword;
-            public bool map, micro;
+            public PurrClouds.Constants constants = new PurrClouds.Constants();
             public int kTrace, kTemporal, traceW, traceH;
             public TextureHandle depth, trace, traceDistance, historyPrev, historyCurr, auxPrev, auxCurr;
-            public Texture mapTexture, lut, shapeNoise, erosionNoise;
-            public Vector4 size, proj, z, cameraPos, tiling, tint, sunDir, sunColor, compositeProj;
-            public Vector4[] parameters = new Vector4[9];
+            public Vector4 size, proj, z;
             public Matrix4x4 viewToWorld, reproject;
         }
 
@@ -263,12 +397,11 @@ namespace UnityEngine.Rendering.Universal
             var resourceData = frameData.Get<UniversalResourceData>();
             var lightData = frameData.Get<UniversalLightData>();
             TextureHandle depth = resourceData.cameraDepthTexture;
-            if (m_Shader == null || m_Material == null || m_Settings == null || !depth.IsValid() || !resourceData.activeColorTexture.IsValid())
+            var cs = PurrClouds.shader;
+            if (cs == null || m_Material == null || m_Settings == null || !depth.IsValid() || !resourceData.activeColorTexture.IsValid())
                 return;
             var camera = cameraData.camera;
             var s = m_Settings;
-            var model = s.GetModel();
-            Animate(s);
 
             int ds = (int)s.resolution.value;
             int fullW = cameraData.cameraTargetDescriptor.width, fullH = cameraData.cameraTargetDescriptor.height;
@@ -276,17 +409,7 @@ namespace UnityEngine.Rendering.Universal
             PruneHistories();
             var history = HistoryFor(camera, traceW, traceH);
 
-            // the sun: URP's main light in PURR's units (pre-exposed lux / pi, through PURR/Skybox Physical's atmosphere)
-            Vector3 sunDir = Vector3.up;
-            Vector3 sunColor = Vector3.zero;
-            if (lightData.mainLightIndex >= 0)
-            {
-                var vl = lightData.visibleLights[lightData.mainLightIndex];
-                sunDir = -(Vector3)vl.localToWorldMatrix.GetColumn(2);
-                var t = PurrSky.SunTransmittance(sunDir);
-                float scale = PurrExposureSystem.lightScale * Mathf.PI * s.sunLightDimmer.value;
-                sunColor = new Vector3(vl.finalColor.r * t.x, vl.finalColor.g * t.y, vl.finalColor.b * t.z) * scale;
-            }
+            PurrClouds.Sun(lightData, s.sunLightDimmer.value, out var sunDir, out var sunColor, out _);
 
             // HDRP: the history fades out while the sun turns (fully over 10 degrees)
             float sunAngle = history.valid ? Vector3.Angle(history.prevSun, sunDir) : 0f;
@@ -307,60 +430,21 @@ namespace UnityEngine.Rendering.Universal
                 ? new Vector4(-1f + far / near, 1f, (-1f + far / near) / far, 1f / far)
                 : new Vector4(1f - far / near, far / near, (1f - far / near) / far, (far / near) / far);
 
-            float lowest = k_PlanetRadius + model.bottom, highest = lowest + model.range;
-            float fadeStart, fadeDistance;
-            if (s.automaticFadeIn.value)
-            {
-                fadeStart = Mathf.Max(model.range * 0.2f, near);
-                fadeDistance = model.range * 0.3f;
-            }
-            else
-            {
-                fadeStart = Mathf.Max(s.fadeInStart.value, near);
-                fadeDistance = s.fadeInDistance.value;
-            }
-            bool manual = s.cloudControl.value == PurrCloudControl.Manual;
-            float windTheta = s.windOrientation.value * Mathf.Deg2Rad;
-            var tint = Color.white - s.scatteringTint.value * 0.75f;
-
             TextureHandle historyCurr, auxCurr;
             var size = new Vector4(traceW, traceH, fullW, fullH);
             using (var builder = renderGraph.AddUnsafePass<PassData>("PURR Volumetric Clouds", out var data, s_Sampler))
             {
-                data.cs = m_Shader;
-                data.material = m_Material;
-                data.mapKeyword = m_MapKeyword;
-                data.microKeyword = m_MicroKeyword;
-                data.map = manual;
-                data.micro = s.microErosion.value;
-                data.kTrace = m_KTrace;
-                data.kTemporal = m_KTemporal;
+                data.cs = cs;
+                PurrClouds.Fill(data.constants, s, camera, sunDir, sunColor, historyWeight);
+                data.kTrace = PurrClouds.kTrace;
+                data.kTemporal = PurrClouds.kTemporal;
                 data.traceW = traceW;
                 data.traceH = traceH;
-                data.mapTexture = manual && s.cloudMap.value != null ? s.cloudMap.value : WhiteMap();
-                data.lut = manual ? (s.cloudLut.value != null ? s.cloudLut.value : s_LutHdrp) : CurveLut(model);
-                data.shapeNoise = s_ShapeNoise;
-                data.erosionNoise = s.erosionNoiseType.value == PurrCloudErosionNoise.Worley32 ? s_Worley32 : s_Perlin32;
-                data.size = new Vector4(traceW, traceH, fullW, fullH);
+                data.size = size;
                 data.proj = new Vector4(1f / Mathf.Abs(proj.m00), 1f / Mathf.Abs(proj.m11), ds, frame);
                 data.z = zParams;
-                data.cameraPos = new Vector4(cameraPos.x, cameraPos.y, cameraPos.z, far);
                 data.viewToWorld = camera.cameraToWorldMatrix;
                 data.reproject = reproject;
-                data.tiling = new Vector4(s.cloudTiling.value.x, s.cloudTiling.value.y, s.cloudOffset.value.x, s.cloudOffset.value.y);
-                data.tint = new Vector4(tint.r, tint.g, tint.b, 0f);
-                data.sunDir = sunDir;
-                data.sunColor = sunColor;
-                var p = data.parameters;
-                p[0] = new Vector4(lowest, highest, k_PlanetRadius, model.range / 8f);
-                p[1] = new Vector4(s.numPrimarySteps.value, s.numLightSteps.value, model.density * model.density * 2f, s.powderEffectIntensity.value);
-                p[2] = new Vector4(model.shapeFactor, model.shapeScale, model.erosionFactor, model.erosionScale);
-                p[3] = new Vector4(model.microFactor, model.microScale, s.erosionOcclusion.value, s.erosionNoiseType.value == PurrCloudErosionNoise.Perlin32 ? 0.75f : 1f);
-                p[4] = new Vector4(1f - s.multiScattering.value * 0.95f, NormalizationFactor(k_PlanetRadius, (lowest + highest) * 0.5f - k_PlanetRadius), fadeStart, fadeDistance);
-                p[5] = new Vector4(s_WindOffset.x, s_WindOffset.y, -Mathf.Cos(windTheta), -Mathf.Sin(windTheta));
-                p[6] = new Vector4(s.cloudMapSpeedMultiplier.value, s.shapeSpeedMultiplier.value, s.erosionSpeedMultiplier.value, s.altitudeDistortion.value * 0.25f);
-                p[7] = new Vector4(s_VerticalShapeOffset, s_VerticalErosionOffset, s.shapeOffset.value.x, s.shapeOffset.value.z);
-                p[8] = new Vector4(s.shapeOffset.value.y, s.ambientLightProbeDimmer.value, historyWeight, UNITY_SPECCUBE_LOD_STEPS);
 
                 var desc = new TextureDesc(traceW, traceH) { format = GraphicsFormat.R16G16B16A16_SFloat, enableRandomWrite = true, name = "PURR Clouds Trace" };
                 data.trace = builder.CreateTransientTexture(desc);
@@ -385,43 +469,32 @@ namespace UnityEngine.Rendering.Universal
                 {
                     var cmd = CommandBufferHelpers.GetNativeCommandBuffer(ctx.cmd);
                     var cs = d.cs;
-                    cmd.SetKeyword(cs, d.mapKeyword, d.map);
-                    cmd.SetKeyword(cs, d.microKeyword, d.micro);
-                    cmd.SetComputeVectorParam(cs, Ids.Size, d.size);
-                    cmd.SetComputeVectorParam(cs, Ids.Proj, d.proj);
-                    cmd.SetComputeVectorParam(cs, Ids.Z, d.z);
-                    cmd.SetComputeVectorParam(cs, Ids.Camera, d.cameraPos);
-                    cmd.SetComputeMatrixParam(cs, Ids.ViewToWorld, d.viewToWorld);
-                    cmd.SetComputeMatrixParam(cs, Ids.Reproject, d.reproject);
-                    cmd.SetComputeVectorParam(cs, Ids.Tiling, d.tiling);
-                    cmd.SetComputeVectorParam(cs, Ids.ScatteringTint, d.tint);
-                    cmd.SetComputeVectorParam(cs, Ids.SunDirection, d.sunDir);
-                    cmd.SetComputeVectorParam(cs, Ids.SunColor, d.sunColor);
-                    for (int i = 0; i < d.parameters.Length; i++)
-                        cmd.SetComputeVectorParam(cs, Ids.Params[i], d.parameters[i]);
+                    d.constants.Set(cmd, cs);
+                    cmd.SetComputeVectorParam(cs, PurrClouds.Ids.Size, d.size);
+                    cmd.SetComputeVectorParam(cs, PurrClouds.Ids.Proj, d.proj);
+                    cmd.SetComputeVectorParam(cs, PurrClouds.Ids.Z, d.z);
+                    cmd.SetComputeMatrixParam(cs, PurrClouds.Ids.ViewToWorld, d.viewToWorld);
+                    cmd.SetComputeMatrixParam(cs, PurrClouds.Ids.Reproject, d.reproject);
                     int gx = (d.traceW + 7) / 8, gy = (d.traceH + 7) / 8;
 
-                    cmd.SetComputeTextureParam(cs, d.kTrace, Ids.Depth, (RTHandle)d.depth);
-                    cmd.SetComputeTextureParam(cs, d.kTrace, Ids.Map, d.mapTexture);
-                    cmd.SetComputeTextureParam(cs, d.kTrace, Ids.Lut, d.lut);
-                    cmd.SetComputeTextureParam(cs, d.kTrace, Ids.ShapeNoise, d.shapeNoise);
-                    cmd.SetComputeTextureParam(cs, d.kTrace, Ids.ErosionNoise, d.erosionNoise);
-                    cmd.SetComputeTextureParam(cs, d.kTrace, Ids.Output, (RTHandle)d.trace);
-                    cmd.SetComputeTextureParam(cs, d.kTrace, Ids.OutputDistance, (RTHandle)d.traceDistance);
+                    d.constants.BindTextures(cmd, cs, d.kTrace);
+                    cmd.SetComputeTextureParam(cs, d.kTrace, PurrClouds.Ids.Depth, (RTHandle)d.depth);
+                    cmd.SetComputeTextureParam(cs, d.kTrace, PurrClouds.Ids.Output, (RTHandle)d.trace);
+                    cmd.SetComputeTextureParam(cs, d.kTrace, PurrClouds.Ids.OutputDistance, (RTHandle)d.traceDistance);
                     cmd.DispatchCompute(cs, d.kTrace, gx, gy, 1);
 
-                    cmd.SetComputeTextureParam(cs, d.kTemporal, Ids.Trace, (RTHandle)d.trace);
-                    cmd.SetComputeTextureParam(cs, d.kTemporal, Ids.TraceDistance, (RTHandle)d.traceDistance);
-                    cmd.SetComputeTextureParam(cs, d.kTemporal, Ids.History, (RTHandle)d.historyPrev);
-                    cmd.SetComputeTextureParam(cs, d.kTemporal, Ids.HistoryAux, (RTHandle)d.auxPrev);
-                    cmd.SetComputeTextureParam(cs, d.kTemporal, Ids.Output, (RTHandle)d.historyCurr);
-                    cmd.SetComputeTextureParam(cs, d.kTemporal, Ids.OutputAux, (RTHandle)d.auxCurr);
+                    cmd.SetComputeTextureParam(cs, d.kTemporal, PurrClouds.Ids.Trace, (RTHandle)d.trace);
+                    cmd.SetComputeTextureParam(cs, d.kTemporal, PurrClouds.Ids.TraceDistance, (RTHandle)d.traceDistance);
+                    cmd.SetComputeTextureParam(cs, d.kTemporal, PurrClouds.Ids.History, (RTHandle)d.historyPrev);
+                    cmd.SetComputeTextureParam(cs, d.kTemporal, PurrClouds.Ids.HistoryAux, (RTHandle)d.auxPrev);
+                    cmd.SetComputeTextureParam(cs, d.kTemporal, PurrClouds.Ids.Output, (RTHandle)d.historyCurr);
+                    cmd.SetComputeTextureParam(cs, d.kTemporal, PurrClouds.Ids.OutputAux, (RTHandle)d.auxCurr);
                     cmd.DispatchCompute(cs, d.kTemporal, gx, gy, 1);
                 });
             }
 
             // the composite reads this frame's accumulated clouds
-            using (var cb = renderGraph.AddRasterRenderPass<CompositeData>("PURR Volumetric Clouds Composite", out var c, s_Sampler))
+            using (var cb = renderGraph.AddRasterRenderPass<CompositeData>("PURR Volumetric Clouds Composite", out var c, s_CompositeSampler))
             {
                 c.material = m_Material;
                 c.result = historyCurr;
@@ -435,15 +508,155 @@ namespace UnityEngine.Rendering.Universal
                 cb.AllowGlobalStateModification(true);
                 cb.SetRenderFunc(static (CompositeData d, RasterGraphContext ctx) =>
                 {
-                    d.material.SetTexture(Ids.Result, (RTHandle)d.result);
-                    d.material.SetTexture(Ids.ResultAux, (RTHandle)d.aux);
-                    d.material.SetVector(Ids.CompositeSize, d.size);
-                    d.material.SetVector(Ids.CompositeProj, d.proj);
+                    d.material.SetTexture(PurrClouds.Ids.Result, (RTHandle)d.result);
+                    d.material.SetTexture(PurrClouds.Ids.ResultAux, (RTHandle)d.aux);
+                    d.material.SetVector(PurrClouds.Ids.CompositeSize, d.size);
+                    d.material.SetVector(PurrClouds.Ids.CompositeProj, d.proj);
                     Blitter.BlitTexture(ctx.cmd, new Vector4(1f, 1f, 0f, 0f), d.material, 0);
                 });
             }
         }
+    }
 
-        const int UNITY_SPECCUBE_LOD_STEPS = 6;
+    /// <summary>
+    /// PURR Volumetric Clouds' shadow (HDRP's volumetric clouds shadow): the clouds' transmittance towards the sun over a
+    /// square around the camera, before the depth prepass; PURR Sun Shadows' resolve multiplies the screen-space shadow by it
+    /// (<see cref="PurrClouds.currentShadow"/>).
+    /// </summary>
+    sealed class PurrCloudShadowPass : ScriptableRenderPass
+    {
+        static readonly ProfilingSampler s_Sampler = new ProfilingSampler("PURR Volumetric Clouds Shadow");
+
+        sealed class Target
+        {
+            public RTHandle traced, filtered;
+            public int resolution;
+
+            public void Release()
+            {
+                traced?.Release();
+                filtered?.Release();
+                traced = filtered = null;
+            }
+        }
+
+        static readonly Dictionary<Camera, Target> s_Targets = new Dictionary<Camera, Target>();
+        static readonly List<Camera> s_Dead = new List<Camera>();
+
+        PurrVolumetricClouds m_Settings;
+
+        public PurrCloudShadowPass()
+        {
+            profilingSampler = s_Sampler;
+            renderPassEvent = RenderPassEvent.BeforeRenderingPrePasses;
+        }
+
+        internal bool Setup(ComputeShader shader, PurrVolumetricClouds settings)
+        {
+            m_Settings = settings;
+            return PurrClouds.Load(shader);
+        }
+
+        internal static void Cleanup()
+        {
+            foreach (var t in s_Targets.Values)
+                t.Release();
+            s_Targets.Clear();
+        }
+
+        static Target TargetFor(Camera camera, int resolution)
+        {
+            s_Dead.Clear();
+            foreach (var kv in s_Targets)
+                if (kv.Key == null)
+                    s_Dead.Add(kv.Key);
+            foreach (var c in s_Dead)
+            {
+                s_Targets[c].Release();
+                s_Targets.Remove(c);
+            }
+            if (!s_Targets.TryGetValue(camera, out var t))
+                s_Targets[camera] = t = new Target();
+            if (t.traced == null || t.resolution != resolution)
+            {
+                t.Release();
+                var format = SystemInfo.IsFormatSupported(GraphicsFormat.R16_SFloat, GraphicsFormatUsage.LoadStore) ? GraphicsFormat.R16_SFloat : GraphicsFormat.R32_SFloat;
+                t.traced = RTHandles.Alloc(resolution, resolution, colorFormat: format, enableRandomWrite: true, filterMode: FilterMode.Bilinear, wrapMode: TextureWrapMode.Clamp, name: "PURR Cloud Shadow Trace " + camera.name);
+                t.filtered = RTHandles.Alloc(resolution, resolution, colorFormat: format, enableRandomWrite: true, filterMode: FilterMode.Bilinear, wrapMode: TextureWrapMode.Clamp, name: "PURR Cloud Shadow " + camera.name);
+                t.resolution = resolution;
+            }
+            return t;
+        }
+
+        class PassData
+        {
+            public ComputeShader cs;
+            public PurrClouds.Constants constants = new PurrClouds.Constants();
+            public TextureHandle traced, filtered;
+            public Vector4 shadow0, shadow1, shadow2;
+            public int kShadow, kFilter, resolution;
+        }
+
+        public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
+        {
+            var cameraData = frameData.Get<UniversalCameraData>();
+            var lightData = frameData.Get<UniversalLightData>();
+            var cs = PurrClouds.shader;
+            var s = m_Settings;
+            if (cs == null || s == null || lightData.mainLightIndex < 0)
+                return;
+            var camera = cameraData.camera;
+            int resolution = (int)s.shadowResolution.value;
+            var target = TargetFor(camera, resolution);
+
+            PurrClouds.Sun(lightData, 1f, out var sunDir, out _, out var lightToWorld);
+            Vector3 right = ((Vector3)lightToWorld.GetColumn(0)).normalized;
+            Vector3 up = ((Vector3)lightToWorld.GetColumn(1)).normalized;
+            var cameraPos = camera.transform.position;
+            float distance = s.shadowDistance.value;
+
+            using (var builder = renderGraph.AddUnsafePass<PassData>("PURR Volumetric Clouds Shadow", out var data, s_Sampler))
+            {
+                data.cs = cs;
+                PurrClouds.Fill(data.constants, s, camera, sunDir, Vector3.zero, 0f);
+                data.kShadow = PurrClouds.kShadow;
+                data.kFilter = PurrClouds.kShadowFilter;
+                data.resolution = resolution;
+                data.shadow0 = new Vector4(cameraPos.x, cameraPos.y, cameraPos.z, distance);
+                data.shadow1 = new Vector4(right.x, right.y, right.z, resolution);
+                data.shadow2 = new Vector4(up.x, up.y, up.z, s.shadowOpacity.value);
+                data.traced = renderGraph.ImportTexture(target.traced);
+                data.filtered = renderGraph.ImportTexture(target.filtered);
+                builder.UseTexture(data.traced, AccessFlags.ReadWrite);
+                builder.UseTexture(data.filtered, AccessFlags.Write);
+                builder.AllowGlobalStateModification(true);
+                builder.AllowPassCulling(false);
+                builder.SetRenderFunc(static (PassData d, UnsafeGraphContext ctx) =>
+                {
+                    var cmd = CommandBufferHelpers.GetNativeCommandBuffer(ctx.cmd);
+                    var cs = d.cs;
+                    d.constants.Set(cmd, cs);
+                    cmd.SetComputeVectorParam(cs, PurrClouds.Ids.Shadow0, d.shadow0);
+                    cmd.SetComputeVectorParam(cs, PurrClouds.Ids.Shadow1, d.shadow1);
+                    cmd.SetComputeVectorParam(cs, PurrClouds.Ids.Shadow2, d.shadow2);
+                    int g = (d.resolution + 7) / 8;
+                    d.constants.BindTextures(cmd, cs, d.kShadow);
+                    cmd.SetComputeTextureParam(cs, d.kShadow, PurrClouds.Ids.ShadowRW, (RTHandle)d.traced);
+                    cmd.DispatchCompute(cs, d.kShadow, g, g, 1);
+                    cmd.SetComputeTextureParam(cs, d.kFilter, PurrClouds.Ids.ShadowIn, (RTHandle)d.traced);
+                    cmd.SetComputeTextureParam(cs, d.kFilter, PurrClouds.Ids.ShadowRW, (RTHandle)d.filtered);
+                    cmd.DispatchCompute(cs, d.kFilter, g, g, 1);
+                });
+            }
+
+            PurrClouds.currentShadow = new PurrClouds.ShadowState
+            {
+                active = true,
+                texture = target.filtered,
+                origin = new Vector4(cameraPos.x, cameraPos.y, cameraPos.z, 1f / distance),
+                right = new Vector4(right.x, right.y, right.z, 1f),
+                up = new Vector4(up.x, up.y, up.z, 0f),
+            };
+        }
     }
 }

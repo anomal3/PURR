@@ -74,6 +74,7 @@ namespace UnityEngine.Rendering.Universal
         static ComputeShader s_GIScreenShader;
         static Material s_FogMaterial;
         static PurrVolumetricCloudsPass s_CloudsPass;
+        static PurrCloudShadowPass s_CloudShadowPass;
         static ComputeShader s_CloudsShader;
         static Material s_CloudsMaterial;
         static int s_PruneFrame;
@@ -85,7 +86,8 @@ namespace UnityEngine.Rendering.Universal
             if (UniversalRenderer.IsOffscreenDepthTexture(ref renderingData.cameraData))
                 return;
             AddGlobalsPass(universal, ref renderingData);
-            AddSunShadowPasses(universal, ref renderingData);
+            bool cloudShadow = AddCloudShadowPass(universal, ref renderingData);
+            AddSunShadowPasses(universal, ref renderingData, cloudShadow);
             AddHbaoPass(universal, ref renderingData);
             AddReflectionPasses(universal, ref renderingData);
             AddCloudsPass(universal, ref renderingData);
@@ -111,24 +113,44 @@ namespace UnityEngine.Rendering.Universal
             renderer.EnqueuePass(s_GIScreenPass);
         }
 
-        // PURR Volumetric Clouds: HDRP's clouds behind the opaque objects, before PURR Fog (enqueued first, same event)
-        static void AddCloudsPass(UniversalRenderer renderer, ref RenderingData renderingData)
+        // PURR Volumetric Clouds' settings for the camera being set up, or null where they do not run
+        static PurrVolumetricClouds CloudsSettings(ref RenderingData renderingData)
         {
             ref var cameraData = ref renderingData.cameraData;
             var type = cameraData.cameraType;
             if (!PurrRenderFeatures.Current.volumetricClouds || !SystemInfo.supportsComputeShaders || cameraData.xr.enabled ||
                 cameraData.camera.orthographic || cameraData.renderType != CameraRenderType.Base ||
                 (type != CameraType.Game && type != CameraType.SceneView))
-                return;
+                return null;
             var settings = VolumeManager.instance.stack.GetComponent<PurrVolumetricClouds>();
             if (settings == null || !settings.IsActive())
-                return;
+                return null;
             if (s_CloudsShader == null)
-            {
                 s_CloudsShader = Resources.Load<ComputeShader>("PurrClouds");
-                if (s_CloudsShader == null)
-                    return;
-            }
+            return s_CloudsShader != null ? settings : null;
+        }
+
+        // PURR Volumetric Clouds' shadow before the depth prepass, for PURR Sun Shadows' resolve; true: enqueued
+        static bool AddCloudShadowPass(UniversalRenderer renderer, ref RenderingData renderingData)
+        {
+            PurrClouds.currentShadow = default; // this camera's own, set when its pass records
+            var settings = CloudsSettings(ref renderingData);
+            if (settings == null || !settings.shadows.value || !PurrRenderFeatures.Current.sunShadows ||
+                !renderingData.shadowData.supportsMainLightShadows || renderingData.lightData.mainLightIndex == -1)
+                return false;
+            s_CloudShadowPass ??= new PurrCloudShadowPass();
+            if (!s_CloudShadowPass.Setup(s_CloudsShader, settings))
+                return false;
+            renderer.EnqueuePass(s_CloudShadowPass);
+            return true;
+        }
+
+        // PURR Volumetric Clouds: HDRP's clouds behind the opaque objects, before PURR Fog (enqueued first, same event)
+        static void AddCloudsPass(UniversalRenderer renderer, ref RenderingData renderingData)
+        {
+            var settings = CloudsSettings(ref renderingData);
+            if (settings == null)
+                return;
             if (s_CloudsMaterial == null)
             {
                 var shader = Resources.Load<Shader>("PurrCloudsComposite");
@@ -227,7 +249,7 @@ namespace UnityEngine.Rendering.Universal
             renderer.EnqueuePass(s_HbaoPass);
         }
 
-        static void AddSunShadowPasses(UniversalRenderer renderer, ref RenderingData renderingData)
+        static void AddSunShadowPasses(UniversalRenderer renderer, ref RenderingData renderingData, bool cloudShadow)
         {
             ref var cameraData = ref renderingData.cameraData;
             var camera = cameraData.camera;
@@ -242,7 +264,7 @@ namespace UnityEngine.Rendering.Universal
             bool lightOptsIn = mainLight != null && mainLight.TryGetComponent<UniversalAdditionalLightData>(out var lightData) && lightData.purrContactShadows;
             bool contactOn = lightOptsIn && contact != null && contact.enable.value && contact.length.value > 0f && contact.opacity.value > 0f && !camera.orthographic;
             bool providerOn = PurrSunShadow.ProviderActive(camera);
-            if (!contactOn && !providerOn)
+            if (!contactOn && !providerOn && !cloudShadow)
                 return; // nothing to add to URP's cascades: they stay as they are
 
             if (s_SunShadowMaterial == null)
@@ -283,6 +305,7 @@ namespace UnityEngine.Rendering.Universal
             CoreUtils.Destroy(s_CloudsMaterial);
             s_CloudsMaterial = null;
             s_CloudsPass = null;
+            s_CloudShadowPass = null;
             s_CloudsShader = null;
             PurrVolumetricCloudsPass.Cleanup();
             s_GIScreenPass = null;
@@ -330,6 +353,7 @@ namespace UnityEngine.Rendering.Universal
             public bool provider, contact;
             public TextureHandle target, depth;
             public Vector4 parameters, contact0, contact1, contact2;
+            public PurrClouds.ShadowState cloudShadow;
         }
 
         public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
@@ -371,6 +395,7 @@ namespace UnityEngine.Rendering.Universal
                 data.contact = m_Contact != null;
                 data.target = target;
                 data.depth = depth;
+                data.cloudShadow = PurrClouds.currentShadow; // PURR Volumetric Clouds' shadow of this camera (its pass recorded first)
                 // frame index of the filters' noise: varies per frame for TAA to average
                 data.parameters = new Vector4(m_Temporal ? Time.frameCount % 64 : 0, PurrSunShadow.debugMode, 0f, 0f);
                 if (m_Contact != null)
@@ -394,6 +419,14 @@ namespace UnityEngine.Rendering.Universal
                     cmd.SetKeyword(d.material, d.providerKeyword, d.provider);
                     cmd.SetKeyword(d.material, d.contactKeyword, d.contact);
                     cmd.SetGlobalVector(s_ParamsId, d.parameters);
+                    var cloud = d.cloudShadow;
+                    cmd.SetGlobalVector(PurrClouds.Ids.ShadowRight, cloud.active ? cloud.right : Vector4.zero);
+                    if (cloud.active)
+                    {
+                        cmd.SetGlobalTexture(PurrClouds.Ids.ShadowTexture, cloud.texture);
+                        cmd.SetGlobalVector(PurrClouds.Ids.ShadowOrigin, cloud.origin);
+                        cmd.SetGlobalVector(PurrClouds.Ids.ShadowUp, cloud.up);
+                    }
                     if (d.contact)
                     {
                         cmd.SetGlobalVector(s_Contact0Id, d.contact0);

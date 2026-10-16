@@ -28,6 +28,23 @@ Shader "Hidden/PURR/SunShadows"
         float4 _PurrContactShadowParams0; // x: length (m), y: distance scale factor, z: fade end (m), w: 1 / fade range
         float4 _PurrContactShadowParams1; // x: min distance (m), y: fade-in end (m), z: ray bias, w: thickness
         float4 _PurrContactShadowParams2; // x: samples, y: opacity
+        TEXTURE2D(_PurrCloudShadowTexture); // PURR Volumetric Clouds' shadow (PurrCloudShadowPass)
+        SAMPLER(sampler_PurrCloudShadowTexture);
+        float4 _PurrCloudShadowOrigin;    // xyz: the shadow's centre, w: 1 / its size (m)
+        float4 _PurrCloudShadowRight;     // xyz: the light's right axis, w: 1 = the clouds shadow this camera
+        float4 _PurrCloudShadowUp;        // xyz: the light's up axis
+
+        // PURR Volumetric Clouds' shadow at a world position, fading out at the edge of its square
+        float PurrCloudShadow(float3 positionWS)
+        {
+            if (_PurrCloudShadowRight.w <= 0.0)
+                return 1.0;
+            float3 d = positionWS - _PurrCloudShadowOrigin.xyz;
+            float2 uv = float2(dot(d, _PurrCloudShadowRight.xyz), dot(d, _PurrCloudShadowUp.xyz)) * _PurrCloudShadowOrigin.w + 0.5;
+            float edge = saturate(min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y)) * 10.0);
+            float shadow = SAMPLE_TEXTURE2D_LOD(_PurrCloudShadowTexture, sampler_PurrCloudShadowTexture, saturate(uv), 0).r;
+            return lerp(1.0, shadow, edge);
+        }
 
         // absolute world position of screen uv at a depth buffer value
         float3 PurrPositionWS(float2 uv, float deviceDepth)
@@ -158,7 +175,10 @@ Shader "Hidden/PURR/SunShadows"
         #ifdef PURR_CONTACT_SHADOWS
             visibility = min(visibility, PurrContactShadow(P, LinearEyeDepth(depth, _ZBufferParams), input.positionCS.xy));
         #endif
-            return visibility;
+            // the fade at the shadow distance here (URP's lighting does it for the cascades; the screen-space path reads this as
+            // it is), then the clouds' shadow, which reaches farther
+            visibility = lerp(visibility, 1.0, GetMainLightShadowFade(P));
+            return visibility * PurrCloudShadow(P);
         }
 
         ENDHLSL

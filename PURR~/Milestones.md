@@ -405,6 +405,15 @@ bound now. Cost not measured yet (the editor's frame is CPU-bound, ~5 ms with or
 in a player, cloud shadows on the ground, the clouds in PURR Sky's cubemap (reflections, GI), perceptual blending near the
 sun, XR.
 
+Step 2 (17.4.17) - the clouds' shadow: PurrCloudShadowPass (before the depth prepass) traces HDRP's clouds shadow (16 cheap
+density steps through the layer along the sun, per texel of a square of Shadow Distance around the camera in the light's
+axes, 3 x 3 filtered) into a per-camera texture; PURR Sun Shadows' resolve multiplies the screen-space shadow by it (fading
+out at the square's edge). Not through URP's main light cookie: VGeo's resolves have no _LIGHT_COOKIES variant (the
+screen-space shadow they already read). URP's lighting faded the screen-space shadow at the URP asset's shadow distance
+(150 m in UNaniteUnity) - the clouds' shadow vanished beyond it: the resolve now applies that fade to the geometry's shadow
+and URP's lighting reads the screen-space shadow as it is (Shadows.hlsl, MainLightShadow). Transparent objects get no cloud
+shadow (they keep URP's cascades). Demo: UNaniteUnity AgentScripts/CloudsDemo.cs (Assets/UNaniteTest/PURR/Clouds/CloudsDemo.unity).
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -472,3 +481,4 @@ sun, XR.
   stock URP switch; video PURR_Quarry_2x2.
 * 2026-10-16: U15 - PURR Volumetric Clouds (HDRP's cloud model and lighting, own trace / temporal / composite passes),
   package version 17.4.16 (PURR 0.16), author in package.json.
+* 2026-10-16: U15 step 2 - the clouds' shadow on the ground (17.4.17).

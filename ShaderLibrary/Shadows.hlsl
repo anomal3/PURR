@@ -505,6 +505,12 @@ half MainLightShadow(float4 shadowCoord, float3 positionWS, half4 shadowMask, ha
         half bakedShadow = half(1.0);
     #endif
 
+    #if defined(_MAIN_LIGHT_SHADOWS_SCREEN) && !defined(_SURFACE_TYPE_TRANSPARENT)
+        // PURR: the screen-space shadow is PURR Sun Shadows' resolve, already faded out at the shadow distance there - times
+        // PURR Volumetric Clouds' shadow, which reaches past it
+        return min(realtimeShadow, bakedShadow);
+    #endif
+
     #ifdef MAIN_LIGHT_CALCULATE_SHADOWS
         half shadowFade = GetMainLightShadowFade(positionWS);
     #else

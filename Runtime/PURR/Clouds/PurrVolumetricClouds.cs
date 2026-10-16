@@ -35,6 +35,21 @@ namespace UnityEngine.Rendering.Universal
         Perlin32,
     }
 
+    /// <summary>PURR: the resolution of the clouds' shadow (HDRP's).</summary>
+    public enum PurrCloudShadowResolution
+    {
+        /// <summary>64 x 64.</summary>
+        VeryLow64 = 64,
+        /// <summary>128 x 128.</summary>
+        Low128 = 128,
+        /// <summary>256 x 256.</summary>
+        Medium256 = 256,
+        /// <summary>512 x 512.</summary>
+        High512 = 512,
+        /// <summary>1024 x 1024.</summary>
+        Ultra1024 = 1024,
+    }
+
     /// <summary>PURR: the resolution the clouds are traced at.</summary>
     public enum PurrCloudResolution
     {
@@ -185,6 +200,18 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("Distance (m) over which the clouds reach their density (Automatic Fade In off).")]
         public MinFloatParameter fadeInDistance = new MinFloatParameter(0f, 0f);
 
+        [Tooltip("The clouds shadow the main light (PURR Sun Shadows' screen-space shadow: opaque objects, forward and deferred).")]
+        public BoolParameter shadows = new BoolParameter(false);
+
+        [Tooltip("Resolution of the clouds' shadow.")]
+        public PurrCloudShadowResolutionParameter shadowResolution = new PurrCloudShadowResolutionParameter(PurrCloudShadowResolution.Medium256);
+
+        [Tooltip("Size (m) of the area around the camera the clouds shadow; it fades out at its edge.")]
+        public MinFloatParameter shadowDistance = new MinFloatParameter(8000f, 1000f);
+
+        [Tooltip("Opacity of the clouds' shadow.")]
+        public ClampedFloatParameter shadowOpacity = new ClampedFloatParameter(1f, 0f, 1f);
+
         /// <summary>Whether the clouds show.</summary>
         public bool IsActive() => enable.value && densityMultiplier.value > 0f;
 
@@ -279,6 +306,14 @@ namespace UnityEngine.Rendering.Universal
     {
         /// <summary>Creates the parameter.</summary>
         public PurrCloudErosionNoiseParameter(PurrCloudErosionNoise value, bool overrideState = false) : base(value, overrideState) { }
+    }
+
+    /// <summary>A <see cref="VolumeParameter"/> of <see cref="PurrCloudShadowResolution"/>.</summary>
+    [Serializable]
+    public sealed class PurrCloudShadowResolutionParameter : VolumeParameter<PurrCloudShadowResolution>
+    {
+        /// <summary>Creates the parameter.</summary>
+        public PurrCloudShadowResolutionParameter(PurrCloudShadowResolution value, bool overrideState = false) : base(value, overrideState) { }
     }
 
     /// <summary>A <see cref="VolumeParameter"/> of <see cref="PurrCloudResolution"/>.</summary>
