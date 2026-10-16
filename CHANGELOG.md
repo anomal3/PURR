@@ -4,6 +4,20 @@ uid: urp-changelog
 
 # Changelog
 
+## PURR versions
+
+PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so packages that enable their URP support by
+the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
+A newer URP base restarts it (17.5.N).
+
+### [17.4.15] - PURR 0.15 - 2026-10-16
+The first numbered version: milestones U0-U14 (`PURR~/Milestones.md`) - PURR/Lit, physical light units and exposure, PURR GI
+(ray-traced probes), sun clipmap shadows, contact shadows, HBAO, multi-bounce AO, PURR Reflections and glass, PURR Sky and
+PURR/Skybox Physical, PURR Fog, PURR TAA, cinematic depth of field, anti-flicker, the lamps' shadow cache, PURR Skinning,
+VGeo (virtual geometry) with its mobile / VR path.
+
+## URP 17.4.0 (upstream)
+
 
 ## [Unreleased]
 
