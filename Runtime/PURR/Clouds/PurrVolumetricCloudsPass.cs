@@ -39,6 +39,8 @@ namespace UnityEngine.Rendering.Universal
             public static readonly int ResultAux = Shader.PropertyToID("_PurrCloudsResultAux");
             public static readonly int CompositeSize = Shader.PropertyToID("_PurrCloudsCompositeSize");
             public static readonly int CompositeProj = Shader.PropertyToID("_PurrCloudsCompositeProj");
+            public static readonly int CompositeBlend = Shader.PropertyToID("_PurrCloudsCompositeBlend");
+            public static readonly int Background = Shader.PropertyToID("_PurrCloudsBackground");
             public static readonly int ShadowRW = Shader.PropertyToID("_PurrCloudsShadowRW");
             public static readonly int ShadowIn = Shader.PropertyToID("_PurrCloudsShadowIn");
             public static readonly int Shadow0 = Shader.PropertyToID("_PurrCloudsShadow0");
@@ -397,6 +399,8 @@ namespace UnityEngine.Rendering.Universal
 
         Material m_Material;
         PurrVolumetricClouds m_Settings;
+        Shader m_PerceptualKeywordShader;
+        LocalKeyword m_PerceptualKeyword;
 
         public PurrVolumetricCloudsPass()
         {
@@ -467,8 +471,15 @@ namespace UnityEngine.Rendering.Universal
         class CompositeData
         {
             public Material material;
-            public TextureHandle result, aux;
-            public Vector4 size, proj;
+            public LocalKeyword perceptualKeyword;
+            public bool perceptual;
+            public TextureHandle result, aux, background;
+            public Vector4 size, proj, blend;
+        }
+
+        class CopyData
+        {
+            public TextureHandle source;
         }
 
         public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
@@ -573,26 +584,64 @@ namespace UnityEngine.Rendering.Universal
                 });
             }
 
+            // HDRP's perceptual blending reads the background's luminance: a copy of the camera colour
+            bool perceptual = s.perceptualBlending.value > 0f;
+            TextureHandle background = TextureHandle.nullHandle;
+            if (perceptual)
+            {
+                var colorDesc = renderGraph.GetTextureDesc(resourceData.activeColorTexture);
+                colorDesc.name = "PURR Clouds Background";
+                colorDesc.clearBuffer = false;
+                colorDesc.msaaSamples = MSAASamples.None;
+                colorDesc.bindTextureMS = false;
+                colorDesc.depthBufferBits = DepthBits.None;
+                background = renderGraph.CreateTexture(colorDesc);
+                using (var copy = renderGraph.AddRasterRenderPass<CopyData>("PURR Volumetric Clouds Background", out var cd, s_CompositeSampler))
+                {
+                    cd.source = resourceData.activeColorTexture;
+                    copy.UseTexture(cd.source, AccessFlags.Read);
+                    copy.SetRenderAttachment(background, 0, AccessFlags.WriteAll);
+                    copy.SetRenderFunc(static (CopyData d, RasterGraphContext ctx) =>
+                        Blitter.BlitTexture(ctx.cmd, d.source, new Vector4(1f, 1f, 0f, 0f), 0f, false));
+                }
+            }
+
             // the composite reads this frame's accumulated clouds
             using (var cb = renderGraph.AddRasterRenderPass<CompositeData>("PURR Volumetric Clouds Composite", out var c, s_CompositeSampler))
             {
                 c.material = m_Material;
+                if (m_PerceptualKeywordShader != m_Material.shader)
+                {
+                    m_PerceptualKeywordShader = m_Material.shader;
+                    m_PerceptualKeyword = new LocalKeyword(m_Material.shader, "PURR_CLOUDS_PERCEPTUAL");
+                }
+                c.perceptualKeyword = m_PerceptualKeyword;
+                c.perceptual = perceptual;
                 c.result = historyCurr;
                 c.aux = auxCurr;
+                c.background = background;
                 c.size = size;
                 c.proj = new Vector4(1f / Mathf.Abs(proj.m00), 1f / Mathf.Abs(proj.m11), ds, far);
+                c.blend = new Vector4(s.perceptualBlending.value, 0f, 0f, 0f);
                 cb.SetRenderAttachment(resourceData.activeColorTexture, 0, AccessFlags.ReadWrite);
                 cb.UseTexture(depth, AccessFlags.Read);
                 cb.UseTexture(c.result, AccessFlags.Read);
                 cb.UseTexture(c.aux, AccessFlags.Read);
+                if (perceptual)
+                    cb.UseTexture(background, AccessFlags.Read);
                 cb.AllowGlobalStateModification(true);
                 cb.SetRenderFunc(static (CompositeData d, RasterGraphContext ctx) =>
                 {
-                    d.material.SetTexture(PurrClouds.Ids.Result, (RTHandle)d.result);
-                    d.material.SetTexture(PurrClouds.Ids.ResultAux, (RTHandle)d.aux);
-                    d.material.SetVector(PurrClouds.Ids.CompositeSize, d.size);
-                    d.material.SetVector(PurrClouds.Ids.CompositeProj, d.proj);
-                    Blitter.BlitTexture(ctx.cmd, new Vector4(1f, 1f, 0f, 0f), d.material, 0);
+                    var m = d.material;
+                    m.SetKeyword(d.perceptualKeyword, d.perceptual);
+                    m.SetTexture(PurrClouds.Ids.Result, (RTHandle)d.result);
+                    m.SetTexture(PurrClouds.Ids.ResultAux, (RTHandle)d.aux);
+                    if (d.perceptual)
+                        m.SetTexture(PurrClouds.Ids.Background, (RTHandle)d.background);
+                    m.SetVector(PurrClouds.Ids.CompositeSize, d.size);
+                    m.SetVector(PurrClouds.Ids.CompositeProj, d.proj);
+                    m.SetVector(PurrClouds.Ids.CompositeBlend, d.blend);
+                    Blitter.BlitTexture(ctx.cmd, new Vector4(1f, 1f, 0f, 0f), m, 0);
                 });
             }
         }

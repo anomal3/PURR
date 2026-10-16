@@ -10,6 +10,12 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.19] - PURR 0.19 - 2026-10-16
+U15 step 4: PURR Volumetric Clouds' Perceptual Blending (HDRP's: the transmittance in tonemapped space of the background's
+luminance - thin edges in front of the sun dim it as seen; a copy of the camera colour). GPU cost measured at 1920 x 1080
+(RTX 3060, editor Play Mode): trace + temporal 0.51 ms at half resolution (0.25 quarter, 0.63 Stormy), composite 0.055,
+shadow 0.033 + PURR Sun Shadows' resolve 0.055 when nothing else needs it.
+
 ### [17.4.18] - PURR 0.18 - 2026-10-16
 U15 step 3: PURR Volumetric Clouds in PURR Sky - the clouds traced over the skybox's capture per cube texel before the
 GGX convolution, so smooth and rough reflections and PURR GI's escaping rays see them; the sky is captured again when the

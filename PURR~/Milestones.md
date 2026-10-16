@@ -419,8 +419,14 @@ traces the volume's clouds (the default volume stack: the last camera's) per cub
 (kernel Sky, the convolution's face array as scratch, copied back into the capture's mip 0), unexposed physical units; the
 GGX convolution follows. The sky's hash includes the clouds' parameters, the wind offset in steps of 200 m and the
 viewpoint in steps of 500 m: with wind the sky is captured again every few seconds, not every frame. Checked with a mirror
-ball in CloudsDemo (the clouds behind the camera in its reflection). Not done: perceptual blending near the sun, XR, GPU
-cost in a player.
+ball in CloudsDemo (the clouds behind the camera in its reflection).
+
+Step 4 (17.4.19) - HDRP's perceptual blending (volume: Perceptual Blending, 1 as HDRP): the composite reads a copy of the
+camera colour and applies the transmittance in tonemapped space of its luminance (EvaluateFinalTransmittance). GPU cost
+(UNaniteUnity AgentScripts/tools/clouds_qab.py: qab.py's GpuPassProfile in one Play Mode session, CloudsDemo, 1920 x 1080,
+RTX 3060): trace + temporal 0.506 ms half resolution / 0.249 quarter / 0.634 Stormy; composite 0.055; the clouds' shadow
+0.033, and PURR Sun Shadows' resolve 0.055 where only the clouds need it - ~0.65 ms in all at half resolution (HDRP's
+quarter-resolution clouds ~1 ms on the same GPU). Not done: XR (parked with VR), cloud shadows on transparent objects.
 
 ## Log
 
@@ -491,3 +497,4 @@ cost in a player.
   package version 17.4.16 (PURR 0.16), author in package.json.
 * 2026-10-16: U15 step 2 - the clouds' shadow on the ground (17.4.17).
 * 2026-10-16: U15 step 3 - the clouds in PURR Sky's reflection cubemap (17.4.18).
+* 2026-10-16: U15 step 4 - perceptual blending, GPU cost measured (17.4.19).

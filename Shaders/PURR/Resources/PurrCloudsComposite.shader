@@ -1,7 +1,10 @@
 // PURR Volumetric Clouds (Runtime/PURR/Clouds/PurrVolumetricCloudsPass.cs): the accumulated clouds (PurrClouds.compute)
 // upsampled to the camera's resolution and blended behind the opaque objects - colour x transmittance + the clouds' light.
 // Each of the 4 bilinear taps counts only where the scene is not in front of its mean cloud distance (HDRP's manual z test
-// per tap): the clouds stop at silhouettes without a halo.
+// per tap): the clouds stop at silhouettes without a halo. PURR_CLOUDS_PERCEPTUAL: HDRP's perceptual blending - the
+// transmittance applied in tonemapped space of the background's luminance (a copy of the camera colour), so a cloud's thin
+// edge in front of the sun's disk dims it as the eye would see it instead of letting the full HDR sun through (a hard,
+// flickering rim).
 Shader "Hidden/PURR/CloudsComposite"
 {
     SubShader
@@ -18,16 +21,35 @@ Shader "Hidden/PURR/CloudsComposite"
             #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment Frag
+            #pragma multi_compile_local_fragment _ PURR_CLOUDS_PERCEPTUAL
 
             #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
 
             Texture2D<float4> _PurrCloudsResult;    // (lighting, transmittance), trace resolution
             Texture2D<float2> _PurrCloudsResultAux; // (mean cloud distance, sample count)
             float4 _PurrCloudsCompositeSize;        // xy: trace resolution, zw: full resolution
             float4 _PurrCloudsCompositeProj;        // x: 1 / P00, y: 1 / P11, z: downsample factor, w: far plane
+            float4 _PurrCloudsCompositeBlend;       // x: perceptual blending (0-1)
+            Texture2D<float4> _PurrCloudsBackground; // PURR_CLOUDS_PERCEPTUAL: the camera colour before the clouds
+
+            // HDRP's EvaluateFinalTransmittance
+            float PerceptualTransmittance(uint2 pixel, float transmittance)
+            {
+            #ifdef PURR_CLOUDS_PERCEPTUAL
+                float luminance = Luminance(_PurrCloudsBackground[pixel].rgb);
+                if (luminance > 0.0)
+                {
+                    float resultLuminance = FastTonemapPerChannelInvert(FastTonemapPerChannel(luminance) * transmittance);
+                    float finalTransmittance = max(resultLuminance / luminance, pow(transmittance, 6));
+                    transmittance = lerp(transmittance, finalTransmittance, _PurrCloudsCompositeBlend.x);
+                }
+            #endif
+                return saturate(transmittance);
+            }
 
             float4 Frag(Varyings input) : SV_Target
             {
@@ -60,7 +82,7 @@ Shader "Hidden/PURR/CloudsComposite"
                 if (weightSum < 1e-4)
                     return float4(0.0, 0.0, 0.0, 1.0);
                 float4 c = sum / weightSum;
-                return float4(c.rgb, saturate(c.a));
+                return float4(c.rgb, PerceptualTransmittance((uint2)pos, saturate(c.a)));
             }
             ENDHLSL
         }

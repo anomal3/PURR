@@ -191,6 +191,9 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("Temporal accumulation: higher, less noise, more ghosting.")]
         public ClampedFloatParameter temporalAccumulationFactor = new ClampedFloatParameter(0.95f, 0f, 1f);
 
+        [Tooltip("HDRP's perceptual blending: the clouds' transmittance in tonemapped space of the background, so thin cloud edges in front of the sun dim it as seen instead of a hard, flickering rim (a copy of the camera colour, ~0.1 ms). 0: off, 1: on.")]
+        public ClampedFloatParameter perceptualBlending = new ClampedFloatParameter(1f, 0f, 1f);
+
         [Tooltip("Automatic: the clouds fade in near the camera over a fraction of the layer's thickness; off: Fade In Start / Distance.")]
         public BoolParameter automaticFadeIn = new BoolParameter(true);
 
