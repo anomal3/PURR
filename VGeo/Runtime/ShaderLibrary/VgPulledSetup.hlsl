@@ -14,8 +14,17 @@
 
 int VgLodMorphCrossfade(uint instance); // VgAttributes.hlsl (after the pass's buffers)
 
+#if defined(UNITY_STEREO_INSTANCING_ENABLED)
+// instanced stereo: the eye of the vertex (SV_InstanceID & 1, set by VgUrpPullVertex), which Unity's
+// UnitySetupInstanceID would derive from the instance ID the VG instance replaces
+static uint g_VgStereoEye;
+#endif
+
 void VgSetupInstance(uint vgInstance)
 {
+#if defined(UNITY_STEREO_INSTANCING_ENABLED) && defined(SHADER_STAGE_VERTEX)
+    unity_StereoEyeIndex = g_VgStereoEye;
+#endif
     unity_InstanceID = 0;
     unity_SampledDOTSIndirectVisibleIndex = 0;
     unity_SampledDOTSInstanceIndex = vgInstance;

@@ -64,6 +64,7 @@ float2 VgLodDither(uint instance)
     return float2(1.0, 0.0);
 }
 
+#if !defined(VG_NO_ATTRIBUTES_MESH)
 // A decoded VG vertex as the pass's mesh attributes; `instance` selects the object matrices.
 AttributesMesh VgAttributes(VgVertex v, VgMeshGpu mesh, uint instance)
 {
@@ -100,5 +101,6 @@ AttributesMesh VgAttributes(VgVertex v, VgMeshGpu mesh, uint instance)
 #endif
     return a;
 }
+#endif
 
 #endif

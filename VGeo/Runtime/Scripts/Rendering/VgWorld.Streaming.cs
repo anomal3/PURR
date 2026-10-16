@@ -81,6 +81,17 @@ namespace VGeo
         readonly Queue<AsyncGPUReadbackRequest> m_FeedbackReadbacks = new Queue<AsyncGPUReadbackRequest>();
         int k_GatherFeedback = -1, k_ResetFeedback = -1;
 
+        /// <summary>Diagnostics: called with every streamed page's bytes once they are read (mesh, page within the mesh, data).</summary>
+        public static Action<VirtualGeometryMesh, int, NativeArray<byte>> DebugPageLoaded;
+
+        void ReportPageLoaded(in PageLoad load)
+        {
+            if (DebugPageLoaded == null)
+                return;
+            var m = m_Meshes[m_PageMesh[load.page]];
+            DebugPageLoaded(m.asset, load.page - (int)m.gpu.pageBase, m_Staging[load.staging].GetSubArray(0, load.size));
+        }
+
         readonly List<PageLoad> m_Loads = new List<PageLoad>();
         NativeArray<byte>[] m_Staging = Array.Empty<NativeArray<byte>>();
         NativeArray<ReadCommand>[] m_ReadCommands = Array.Empty<NativeArray<ReadCommand>>();
@@ -276,6 +287,7 @@ namespace VGeo
             {
                 NativeArray<byte>.Copy(m.fullBlob, (int)blobOffset, m_Staging[staging], 0, load.size);
                 load.ready = true;
+                ReportPageLoaded(load);
             }
             else
             {
@@ -308,6 +320,7 @@ namespace VGeo
                 {
                     load.ready = true;
                     m_Loads[i] = load;
+                    ReportPageLoaded(load);
                 }
                 else
                 {

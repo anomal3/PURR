@@ -23,7 +23,7 @@ namespace VGeo.Editor
     {
         public const string Folder = "Assets/VGeo Generated/Shaders";
         public const string RegistryPath = "Assets/VGeo Generated/Resources/" + VgShaderVariants.ResourceName + ".asset";
-        const string k_GeneratorVersion = "5"; // bump when the patching changes: variants regenerate
+        const string k_GeneratorVersion = "6"; // bump when the patching changes: variants regenerate
         static string Lib => VgPackagePaths.ShaderLibrary; // Packages/... or Assets/VGeo/... (.unitypackage install)
 
         // passes without a mesh vertex stage we can pull (lightmap baking, ray tracing) or not needed
@@ -54,7 +54,31 @@ namespace VGeo.Editor
             if (shader == null)
                 return false;
             string path = AssetDatabase.GetAssetPath(shader);
-            return path.EndsWith(".shadergraph", StringComparison.OrdinalIgnoreCase);
+            return path.EndsWith(".shadergraph", StringComparison.OrdinalIgnoreCase) || IsUrpSource(shader, path);
+        }
+
+        // M-D: hand-written URP shaders (URP Lit, Simple Lit, Unlit, ...): their passes' vertex input structs
+        // are filled from the pulled vertex (VgUrpPulled.hlsl). Not VGeo's own (Hidden) shaders.
+        static bool IsUrpSource(Shader shader, string path)
+        {
+            if (!path.EndsWith(".shader", StringComparison.OrdinalIgnoreCase) || shader.name.StartsWith("Hidden/") ||
+                path.StartsWith(Folder + "/", StringComparison.OrdinalIgnoreCase))
+                return false;
+            string text = ReadSource(path);
+            return text != null && Regex.IsMatch(text, "\"RenderPipeline\"\\s*=\\s*\"UniversalPipeline\"");
+        }
+
+        static string ReadSource(string path)
+        {
+            try
+            {
+                string full = Path.GetFullPath(path); // Packages/... resolves to the package's folder
+                return File.Exists(full) ? File.ReadAllText(full) : null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
 
         /// <summary>
@@ -66,13 +90,17 @@ namespace VGeo.Editor
             error = null;
             if (!CanGenerate(source))
             {
-                error = "not a Shader Graph";
+                error = "not a Shader Graph or a URP shader";
                 return null;
             }
             string sourcePath = AssetDatabase.GetAssetPath(source);
-            string text = GetShaderGraphText(sourcePath, out error);
+            bool graph = sourcePath.EndsWith(".shadergraph", StringComparison.OrdinalIgnoreCase);
+            string text = graph ? GetShaderGraphText(sourcePath, out error) : ReadSource(sourcePath);
             if (text == null)
+            {
+                error ??= "source not readable";
                 return null;
+            }
             string hash = Hash(k_GeneratorVersion + text);
 
             var registry = LoadOrCreateRegistry();
@@ -80,7 +108,7 @@ namespace VGeo.Editor
             if (index >= 0 && registry.entries[index].sourceHash == hash && registry.entries[index].variant != null)
                 return registry.entries[index].variant;
 
-            string variantText = Patch(text, source.name, out error);
+            string variantText = graph ? Patch(text, source.name, out error) : PatchUrp(text, source.name, sourcePath, out error);
             if (variantText == null)
                 return null;
 
@@ -303,6 +331,237 @@ void VgSpeedTreeWind_float(float3 vPos, float3 vNormal, float4 vTexcoord0, float
 }
 #define SpeedTreeWind_float VgSpeedTreeWind_float";
 
+        // ---------------------------------------------------------------------------------------
+        // M-D: hand-written URP shaders
+
+        // passes VGeo's expansion draws never use (lightmap baking, 2D renderer, per-object motion: the
+        // draws generate camera motion only; selection / picking go through the fallback renderer)
+        static readonly HashSet<string> s_UrpDroppedPasses = new HashSet<string>
+        {
+            "Meta", "Universal2D", "MotionVectors", "XRMotionVectors", "SceneSelectionPass", "ScenePickingPass",
+        };
+
+        const string k_UrpCore = "#include \"Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl\"";
+        static readonly Regex s_Include = new Regex("^[ \\t]*#include(?:_with_pragmas)?\\s+\"([^\"]+)\"[^\\n]*$", RegexOptions.Multiline);
+
+        /// <summary>
+        /// The URP counterpart of <see cref="Patch"/>: renamed, first SubShader only, every pass with a
+        /// <c>#pragma vertex</c> gets the vertex entry VgPulledVert, which fills the pass's vertex input
+        /// struct from the pulled vertex by semantic (VgUrpPulled.hlsl) and calls the pass's own vertex
+        /// function; UsePass lines and passes the expansion draws do not use are dropped.
+        /// </summary>
+        public static string PatchUrp(string text, string sourceName, string sourcePath, out string error)
+        {
+            error = null;
+            var blocks = FindBlocks(text);
+            var subShaders = blocks.Where(b => b.keyword == "SubShader" && b.depth == 1).ToList();
+            if (subShaders.Count == 0)
+            {
+                error = "no SubShader";
+                return null;
+            }
+            var first = subShaders[0];
+            var sb = new StringBuilder();
+            string header = text.Substring(0, first.start);
+            header = Regex.Replace(header, "^\\s*Shader\\s+\"([^\"]*)\"", m => $"Shader \"Hidden/VGeo/Pulled/{m.Groups[1].Value}\"");
+            sb.Append(header);
+            int cursor = first.start;
+            int kept = 0;
+            string dir = Path.GetDirectoryName(Path.GetFullPath(sourcePath));
+            foreach (var pass in blocks.Where(b => b.keyword == "Pass" && b.start > first.start && b.end <= first.end))
+            {
+                sb.Append(text, cursor, pass.start - cursor);
+                string body = text.Substring(pass.start, pass.end - pass.start);
+                cursor = pass.end;
+                var name = Regex.Match(body, "Name\\s+\"([^\"]*)\"");
+                string passName = name.Success ? name.Groups[1].Value : "";
+                if (s_UrpDroppedPasses.Contains(passName) || !Regex.IsMatch(body, "#pragma\\s+vertex\\s+\\w+"))
+                    continue;
+                string patched = PatchUrpPass(body, dir, out string passError);
+                if (patched == null)
+                {
+                    error = $"pass {passName}: {passError}";
+                    return null;
+                }
+                sb.Append(patched);
+                kept++;
+            }
+            sb.Append(text, cursor, first.end - cursor);
+            string tail = text.Substring(first.end);
+            foreach (var other in subShaders.Skip(1).OrderByDescending(b => b.start))
+                tail = tail.Remove(other.start - first.end, other.end - other.start);
+            tail = Regex.Replace(tail, "^\\s*(FallBack|Fallback|CustomEditor|CustomEditorForRenderPipeline)\\b.*$", "", RegexOptions.Multiline);
+            sb.Append(tail);
+            if (kept == 0)
+            {
+                error = "no pullable pass";
+                return null;
+            }
+            string result = Regex.Replace(sb.ToString(), "^\\s*UsePass\\s+\"[^\"]*\"\\s*$", "", RegexOptions.Multiline);
+            return $"// Generated by VGeo (VgShaderVariantGenerator) from \"{sourceName}\". Do not edit.\n" + result;
+        }
+
+        static string PatchUrpPass(string body, string shaderDir, out string error)
+        {
+            error = null;
+            string vertex = Regex.Match(body, "#pragma\\s+vertex\\s+(\\w+)").Groups[1].Value;
+            int programStart = body.IndexOf("HLSLPROGRAM", StringComparison.Ordinal);
+            int programEnd = body.LastIndexOf("ENDHLSL", StringComparison.Ordinal);
+            if (programStart < 0 || programEnd < programStart)
+            {
+                error = "no HLSLPROGRAM";
+                return null;
+            }
+            string program = body.Substring(programStart, programEnd - programStart);
+
+            // the vertex function and its input struct: in the program itself or in its includes
+            var sources = new List<(string text, int include)>(); // include: index of the top-level include it came through, -1 the program
+            sources.Add((program, -1));
+            var includes = s_Include.Matches(program);
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < includes.Count; ++i)
+                CollectIncludes(includes[i].Groups[1].Value, shaderDir, i, 0, sources, visited);
+            Match function = null;
+            int functionSource = 0;
+            for (int s = 0; s < sources.Count && function == null; ++s)
+            {
+                var m = Regex.Match(sources[s].text, $@"(?m)^[ \t]*(\w+)\s+{vertex}\s*\(\s*(\w+)\s+\w+\s*\)");
+                if (m.Success)
+                {
+                    function = m;
+                    functionSource = s;
+                }
+            }
+            if (function == null)
+            {
+                error = $"vertex function {vertex}(<struct> input) not found";
+                return null;
+            }
+            string returnType = function.Groups[1].Value, inputType = function.Groups[2].Value;
+            Match structure = null;
+            var order = new[] { functionSource }.Concat(Enumerable.Range(0, sources.Count).Where(s => s != functionSource)).ToList();
+            foreach (int s in order)
+            {
+                if (structure != null)
+                    break;
+                var m = Regex.Match(sources[s].text, $@"struct\s+{inputType}\s*\{{(.*?)\}};", RegexOptions.Singleline);
+                if (m.Success)
+                    structure = m;
+            }
+            if (structure == null)
+            {
+                error = $"struct {inputType} not found";
+                return null;
+            }
+            string fill = UrpFill(structure.Groups[1].Value, out error);
+            if (fill == null)
+                return null;
+
+            var wrapper = new StringBuilder("\n");
+            wrapper.Append($"            #include \"{Lib}VgUrpPulled.hlsl\"\n");
+            wrapper.Append($"            {returnType} VgPulledVert(VgPulledAttributes vgInput)\n            {{\n");
+            wrapper.Append($"                VgUrpPulledVertex vg = VgUrpPullVertex(vgInput);\n");
+            wrapper.Append($"                {inputType} input;\n                ZERO_INITIALIZE({inputType}, input);\n");
+            wrapper.Append(fill);
+            wrapper.Append($"                return {vertex}(input);\n            }}\n            ");
+
+            // the setup (UNITY_SETUP_INSTANCE_ID -> the VG instance) precedes the code using it: before the
+            // include that brings the vertex function, or after the last include if the program defines it
+            string setup = $"            {k_UrpCore}\n            #include \"{Lib}VgPulledSetup.hlsl\"\n";
+            int setupAt;
+            int top = sources[functionSource].include;
+            if (top >= 0)
+                setupAt = programStart + includes[top].Index;
+            else if (includes.Count > 0)
+            {
+                var last = includes[includes.Count - 1];
+                setupAt = programStart + last.Index + last.Length + 1;
+            }
+            else
+            {
+                error = "no include before the vertex function (URP Core.hlsl)";
+                return null;
+            }
+            // insert from the back so earlier offsets stay valid
+            body = body.Insert(programEnd, wrapper.ToString());
+            body = body.Insert(setupAt, setup);
+            body = Regex.Replace(body, $"#pragma\\s+vertex\\s+{vertex}\\b", "#pragma vertex VgPulledVert");
+            return body;
+        }
+
+        // Include texts (two levels, the core package left out) for the vertex function / struct search.
+        static void CollectIncludes(string path, string dir, int top, int depth, List<(string text, int include)> sources, HashSet<string> visited)
+        {
+            if (depth > 2 || path.Contains("com.unity.render-pipelines.core/"))
+                return;
+            string full;
+            try
+            {
+                full = path.StartsWith("Packages/") || path.StartsWith("Assets/") ? Path.GetFullPath(path) : Path.GetFullPath(Path.Combine(dir, path));
+            }
+            catch (Exception)
+            {
+                return;
+            }
+            if (!visited.Add(full) || !File.Exists(full))
+                return;
+            string text = File.ReadAllText(full);
+            sources.Add((text, top));
+            foreach (Match m in s_Include.Matches(text))
+                CollectIncludes(m.Groups[1].Value, Path.GetDirectoryName(full), top, depth + 1, sources, visited);
+        }
+
+        // Assignments of the vertex input struct's fields from the pulled vertex, by semantic; preprocessor
+        // lines are kept so conditional fields stay conditional. Unknown semantics stay zero.
+        static string UrpFill(string structBody, out string error)
+        {
+            error = null;
+            var sb = new StringBuilder();
+            foreach (var raw in structBody.Split('\n'))
+            {
+                string line = Regex.Replace(raw, "//.*$", "").Trim();
+                if (line.Length == 0)
+                    continue;
+                if (line.StartsWith("#"))
+                {
+                    sb.Append(line).Append('\n');
+                    continue;
+                }
+                if (line.Contains("UNITY_VERTEX_INPUT_INSTANCE_ID"))
+                {
+                    sb.Append("#if UNITY_ANY_INSTANCING_ENABLED\n                input.instanceID = vg.instance; // -> UNITY_SETUP_INSTANCE_ID -> VgSetupInstance\n#endif\n");
+                    continue;
+                }
+                var f = Regex.Match(line, @"^(?:(?:centroid|linear|noperspective|nointerpolation|sample)\s+)*(float|half|min16float|real)([1-4])?\s+(\w+)\s*:\s*(\w+)\s*;$");
+                if (!f.Success)
+                {
+                    error = $"vertex input field not understood: '{line}'";
+                    return null;
+                }
+                int dim = f.Groups[2].Success && f.Groups[2].Value.Length > 0 ? int.Parse(f.Groups[2].Value) : 1;
+                string field = f.Groups[3].Value, semantic = f.Groups[4].Value.ToUpperInvariant();
+                string src = semantic switch
+                {
+                    "POSITION" or "POSITION0" or "SV_POSITION" => "vg.position",
+                    "NORMAL" or "NORMAL0" => "vg.normal",
+                    "TANGENT" or "TANGENT0" => "vg.tangent",
+                    "TEXCOORD0" => "vg.uv0",
+                    "TEXCOORD1" => "vg.uv1",
+                    "TEXCOORD2" => "vg.uv2",
+                    "TEXCOORD3" => "vg.uv3",
+                    "COLOR" or "COLOR0" => "vg.color",
+                    // previous-frame positions (ObjectMotionVectors' positionOld): static geometry
+                    _ when field.IndexOf("old", StringComparison.OrdinalIgnoreCase) >= 0 || field.IndexOf("prev", StringComparison.OrdinalIgnoreCase) >= 0 => "vg.position",
+                    _ => null,
+                };
+                if (src == null)
+                    continue;
+                string swizzle = dim switch { 1 => ".x", 2 => ".xy", 3 => ".xyz", _ => "" };
+                sb.Append($"                input.{field} = {src}{swizzle};\n");
+            }
+            return sb.ToString();
+        }
+
         // VgLerpPackedVaryings: barycentric interpolation of the pass's PackedVaryingsMeshToPS (every
         // interpolated field; SV_POSITION, the instance ID and nointerpolation fields from corner a).
         static string LerpFunction(string body)
@@ -410,7 +669,8 @@ void VgSpeedTreeWind_float(float3 vPos, float3 vNormal, float4 vTexcoord0, float
     {
         static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] movedFrom)
         {
-            var graphs = imported.Where(p => p.EndsWith(".shadergraph", StringComparison.OrdinalIgnoreCase)).ToList();
+            var graphs = imported.Where(p => p.EndsWith(".shadergraph", StringComparison.OrdinalIgnoreCase) ||
+                                             (p.EndsWith(".shader", StringComparison.OrdinalIgnoreCase) && !p.StartsWith(VgShaderVariantGenerator.Folder + "/"))).ToList();
             if (graphs.Count == 0)
                 return;
             var registry = AssetDatabase.LoadAssetAtPath<VgShaderVariants>(VgShaderVariantGenerator.RegistryPath);

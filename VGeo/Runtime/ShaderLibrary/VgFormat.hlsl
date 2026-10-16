@@ -191,10 +191,11 @@ uint VgReadBits(ByteAddressBuffer pool, uint address, uint bitOffset, uint bits)
     uint wordAddress = address + (bitOffset >> 5) * 4;
     uint shift = bitOffset & 31;
     uint2 w = pool.Load2(wordAddress); // second word may belong to the next stream: masked out
+    // no shift by 32 anywhere (undefined in SPIR-V / GLSL, garbage on Adreno - D3D masks the count): the high word
+    // moves by 1 + (31 - shift), which is 32 (all bits out) for shift 0; bits is 1..32 here
     uint lo = w.x >> shift;
-    uint hi = shift ? (w.y << (32 - shift)) : 0;
-    uint v = lo | hi;
-    return bits >= 32 ? v : (v & ((1u << bits) - 1));
+    uint hi = (w.y << 1) << (31 - shift);
+    return (lo | hi) & (0xFFFFFFFFu >> (32 - bits));
 }
 
 float3 VgOctDecode(uint2 q, uint bits)

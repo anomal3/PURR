@@ -101,6 +101,10 @@ namespace VGeo
         public int shadowRecordCapacity = 1 << 18;
         [Tooltip("Views (cameras, cascades, faces) per rendered frame (mobile).")]
         public int maxViewsPerFrame = 16;
+        [Tooltip("Pulled material variants (mobile). Off: the expansion writes plain vertices once per view. Quest 2 (rock scene): " +
+                 "pulled saves 1.9 ms of compute but its vertex decode in every pass (tiled GPUs run the vertex stage for binning " +
+                 "and rendering) costs 3 ms - 1.1 ms slower per frame.")]
+        public bool pulledMaterials = false;
     }
 
     /// <summary>
@@ -130,7 +134,7 @@ namespace VGeo
         public bool batchShadowCulling = true;
         [Tooltip("Shaders besides PURR/Lit, URP Lit and HDRP/Lit whose shadows may use the vertex-pulled shadow raster: opaque shaders (e.g. Shader Graphs) that do not move vertices. Alpha-tested / displaced materials are still excluded by their keywords.")]
         public string[] shadowRasterShaders = new string[0];
-        [Tooltip("M10: materials whose shader has a generated VG variant (Shader Graphs, see Tools > VGeo > Generate Shader Variants) draw every pass with vertices pulled from the page pool, with per-instance object matrices, instead of the world-space vertex expansion.")]
+        [Tooltip("M10: materials whose shader has a generated VG variant (Shader Graphs and hand-written URP shaders such as URP Lit / Simple Lit / Unlit, see Tools > VGeo > Generate Shader Variants) draw every pass with vertices pulled from the page pool, with per-instance object matrices, instead of the world-space vertex expansion.")]
         public bool pulledMaterials = true;
         [Tooltip("M10: instances of transparent materials get their own draw (sorted back to front by the pipeline like MeshRenderers) up to this count; further ones share one draw per material (unsorted).")]
         public int maxSortedTransparentInstances = 256;
@@ -379,6 +383,7 @@ namespace VGeo
             groupItemCapacity = m.groupItemCapacity;
             shadowRecordCapacity = m.shadowRecordCapacity;
             maxViewsPerFrame = m.maxViewsPerFrame;
+            pulledMaterials = m.pulledMaterials;
             MobileProfileApplied = true;
         }
 
