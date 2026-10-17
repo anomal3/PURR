@@ -429,6 +429,16 @@ bool OcclusionTested(VgInstanceGpu inst)
     return _OccConfig.x == 3 ? cachedPages || !hlod : _OccConfig.x != 0 && (inst.flags & VG_INSTANCE_OCCLUDABLE) != 0;
 }
 
+// OcclusionTested and IsOccluded; skip: not tested (prefetch items). One function, not `OcclusionTested(inst) &&
+// IsOccluded(...)`: HLSL evaluates every operand of && - the HZB test ran for every instance, node and cluster of every
+// view, occlusion off too.
+bool OcclusionCulled(VgInstanceGpu inst, float3 center, float radius, bool skip)
+{
+    if (skip || !OcclusionTested(inst))
+        return false;
+    return IsOccluded(center, radius);
+}
+
 // Appends to a deferred list. Returns false when the list is full: the caller then treats the item
 // as visible, so overflow costs performance, never geometry.
 bool DeferItem(uint counter, out uint at)
@@ -579,16 +589,25 @@ void ProcessInstance(uint i)
     // HLOD: drawn iff the parent is not coarse enough and this node is (same record as the parent tests)
     uint prefetch = 0;
     bool cameraView = (viewFlags & VIEW_FLAG_SHADOW) == 0;
-    if (inst.lodParent != VG_INVALID && !FineSideDrawn(inst.lodParent, cameraView))
+    // (nested ifs, not &&: HLSL evaluates every operand - the HLOD records were read for instances without them too)
+    if (inst.lodParent != VG_INVALID)
     {
-        // camera views with streaming, phase 1 only: prefetch the pages of a node about to be drawn
-        bool camera = (viewFlags & VIEW_FLAG_SHADOW) == 0 && _OccConfig.x <= 1 && _StreamingConfig.x != 0;
-        if (!camera || CoarsenSwitch(inst.lodParent, 0.5))
-            return;
-        prefetch = VG_PREFETCH_BIT;
+        if (!FineSideDrawn(inst.lodParent, cameraView))
+        {
+            // camera views with streaming, phase 1 only: prefetch the pages of a node about to be drawn
+            bool camera = (viewFlags & VIEW_FLAG_SHADOW) == 0 && _OccConfig.x <= 1 && _StreamingConfig.x != 0;
+            if (!camera)
+                return;
+            if (CoarsenSwitch(inst.lodParent, 0.5))
+                return;
+            prefetch = VG_PREFETCH_BIT;
+        }
     }
-    if (inst.lodSelf != VG_INVALID && !CoarseSideDrawn(inst.lodSelf, cameraView))
-        return;
+    if (inst.lodSelf != VG_INVALID)
+    {
+        if (!CoarseSideDrawn(inst.lodSelf, cameraView))
+            return;
+    }
     float4 sphere = inst.worldSphere;
     if (inst.flags & VG_INSTANCE_DENSITY_LOD)
     {
@@ -602,7 +621,7 @@ void ProcessInstance(uint i)
     if (!SphereInFrustum(sphere.xyz, sphere.w))
         return;
 
-    if (prefetch == 0 && OcclusionTested(inst) && IsOccluded(sphere.xyz, sphere.w))
+    if (OcclusionCulled(inst, sphere.xyz, sphere.w, prefetch != 0))
     {
         if (_OccConfig.x >= 2)
         {
@@ -728,7 +747,7 @@ void TraverseNodes(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
     if (node.error < VG_FLT_MAX && ProjectedError(c, r, node.error * InstanceScale(inst) * inst.errorScale) <= 1.0)
         return;
 
-    if (!prefetch && OcclusionTested(inst) && IsOccluded(c, r))
+    if (OcclusionCulled(inst, c, r, prefetch))
     {
         if (_OccConfig.x >= 2)
         {
@@ -871,7 +890,7 @@ void CullClusters(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
     }
 
     uint4 record = uint4(work.x, pageAddress, clusterInPage, bin);
-    if (OcclusionTested(inst) && IsOccluded(center, radius))
+    if (OcclusionCulled(inst, center, radius, false))
     {
         if (_OccConfig.x >= 2)
         {
@@ -1109,7 +1128,10 @@ void Expand(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         // mirrored instance: vertices are baked in world space, so restore front-facing winding
         if (inst.flags & VG_INSTANCE_MIRRORED)
             t = t.xzy;
-        visible = !triCull || TriangleVisible(gs_TriPos[t.x], gs_TriPos[t.y], gs_TriPos[t.z], (binFlags & VG_BIN_DOUBLE_SIDED) == 0, triFlags);
+        // (if, not `!triCull || TriangleVisible(...)`: HLSL evaluates every operand - the test ran in every view)
+        visible = true;
+        if (triCull)
+            visible = TriangleVisible(gs_TriPos[t.x], gs_TriPos[t.y], gs_TriPos[t.z], (binFlags & VG_BIN_DOUBLE_SIDED) == 0, triFlags);
     }
     // the triangle mask. Quest 2 (Adreno): LDS atomics cost ~1 ms per frame (racy plain ORs: -1.0 ms); flags + mask words
     // built by 4 threads behind one more barrier were +0.3 ms, every thread building the words itself (32 LDS reads,

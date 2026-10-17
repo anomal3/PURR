@@ -359,7 +359,10 @@ void Combine(uint3 id : SV_DispatchThreadID)
 
     // slight out of focus (both sides) at full resolution
     float rotation = TWO_PI * frac(PurrDofNoise((float2)q) + _PurrDofAperture.w);
-    float3 color = abs(coc) > 0.5 ? PurrDofSlight(q, min(abs(coc), 5.0), source.rgb, rotation) : source.rgb;
+    // (if, not ?:: HLSL evaluates both sides - the gather ran for every pixel, in focus too)
+    float3 color = source.rgb;
+    if (abs(coc) > 0.5)
+        color = PurrDofSlight(q, min(abs(coc), 5.0), source.rgb, rotation);
 
     // above 4 px the half-res background: bilinear, weighted by CoC similarity (no bleeding across silhouettes)
     if (coc > 4.0)

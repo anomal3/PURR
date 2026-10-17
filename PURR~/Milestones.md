@@ -584,6 +584,24 @@ Results: quarry frame 20.0 -> 19.4 (fallback) -> 16.6 ms (+ probe reflections of
 resolve); Bistro opaque 4.17 -> 1.76 (+0.13; stock URP 3.73). GI Half Resolution default on (also set in UNaniteUnity's
 URP global settings). 17.4.30.
 
+## U26 - the probe reflections' 2 ms: HLSL evaluates every operand (2026-10-17, the user: "find it, with a profiler or your own")
+
+Nsight Graphics 2026.3.1 (extracted without admin, C:/Users/asdk/Tools/NsightGraphics) injects into the editor
+(`ngfx --activity "GPU Trace Profiler" --exe Unity.exe ...`, .bluegent/ngfx_unity.cmd in UNanite), but GPU Trace stops
+at "GPU Performance Counters unavailable": the driver keeps them for admins (NVIDIA Control Panel > Developer > Manage
+GPU Performance Counters, or RmProfilingAdminOnly = 0 - needs the user's admin rights). Own profiler instead
+(tools/gi_prof_mask.py): a global mask read by PurrGIApply skips parts at run time - same compiled shader, so registers
+and occupancy stay, only the executed work changes - GPU pass times per mask, interleaved repeats (tools/qab_median.py).
+Skipping the whole reflection block saved 0.83 ms, skipping its per-pixel lookup nothing although every pixel had the
+resolve's reflection: `screenReflectionValid || PurrGIIrradiance(...)` - HLSL's || does not short-circuit, the full probe
+lookup ran for every pixel. Nested ifs: opaque pass 6.30 -> 4.27 ms (old behaviour behind a mask bit, same session).
+Audit of PURR + VGeo for the pattern (&& / || / ?: with an expensive operand): fixed the GI resolve's screen probe
+occlusion lookup (0.82 -> 0.55 ms), GI / reflection hit shading, local light shadow rays, DoF slight gather, VGeo soft
+sun shadow, culling (HZB, triangles, HLOD records), LOD crossfade. VGeo A/B (tools/swap_ab.py: HEAD vs working tree,
+back to back): small (-0.1 ms shadows, -0.2 culling). Left: VgCull InstanceScale ?: (density LOD), VgVsm dirty ||
+loop, PurrGIUpdate PurrGIOrder ?:, HDRP-only VgTerrainLitData. Note: the GPU ran at ~900-1600 MHz of 2115 this session
+(absolute times ~1.4x 17.4.30's). 17.4.31.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -665,3 +683,4 @@ URP global settings). 17.4.30.
 * 2026-10-17: U23 - PURR GI Screen Probes; RT proxy culling hang fixed (17.4.28).
 * 2026-10-17: U24 - penumbra-aware RT shadow filter; DoF contour shimmer analysed (17.4.29).
 * 2026-10-17: U25 - PURR GI cheaper in the opaque pass: resolve fallback, Probe Reflections switch (17.4.30).
+* 2026-10-17: U26 - non-short-circuit && / || / ?: with expensive operands fixed in PURR + VGeo; opaque pass -2 ms (17.4.31).

@@ -58,12 +58,19 @@ float3 PurrGIRayRadiance(float3 origin, float3 dir, float tMin, uint seed, out f
     float3 n = hit.normalWS;
     float3 irradiance = 0.0;
     float ndl = dot(n, _PurrGISunDir.xyz);
-    if (ndl > 0.0 && !PurrRtOccluded(pos + n * 0.02, _PurrGISunDir.xyz, 0.01, 100000.0))
-        irradiance += _PurrGISunRadiance.rgb * ndl;
+    // (nested ifs, not &&: HLSL evaluates every operand - the shadow ray and the lookup would run regardless)
+    if (ndl > 0.0)
+    {
+        if (!PurrRtOccluded(pos + n * 0.02, _PurrGISunDir.xyz, 0.01, 100000.0))
+            irradiance += _PurrGISunRadiance.rgb * ndl;
+    }
     irradiance += PurrRtLocalLights(pos, n, seed);
     float3 indirect;
-    if (_PurrGISunRadiance.w > 0.5 && PurrGIIrradiance(pos, n, -dir, indirect))
-        irradiance += indirect;
+    if (_PurrGISunRadiance.w > 0.5)
+    {
+        if (PurrGIIrradiance(pos, n, -dir, indirect))
+            irradiance += indirect;
+    }
     return hit.albedo * irradiance + hit.emission;
 }
 

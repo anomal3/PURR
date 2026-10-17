@@ -328,8 +328,12 @@ bool VgSunLookupFrom(int level, float3 positionAbs, float3 normalWS, bool filter
             visibility = VgSunTap(e, (int2)floor(g), dr);
             return true;
         }
-        if (_VGeoSunSoft.x > 0.0 && VgSunSoft(positionAbs, normalWS, level, e, g, dr, noise, visibility))
-            return true;
+        // (nested, not &&: HLSL evaluates every operand - the blocker search ran per pixel with soft shadows off too)
+        if (_VGeoSunSoft.x > 0.0)
+        {
+            if (VgSunSoft(positionAbs, normalWS, level, e, g, dr, noise, visibility))
+                return true;
+        }
         visibility = VgSunDisk(e, g, dr, VG_SUN_DISK_MIN * _VGeoSunBias.y, noise);
         return true;
     }

@@ -57,10 +57,17 @@ float2 VgLodDither(uint instance)
 {
     VgInstanceGpu inst = VG_Instances[instance];
     float2 dither;
-    if (inst.lodParent != VG_INVALID && VgLodFade(inst.lodParent, false, dither))
-        return dither;
-    if (inst.lodSelf != VG_INVALID && VgLodFade(inst.lodSelf, true, dither))
-        return dither;
+    // (nested, not &&: HLSL evaluates every operand - both records were read for every vertex)
+    if (inst.lodParent != VG_INVALID)
+    {
+        if (VgLodFade(inst.lodParent, false, dither))
+            return dither;
+    }
+    if (inst.lodSelf != VG_INVALID)
+    {
+        if (VgLodFade(inst.lodSelf, true, dither))
+            return dither;
+    }
     return float2(1.0, 0.0);
 }
 

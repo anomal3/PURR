@@ -10,6 +10,20 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.31] - PURR 0.31 - 2026-10-17
+U26: HLSL's `&&`, `||` and `?:` evaluate every operand (FXC, HLSL 2018) - expensive calls behind a condition ran
+regardless. PurrGIApply's `screenReflectionValid || PurrGIIrradiance(...)` looked the probes up for every opaque pixel and
+dropped the result where the half-resolution resolve stood for it: the "~2 ms of the probe reflections" of 17.4.30. Now
+nested ifs there and in the GI resolve (the screen probes' occlusion lookup ran with them off), PURR GI's and PURR
+Reflections' hit shading (sun shadow ray behind `ndl > 0`, probe lookup), the local lights' shadow ray, the depth of
+field's slight gather (ran for in-focus pixels too), and in VGeo: the soft sun shadow's blocker search (soft shadows
+off), the HZB occlusion test and the triangle test of the culling (views without them), the HLOD records of instances
+without HLOD, the LOD crossfade records per vertex. Found with a run-time mask that skips parts of a shader (same
+registers, only the executed work differs; UNaniteUnity tools/gi_prof_mask.py) - Nsight GPU Trace needs the GPU
+performance counters, closed to non-admin users by the driver. Quarry 1080p (RTX 3060, same session): opaque pass
+6.30 -> 4.27 ms, the GI resolve 0.82 -> 0.55; probe reflections now cost ~0.7 ms per frame (17.4.30: ~2.8). VGeo: sun
+shadow resolve -0.07 ms (quarry) / -0.10 (Bistro), culling -0.2. Same images (the skipped calls have no side effects).
+
 ### [17.4.30] - PURR 0.30 - 2026-10-17
 U25: PURR GI's cost in the forward opaque pass. The half-resolution resolve's lookup (PurrGIScreen) now takes the
 closest-in-depth of its four resolved neighbours where the weighted match fails (silhouettes, thin parts) instead of the

@@ -78,8 +78,11 @@ float3 PurrRtLocalLights(float3 pos, float3 n, uint seed)
         return 0.0;
     // the shadow ray stops short of the light (its bulb and shade are geometry around it)
     float tMax = pickDist - max(pickSkip, 0.05);
-    if (tMax > 0.02 && PurrRtOccluded(pos + n * 0.02, pickDir, 0.01, tMax))
-        return 0.0;
+    if (tMax > 0.02) // (nested, not &&: HLSL evaluates every operand)
+    {
+        if (PurrRtOccluded(pos + n * 0.02, pickDir, 0.01, tMax))
+            return 0.0;
+    }
     return pick * (total / pickWeight);
 }
 

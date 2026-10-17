@@ -131,9 +131,13 @@ void PurrGIScreenResolve(uint3 id : SV_DispatchThreadID)
                 {
                     // the world probes' reflection dimmed as much as the screen probes' diffuse is below the world probes'
                     // here (their occlusion: no open-sky sheen under an awning)
+                    // (nested ifs, not &&: HLSL evaluates every operand - the lookup ran with screen probes off too)
                     float3 worldDiffuse;
-                    if (_PurrSPResolve.x > 0.5 && _PurrSPResolve.y > 0.5 && spWeight > 0.0 && PurrGIIrradiance(positionWS, n, V, worldDiffuse))
-                        refl *= saturate(Luminance(diffuse) / max(Luminance(worldDiffuse), 1e-6));
+                    if (_PurrSPResolve.x > 0.5 && _PurrSPResolve.y > 0.5 && spWeight > 0.0)
+                    {
+                        if (PurrGIIrradiance(positionWS, n, V, worldDiffuse))
+                            refl *= saturate(Luminance(diffuse) / max(Luminance(worldDiffuse), 1e-6));
+                    }
                     reflOut = float4(refl, 1.0);
                 }
             }

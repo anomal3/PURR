@@ -265,11 +265,21 @@ float3 PurrReflTraceScene(float3 positionWS, float3 N, float3 R, float perceptua
         float3 n = hit.normalWS;
         float3 irradiance = 0.0;
         float ndl = dot(n, _PurrReflSunDir.xyz);
-        if (ndl > 0.0 && ((_PurrReflDebug & 4) != 0 || !PurrRtOccluded(pos + n * 0.02, _PurrReflSunDir.xyz, 0.01, 100000.0)))
-            irradiance += _PurrReflSunRadiance.rgb * ndl;
+        // (nested ifs, not && / ||: HLSL evaluates every operand - the shadow ray and the lookup would run regardless)
+        if (ndl > 0.0)
+        {
+            bool lit = (_PurrReflDebug & 4) != 0;
+            if (!lit)
+                lit = !PurrRtOccluded(pos + n * 0.02, _PurrReflSunDir.xyz, 0.01, 100000.0);
+            if (lit)
+                irradiance += _PurrReflSunRadiance.rgb * ndl;
+        }
         irradiance += PurrRtLocalLightsUnshadowed(pos, n);
         float3 indirect;
-        if ((_PurrReflDebug & 8) == 0 && PurrGIIrradiance(pos, n, -R, indirect))
+        bool probes = false;
+        if ((_PurrReflDebug & 8) == 0)
+            probes = PurrGIIrradiance(pos, n, -R, indirect);
+        if (probes)
             irradiance += indirect;
         else
             irradiance += PurrReflAmbient(n);

@@ -559,7 +559,12 @@ void PurrGIApply(float3 positionWS, float3 normalWS, float3 viewDirectionWS, flo
     if (probeReflect)
     {
         float3 reflection = screenReflection;
-        if (screenReflectionValid || PurrGIIrradiance(positionWS, dominant, viewDirectionWS, reflection))
+        // (nested, not ||: HLSL evaluates both operands - the per-pixel lookup ran for every pixel and was dropped where
+        // the half-resolution resolve stood for it: 2 ms of the quarry's opaque pass at 1080p)
+        bool reflectionFound = screenReflectionValid;
+        if (!reflectionFound)
+            reflectionFound = PurrGIIrradiance(positionWS, dominant, viewDirectionWS, reflection);
+        if (reflectionFound)
         {
             // smooth surfaces keep the sharp sky reflection, dimmed by how much of the sky the probes see around it
             // (their radiance against the ambient probe's); rough ones take the probes' radiance
