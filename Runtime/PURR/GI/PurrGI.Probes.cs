@@ -158,6 +158,7 @@ namespace UnityEngine.Rendering.Universal
                 Probes.localLights = volume.localLights.value;
                 Probes.decorrelatedRays = volume.decorrelatedRays.value;
                 Probes.screenProbes = volume.screenProbes.value;
+                Probes.reflections = volume.probeReflections.value;
             }
             var cmd = CommandBufferPool.Get("PURR GI");
             try

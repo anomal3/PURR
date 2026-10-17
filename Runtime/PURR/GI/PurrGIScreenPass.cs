@@ -57,6 +57,10 @@ namespace UnityEngine.Rendering.Universal
         /// rough reflections dimmed by the screen probes' occlusion, z 1 = the spatial filter compares the probes' hit distances.</summary>
         internal static Vector4 screenProbeTuning = new Vector4(8f, 1f, 1f, 0f);
 
+        /// <summary>Debug view: the opaque lighting's GI green where the half-resolution resolve stood for the pixel, red where
+        /// it looked the probes up per pixel.</summary>
+        public static bool debugMatch;
+
         /// <summary>Diagnostics: screen probe traces dispatched since the start.</summary>
         internal static int ScreenProbeDispatches { get; private set; }
 
@@ -178,7 +182,7 @@ namespace UnityEngine.Rendering.Universal
                 data.halfWidth = halfW;
                 data.halfHeight = halfH;
                 data.size = new Vector4(width, height, halfW, halfH);
-                data.parameters = new Vector4(1f, halfW - 1, halfH - 1, 0f);
+                data.parameters = new Vector4(1f, halfW - 1, halfH - 1, debugMatch ? 1f : 0f);
                 var view = cameraData.GetViewMatrix();
                 data.invViewProj = PurrReflectionsSystem.ViewProjection(cameraData).inverse;
                 var pos = cameraData.camera.transform.position;

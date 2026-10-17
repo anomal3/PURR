@@ -139,7 +139,7 @@ namespace UnityEngine.Rendering.Universal
 
         [SerializeField, InspectorName("GI Half Resolution")]
         [Tooltip("Experimental: PURR GI's probe lookup for the opaque lighting (diffuse and rough reflections) once per 2 x 2 pixels after the depth normals prepass, interpolated by depth and normal (the HDRP fork's half-resolution resolve); edges look the probes up per pixel. Forward rendering, Game and Scene view cameras. With depth priming the per-pixel lookup costs ~0.1 ms at 1080p in the Bistro (RTX 3060) - off by default, as in the HDRP fork. Without depth priming every overdrawn fragment looks the probes up (7 ms in the café's opaque pass): use Depth Priming Mode Forced on the renderer.")]
-        bool m_GIHalfResolution = false;
+        bool m_GIHalfResolution = true;
 
         #endregion
 

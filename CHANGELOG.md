@@ -10,6 +10,16 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.30] - PURR 0.30 - 2026-10-17
+U25: PURR GI's cost in the forward opaque pass. The half-resolution resolve's lookup (PurrGIScreen) now takes the
+closest-in-depth of its four resolved neighbours where the weighted match fails (silhouettes, thin parts) instead of the
+per-pixel probe lookup - one such fragment made its whole wave run the lookup - and the rough reflection likewise. New
+volume parameter PURR Global Illumination > Probe Reflections (default on): off saves ~2 ms in the quarry with no visible
+change outdoors. Render feature GI Half Resolution on by default. Debug view PurrGIScreenPass.debugMatch (green: resolve,
+blue: reflection per pixel, red: per-pixel lookup). Quarry 1080p (RTX 3060): frame 20.0 -> 16.6 ms with half resolution
+and probe reflections off (opaque pass 6.94 -> 3.42 + 0.29 resolve; GI off: 2.46); Bistro opaque pass 4.17 -> 1.76 + 0.13
+(stock URP's 3.73).
+
 ### [17.4.29] - PURR 0.29 - 2026-10-17
 U24: PURR Ray-Traced Shadows' filter follows the penumbra (HDRP's denoiser idea; the user: "the RT shadows look too
 blurry"): the trace keeps the mean occluder distance, the bilateral blur's gaussian is half the penumbra's width on screen

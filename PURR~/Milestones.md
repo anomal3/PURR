@@ -571,6 +571,19 @@ Pitfalls: a test's "no DoF" variant left the quarry profile's depth of field Off
 DoF; tools/dof_restore.cs); qab.py variants that change PurrRenderFeatures.Current outlive the run (giHalfResolution was
 left on). 17.4.29.
 
+## U25 - PURR GI's cost in the opaque pass (2026-10-17, the user: "features should be cheap")
+
+Same pose, quarry descent, 1080p GPU (UNaniteUnity tools/gi_cost_qab.py): stock URP 13.1, PURR GI off 13.3 (the other PURR
+features cost what URP's counterparts do), PURR GI 20.0 - update 1.8, the opaque pass 6.9 vs 2.5 without GI. Debug view
+(PurrGIScreenPass.debugMatch, tools/gi_match.cmd): the half-resolution resolve stands for nearly every visible pixel, yet
+it saved only 0.5 ms - the waves with one mismatching fragment (silhouettes of thousands of rocks) ran the full per-pixel
+lookup. PurrGIScreen now falls back to the closest-in-depth resolved neighbour (relaxed: 10 % depth, same hemisphere),
+the reflection too. The probes' rough reflections still cost ~2.1 ms with every visible pixel resolved (cause not found
+without a shader profiler) and change nothing visible outdoors (tools/gi_refl_ab.cmd): volume parameter Probe Reflections.
+Results: quarry frame 20.0 -> 19.4 (fallback) -> 16.6 ms (+ probe reflections off), opaque pass 6.94 -> 3.42 (+0.29
+resolve); Bistro opaque 4.17 -> 1.76 (+0.13; stock URP 3.73). GI Half Resolution default on (also set in UNaniteUnity's
+URP global settings). 17.4.30.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -651,3 +664,4 @@ left on). 17.4.29.
 * 2026-10-16: U22 - half resolution RT shadows and RTAO (17.4.27).
 * 2026-10-17: U23 - PURR GI Screen Probes; RT proxy culling hang fixed (17.4.28).
 * 2026-10-17: U24 - penumbra-aware RT shadow filter; DoF contour shimmer analysed (17.4.29).
+* 2026-10-17: U25 - PURR GI cheaper in the opaque pass: resolve fallback, Probe Reflections switch (17.4.30).

@@ -527,6 +527,14 @@ void PurrGIApply(float3 positionWS, float3 normalWS, float3 viewDirectionWS, flo
     // screen coordinates)
     uint2 positionSS = (uint2)(ComputeNormalizedDeviceCoordinates(positionWS, UNITY_MATRIX_VP) * _ScaledScreenParams.xy);
     found = PurrGIScreen(positionSS, -TransformWorldToView(positionWS).z, normalWS, irradiance, screenReflection, screenReflectionValid);
+    // debug (PurrGIScreenPass.debugMatch): green where the half-resolution resolve stood for the pixel (blue: its diffuse
+    // only - the rough reflection looked up per pixel), red where the probes are looked up per pixel
+    if (_PurrGIScreenParams.w > 0.5)
+    {
+        indirectDiffuse = !found ? float3(2e4, 0.0, 0.0) : screenReflectionValid || _PurrGIReflect.x < 0.5 ? float3(0.0, 2e4, 0.0) : float3(0.0, 0.0, 2e4);
+        indirectSpecular = 0.0;
+        return;
+    }
 #endif
     bool probeReflect = _PurrGIReflect.x > 0.5;
     float3 dominant = normalWS;
