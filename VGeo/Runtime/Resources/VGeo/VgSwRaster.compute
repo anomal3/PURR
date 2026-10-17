@@ -69,7 +69,9 @@ void ClearSW(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint gi : S
 void MergeTiles(uint3 id : SV_DispatchThreadID)
 {
     uint2 tiles = TileCounts();
-    if (id.x >= tiles.x * tiles.y || VG_SwTileMask[id.x] == 0)
+    if (id.x >= tiles.x * tiles.y) // (nested, not ||: HLSL may evaluate both operands - the mask read past its end)
+        return;
+    if (VG_SwTileMask[id.x] == 0)
         return;
     uint at;
     InterlockedAdd(VG_SwMergeArgs[4], 1, at);
@@ -103,7 +105,9 @@ void RasterSW(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
     uint count = VG_PhaseState[_SwConfig.y + (_SwConfig.z != 0 ? P_PHASE2_LIST_SW : P_PHASE1_LIST_SW)];
     bool active = item < count;
 
-    uint record = active ? VG_RasterLists[_SwConfig.x + first + item] : 0;
+    uint record = 0; // (if, not ?:: HLSL may evaluate both sides - the dispatch's padding read past the list)
+    if (active)
+        record = VG_RasterLists[_SwConfig.x + first + item];
     uint4 vis = VG_Visible[record];
     VgInstanceGpu inst = VG_Instances[vis.x];
     VgMeshGpu mesh = VG_Meshes[inst.meshIndex];

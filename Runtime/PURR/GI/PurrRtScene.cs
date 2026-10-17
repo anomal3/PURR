@@ -125,6 +125,13 @@ namespace UnityEngine.Rendering.Universal
             public GraphicsBuffer buffer;
             public RenderTexture texture;
             public RayTracingAccelerationStructure rtas;
+            // the meshes a retired structure was built from, referenced until it is released: Resources.UnloadUnusedAssets
+            // (entering Play Mode right after a scene opened, the next scene's load) destroyed meshes no one referenced any
+            // more - and their bottom-level structures - under the retired structure and the frames in flight tracing it.
+            // D3D12 debug layer then: "Resources in state D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE cannot be
+            // transitioned", the command list failed to close, the device was lost (Bistro <-> quarry Play Mode entries:
+            // 3 of ~30 before, none of 50 after; tools/hang_repro.py with -force-d3d12-debug)
+            public Mesh[] meshes;
             public Object obj; // a provider's mesh the structures may reference: destroyed after them
             public int until;
             public double untilTime;
@@ -189,10 +196,18 @@ namespace UnityEngine.Rendering.Universal
             }
         }
 
-        static void Retire(GraphicsBuffer buffer, RenderTexture texture = null, RayTracingAccelerationStructure rtas = null)
+        static void Retire(GraphicsBuffer buffer, RenderTexture texture = null, RayTracingAccelerationStructure rtas = null, Mesh[] meshes = null)
         {
             if (buffer != null || texture != null || rtas != null)
-                s_Retired.Add(new Retired { buffer = buffer, texture = texture, rtas = rtas, until = s_Renders + 8, untilTime = Now + 1.0 });
+                s_Retired.Add(new Retired { buffer = buffer, texture = texture, rtas = rtas, meshes = meshes, until = s_Renders + 8, untilTime = Now + 1.0 });
+        }
+
+        // the current structure's meshes (see Retired.meshes), taken when it is retired
+        static Mesh[] BuiltMeshesSnapshot()
+        {
+            var meshes = new Mesh[s_BuiltMeshes.Count];
+            s_BuiltMeshes.CopyTo(meshes);
+            return meshes;
         }
 
         static void Retire(RenderTexture texture) => Retire(null, texture);
@@ -206,9 +221,10 @@ namespace UnityEngine.Rendering.Universal
         {
             if (s_Rtas != null)
             {
-                Retire(null, null, s_Rtas);
+                Retire(null, null, s_Rtas, BuiltMeshesSnapshot());
                 s_Rtas = null;
             }
+            s_BuiltMeshes.Clear();
             s_HasInstances = false;
             s_BuiltVersions.Clear();
         }
@@ -389,6 +405,7 @@ namespace UnityEngine.Rendering.Universal
                     s_InstanceMaterial = new Material(shader) { hideFlags = HideFlags.HideAndDontSave, name = "PURR RT instance" };
             }
             var instanceTable = new List<uint>();
+            var previousMeshes = BuiltMeshesSnapshot(); // kept with the structure this build replaces (Retired.meshes)
             s_BuiltMeshes.Clear();
             s_WarmMeshes.RemoveWhere(m => m == null);
             var newMeshes = new HashSet<Mesh>();
@@ -444,7 +461,7 @@ namespace UnityEngine.Rendering.Universal
                 rtas.Build(); // outside the frame (tests, debug views): traced right away
                 s_ReadyAt = s_Renders;
             }
-            Retire(null, null, s_Rtas);
+            Retire(null, null, s_Rtas, previousMeshes);
             s_Rtas = rtas;
 
             Upload(ref s_Vertices, builder.m_Vertices, builder.m_VertexCount * 3, 12, "PURR RT vertices");

@@ -10,6 +10,24 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.33] - PURR 0.33 - 2026-10-18
+U28: the editor's lost D3D12 device switching scenes / entering Play Mode (quarry and Bistro: ~1 in 10 entries), found
+with NVIDIA Nsight Aftermath GPU crash dumps and the D3D12 debug layer. (1) PurrExposure's histogram kernel read
+groupshared memory out of range - `index < BINS && gs_Bins[index]` evaluates both operands, threads 128..255 of the
+16 x 16 group read past the 128 bins; with Aftermath's shader error reporting the GPU faulted on it at every editor
+start (the dump's shader matched by hashing every compiled DXBC of the shader cache with the Aftermath library: UNaniteUnity
+tools/aftermath_find_shader.py). (2) PurrRtScene: an acceleration structure a rebuild retired kept no reference to its
+meshes, so Resources.UnloadUnusedAssets (entering Play Mode right after a scene opened) destroyed them - and their
+bottom-level structures - under it and the frames in flight; D3D12 debug layer: "Resources in state
+D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE cannot be transitioned", the command list failed to close, the
+device was lost. Retired structures now keep their meshes until they are released (50 Bistro <-> quarry Play Mode entries
+without a loss, tools/hang_repro.py). (3) Other reads past a buffer behind a non-short-circuit && / ?: (an agent audit):
+PurrGIProbes (the cascade array one past its end), VGeo's HZB downsample and shadow receiver pyramid (edge threads past
+the level / the buffer), the receivers' level-2 splat, the software raster's tile merge and list padding. Left: the debug
+layer still reports "BuildRaytracingAccelerationStructure: ScratchAccelerationStructureData ... no Placed Resources"
+inside Unity's own acceleration structure builds on every quarry load (not fatal so far; neither the build path, the
+build flags nor persistent structures change it).
+
 ### [17.4.32] - PURR 0.32 - 2026-10-17
 U27: the sun shadow pass by Nsight GPU Trace (UNaniteUnity tools/ngfx_trace.py + ngfx_report.py: per pass the warp
 stall reasons of the real-time shader profiler; the GPU counters must be open to all users). PURR Sun Shadows is

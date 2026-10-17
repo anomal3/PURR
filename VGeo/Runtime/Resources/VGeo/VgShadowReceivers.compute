@@ -205,7 +205,10 @@ void Splat(uint3 id : SV_DispatchThreadID)
     {
         // visible volume, telescoped: [parent min, own min] (level 0: [parent min, own max])
         uint2 parent = node >> 2;
-        start = level == 2 ? nearZ : VG_TileDepth[NodeBase(level + 1) + parent.y * NodeGrid(level + 1).x + parent.x].x;
+        // (if, not ?:: HLSL evaluates both sides - level 2 read its parent past the node array)
+        start = nearZ;
+        if (level != 2)
+            start = VG_TileDepth[NodeBase(level + 1) + parent.y * NodeGrid(level + 1).x + parent.x].x;
         end = level == 0 ? td.y : td.x;
     }
     else
@@ -339,7 +342,11 @@ void Pyramid(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     uint srcSize = max(_RcvMask.x >> srcLevel, 1u);
     uint splitBase = gid.z * _RcvMask.w; // dispatch z = split (never beyond the batch)
     uint2 p = gid.xy * TILE + gtid.xy;
-    gs_Pyr[gtid.y * TILE + gtid.x] = (p.x < srcSize && p.y < srcSize) ? VG_HzbOut[splitBase + LevelOffset(srcLevel) + p.y * srcSize + p.x] : -3e38;
+    // (if, not ?:: HLSL evaluates both sides - the tile's edge threads read past the level, the last split past the buffer)
+    float v = -3e38;
+    if (p.x < srcSize && p.y < srcSize)
+        v = VG_HzbOut[splitBase + LevelOffset(srcLevel) + p.y * srcSize + p.x];
+    gs_Pyr[gtid.y * TILE + gtid.x] = v;
     GroupMemoryBarrierWithGroupSync();
 
     [unroll]

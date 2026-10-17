@@ -106,6 +106,10 @@ void Downsample(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     uint level = _HzbLevel.x;
     uint2 size = LevelSize(level);
     uint2 t = gid.xy * TILE + gtid.xy;
-    gs_Hzb[gtid.y * TILE + gtid.x] = (t.x < size.x && t.y < size.y) ? VG_HzbOut[LevelOffset(level) + t.y * size.x + t.x] : _HzbParams.x;
+    // (if, not ?:: HLSL evaluates both sides - the tile's edge threads read past the level, the last levels past the buffer)
+    float v = _HzbParams.x;
+    if (t.x < size.x && t.y < size.y)
+        v = VG_HzbOut[LevelOffset(level) + t.y * size.x + t.x];
+    gs_Hzb[gtid.y * TILE + gtid.x] = v;
     ReduceGroup(level, t, gtid.xy);
 }

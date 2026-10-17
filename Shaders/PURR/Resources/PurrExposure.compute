@@ -49,8 +49,14 @@ void KHistogram(uint2 id : SV_DispatchThreadID, uint index : SV_GroupIndex)
     }
     GroupMemoryBarrierWithGroupSync();
 
-    if (index < BINS && gs_Bins[index] > 0)
-        InterlockedAdd(_PurrExposureHistogram[index], gs_Bins[index]);
+    // (nested, not &&: HLSL evaluates both operands - threads 128..255 of the 16 x 16 group read gs_Bins out of range; with
+    // Aftermath's shader error reporting the GPU faulted on it at every editor start, 2026-10-18)
+    if (index < BINS)
+    {
+        uint count = gs_Bins[index];
+        if (count > 0)
+            InterlockedAdd(_PurrExposureHistogram[index], count);
+    }
 }
 
 [numthreads(BINS, 1, 1)]

@@ -146,7 +146,10 @@ void ResetMoved(uint3 id : SV_DispatchThreadID)
     // the seed counts as one update of the running mean; its distance says "visible" (mean 1e4) and is marked new for the
     // first distance update (y < 0)
     bool seeded = false;
-    if (c + 1 < PURR_GI_MAX_CASCADES && _PurrGICascade[c + 1].w > _PurrGICascade[c].w)
+    // (the index clamped, not `c + 1 < MAX && _PurrGICascade[c + 1]...`: HLSL evaluates both operands - the last cascade
+    // read one element past the array)
+    bool coarser = c + 1 < PURR_GI_MAX_CASCADES && _PurrGICascade[min(c + 1, PURR_GI_MAX_CASCADES - 1)].w > _PurrGICascade[c].w;
+    if (coarser)
     {
         int3 g2 = (int3)round((float3)now * (_PurrGICascade[c].w / _PurrGICascade[c + 1].w));
         int s2 = PurrGIStorage(c + 1, g2);
