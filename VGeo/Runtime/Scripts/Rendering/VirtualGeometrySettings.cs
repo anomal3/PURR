@@ -209,7 +209,7 @@ namespace VGeo
         [Range(0f, 8f)] public float sunClipmapNormalOffset = 1f;
         [Tooltip("Filter radius of the lookup in texels where the penumbra is narrower (its disk is 0.6 of it: about the spread of a tent this wide).")]
         [Range(0.5f, 1.5f)] public float sunClipmapFilterRadius = 1.5f;
-        [Tooltip("Taps of the lookup's disk filter (bilinear each, turned per pixel and frame for the TAA). More: smoother penumbrae, slower deferred lighting.")]
+        [Tooltip("Most taps of the lookup's disk filter (bilinear each, turned per pixel and frame for the TAA): wide penumbrae take all of them, narrow disks fewer (4 at a texel's radius). More: smoother wide penumbrae, slower sun shadows.")]
         [Range(4, 32)] public int sunClipmapFilterTaps = 12;
         [Tooltip("Part of each level's distance range (in levels) over which the lookup fades into the next coarser level: a surface the camera approaches changes level without a step in the shadow's sharpness (0.35: +0.4 ms of deferred lighting on a Bistro street view at 1080p). 0: hard switch.")]
         [Range(0f, 1f)] public float sunClipmapLevelBlend = 0f;

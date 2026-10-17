@@ -208,8 +208,12 @@ float VgSunBilinear(VgSunEntry e, VgSunPageRef pr, float2 g, float dr)
 // shader: unrolled, FXC timed out on HDRP's deferred lighting kernels)
 float VgSunDisk(VgSunEntry e, float2 g, float dr, float radius, float noise)
 {
-    int taps = _VGeoSunFilter.x > 0.5 ? (int)_VGeoSunFilter.x : 12;
-    float invTaps = _VGeoSunFilter.x > 0.5 ? _VGeoSunFilter.y : 1.0 / 12.0;
+    // taps by the disk's size (PURR 0.32): a narrow disk - the plain filter, sharp contact shadows - is covered by few
+    // taps (4 at a texel's radius), the full count from 3 texels on (wide penumbrae). Each tap is ~0.02-0.04 ms of the
+    // sun shadow pass at 1080p (RTX 3060); Bistro 1.07 -> 1.00 ms
+    int maxTaps = _VGeoSunFilter.x > 0.5 ? (int)_VGeoSunFilter.x : 12;
+    int taps = clamp((int)ceil(radius * (float)maxTaps / 3.0), min(4, maxTaps), maxTaps);
+    float invTaps = 1.0 / (float)taps;
     float2 dir;
     sincos(noise * 6.2831853, dir.y, dir.x);
     const float2 golden = float2(-0.7373688, 0.6754903); // cos, sin of 2.39996
@@ -366,10 +370,13 @@ bool VgSunShadowImpl(float3 positionAbs, float3 normalWS, bool filtered, float n
     {
         float w = i == 0 ? 1.0 - a : a;
         float v;
-        if (w > 0.0 && VgSunLookupFrom(level + i, positionAbs, normalWS, filtered, noise, v))
+        if (w > 0.0) // (nested, not &&: HLSL evaluates every operand)
         {
-            sum += w * v;
-            weight += w;
+            if (VgSunLookupFrom(level + i, positionAbs, normalWS, filtered, noise, v))
+            {
+                sum += w * v;
+                weight += w;
+            }
         }
     }
     if (weight <= 0.0)

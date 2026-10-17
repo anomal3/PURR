@@ -153,34 +153,45 @@ Shader "Hidden/PURR/SunShadows"
                 return 1.0;
             float3 P = PurrPositionWS(uv, depth);
 
-            // URP's cascades
-            half visibility = MainLightRealtimeShadow(TransformWorldToShadowCoord(P));
-
-        #ifdef PURR_SUN_PROVIDER
-            float3 N = PurrDepthNormal(pixel, uv, duv, depth, P);
-            float3 L = _MainLightPosition.xyz;
-            N *= FastSign(dot(N, L)); // HDRP: the bias side of back faces is the light's
-            float providerVisibility;
-            float noise = InterleavedGradientNoise(input.positionCS.xy, (int)_PurrSunShadowParams.x);
-            if (_PurrSunShadowParams.y > 1.5)
-                N = 0.0; // debugging (debugMode 2): no normal offset
-            bool providerHit = PurrSunProviderShadow(P, N, noise, providerVisibility);
-            if (providerHit)
+            // only what the result needs (Nsight: this pass is register-bound, every lookup it skips is time): ray-traced
+            // shadows that replace the shadow maps skip them all, the provider's shadow where it replaces skips URP's cascades
+            bool debugProvider = _PurrSunShadowParams.y > 0.5 && _PurrSunShadowParams.y < 1.5;
+            bool rtReplaces = _PurrRtShadowMode > 0.5 && _PurrRtShadowMode < 1.5 && !debugProvider;
+            half visibility = 1.0;
+            if (!rtReplaces)
             {
-                providerVisibility = LerpWhiteTo(providerVisibility, GetMainLightShadowParams().x); // the light's shadow strength
-                visibility = PurrSunProviderReplaces() ? providerVisibility : min(visibility, providerVisibility);
-            }
-            if (_PurrSunShadowParams.y > 0.5 && _PurrSunShadowParams.y < 1.5) // debugging (PurrSunShadow.debugMode 1): 0.5 = no provider page, else its visibility x 0.4
-                return providerHit ? providerVisibility * 0.4 : 0.5;
+                bool cascades = true;
+                bool providerHit = false;
+                float providerVisibility = 1.0;
+        #ifdef PURR_SUN_PROVIDER
+                float3 N = PurrDepthNormal(pixel, uv, duv, depth, P);
+                float3 L = _MainLightPosition.xyz;
+                N *= FastSign(dot(N, L)); // HDRP: the bias side of back faces is the light's
+                float noise = InterleavedGradientNoise(input.positionCS.xy, (int)_PurrSunShadowParams.x);
+                if (_PurrSunShadowParams.y > 1.5)
+                    N = 0.0; // debugging (debugMode 2): no normal offset
+                providerHit = PurrSunProviderShadow(P, N, noise, providerVisibility);
+                if (providerHit)
+                {
+                    providerVisibility = LerpWhiteTo(providerVisibility, GetMainLightShadowParams().x); // the light's shadow strength
+                    cascades = !PurrSunProviderReplaces();
+                }
+                if (debugProvider) // debugging (PurrSunShadow.debugMode 1): 0.5 = no provider page, else its visibility x 0.4
+                    return providerHit ? providerVisibility * 0.4 : 0.5;
         #endif
-
-            // the fade at the shadow distance here (URP's lighting does it for the cascades; the screen-space path reads this as
-            // it is), then the ray-traced shadow (any distance), contact shadows and the clouds' shadow, which reach farther
-            visibility = lerp(visibility, 1.0, GetMainLightShadowFade(P));
+                // URP's cascades
+                visibility = providerHit ? providerVisibility : 1.0;
+                if (cascades)
+                    visibility = min(visibility, MainLightRealtimeShadow(TransformWorldToShadowCoord(P)));
+                // the fade at the shadow distance here (URP's lighting does it for the cascades; the screen-space path reads
+                // this as it is)
+                visibility = lerp(visibility, 1.0, GetMainLightShadowFade(P));
+            }
+            // the ray-traced shadow (any distance), contact shadows and the clouds' shadow, which reach farther
             if (_PurrRtShadowMode > 0.5)
             {
                 half rt = LOAD_TEXTURE2D(_PurrRtShadowTexture, pixel).x;
-                visibility = _PurrRtShadowMode < 1.5 ? rt : min(visibility, rt);
+                visibility = rtReplaces ? rt : min(visibility, rt);
             }
         #ifdef PURR_CONTACT_SHADOWS
             visibility = min(visibility, PurrContactShadow(P, LinearEyeDepth(depth, _ZBufferParams), input.positionCS.xy));

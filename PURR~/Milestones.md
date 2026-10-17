@@ -684,3 +684,4 @@ loop, PurrGIUpdate PurrGIOrder ?:, HDRP-only VgTerrainLitData. Note: the GPU ran
 * 2026-10-17: U24 - penumbra-aware RT shadow filter; DoF contour shimmer analysed (17.4.29).
 * 2026-10-17: U25 - PURR GI cheaper in the opaque pass: resolve fallback, Probe Reflections switch (17.4.30).
 * 2026-10-17: U26 - non-short-circuit && / || / ?: with expensive operands fixed in PURR + VGeo; opaque pass -2 ms (17.4.31).
+* 2026-10-17: U27 - Nsight GPU Trace tooling; sun shadow pass: adaptive disk taps, cascades only where needed (17.4.32).

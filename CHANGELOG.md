@@ -10,6 +10,16 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.32] - PURR 0.32 - 2026-10-17
+U27: the sun shadow pass by Nsight GPU Trace (UNaniteUnity tools/ngfx_trace.py + ngfx_report.py: per pass the warp
+stall reasons of the real-time shader profiler; the GPU counters must be open to all users). PURR Sun Shadows is
+register- and ALU-bound in the VGeo clipmap lookup; its disk filter now takes taps by its size (4 for a narrow disk, the
+setting's count - now the most - from 3 texels' radius on): Bistro pass 1.07 -> 1.00 ms, same images (stills at 4 vs 12
+taps differ only by TAA noise). The pass computes URP's cascades only where the provider's shadow does not replace
+them and neither where ray-traced shadows replace the shadow maps. VgSunShadowImpl's level blend: one more
+non-short-circuit && (the lookup ran with weight 0). Parts measured (tools/sun_cost_qab.py, quarry): 12 -> 4 taps
+-0.16 ms, soft shadows off +0.06 (they skip the disk where fully lit / umbra), level blend off -0.03.
+
 ### [17.4.31] - PURR 0.31 - 2026-10-17
 U26: HLSL's `&&`, `||` and `?:` evaluate every operand (FXC, HLSL 2018) - expensive calls behind a condition ran
 regardless. PurrGIApply's `screenReflectionValid || PurrGIIrradiance(...)` looked the probes up for every opaque pixel and
