@@ -60,6 +60,7 @@ namespace UnityEngine.Rendering.Universal
             public static readonly int Final = Shader.PropertyToID("_PurrRtsFinal");
             public static readonly int Size = Shader.PropertyToID("_PurrRtsSize");
             public static readonly int Full = Shader.PropertyToID("_PurrRtsFull");
+            public static readonly int Blur = Shader.PropertyToID("_PurrRtsBlur");
             public static readonly int Proj = Shader.PropertyToID("_PurrRtsProj");
             public static readonly int Z = Shader.PropertyToID("_PurrRtsZ");
             public static readonly int Camera = Shader.PropertyToID("_PurrRtsCamera");
@@ -137,8 +138,8 @@ namespace UnityEngine.Rendering.Universal
             if (h.a == null || h.width != width || h.height != height)
             {
                 h.Release();
-                h.a = RTHandles.Alloc(width, height, colorFormat: GraphicsFormat.R16G16_SFloat, enableRandomWrite: true, filterMode: FilterMode.Bilinear, name: "PURR RTAO History A " + camera.name);
-                h.b = RTHandles.Alloc(width, height, colorFormat: GraphicsFormat.R16G16_SFloat, enableRandomWrite: true, filterMode: FilterMode.Bilinear, name: "PURR RTAO History B " + camera.name);
+                h.a = RTHandles.Alloc(width, height, colorFormat: GraphicsFormat.R16G16B16A16_SFloat, enableRandomWrite: true, filterMode: FilterMode.Bilinear, name: "PURR RTAO History A " + camera.name);
+                h.b = RTHandles.Alloc(width, height, colorFormat: GraphicsFormat.R16G16B16A16_SFloat, enableRandomWrite: true, filterMode: FilterMode.Bilinear, name: "PURR RTAO History B " + camera.name);
                 h.width = width;
                 h.height = height;
                 h.valid = false;
@@ -217,12 +218,12 @@ namespace UnityEngine.Rendering.Universal
                 data.historyPrev = renderGraph.ImportTexture(history.aIsCurrent ? history.a : history.b);
                 data.historyCurr = renderGraph.ImportTexture(history.aIsCurrent ? history.b : history.a);
                 history.aIsCurrent = !history.aIsCurrent;
-                var desc = new TextureDesc(tw, th) { format = GraphicsFormat.R16G16_SFloat, enableRandomWrite = true, name = "PURR RTAO Temp" };
+                var desc = new TextureDesc(tw, th) { format = GraphicsFormat.R16G16B16A16_SFloat, enableRandomWrite = true, name = "PURR RTAO Temp" };
                 data.temp = builder.CreateTransientTexture(desc);
                 desc.name = "PURR RTAO Temp 2";
                 data.temp2 = builder.CreateTransientTexture(desc);
                 if (half)
-                    data.full = builder.CreateTransientTexture(new TextureDesc(w, h) { format = GraphicsFormat.R16G16_SFloat, enableRandomWrite = true, name = "PURR RTAO Full" });
+                    data.full = builder.CreateTransientTexture(new TextureDesc(w, h) { format = GraphicsFormat.R16G16B16A16_SFloat, enableRandomWrite = true, name = "PURR RTAO Full" });
                 var finalFormat = SystemInfo.IsFormatSupported(GraphicsFormat.R8_UNorm, GraphicsFormatUsage.LoadStore) ? GraphicsFormat.R8_UNorm : GraphicsFormat.R16_SFloat;
                 data.final = renderGraph.CreateTexture(new TextureDesc(w, h) { format = finalFormat, enableRandomWrite = true, filterMode = FilterMode.Bilinear, name = "_ScreenSpaceOcclusionTexture" });
                 builder.UseTexture(depth, AccessFlags.Read);
@@ -240,6 +241,7 @@ namespace UnityEngine.Rendering.Universal
                     var cs = d.cs;
                     cmd.SetComputeVectorParam(cs, Ids.Size, d.size);
                     cmd.SetComputeVectorParam(cs, Ids.Full, d.fullSize);
+                    cmd.SetComputeVectorParam(cs, Ids.Blur, Vector4.zero); // the shadows' penumbra-aware blur off (the same shader)
                     cmd.SetComputeVectorParam(cs, Ids.Proj, d.proj);
                     cmd.SetComputeVectorParam(cs, Ids.Z, d.z);
                     cmd.SetComputeVectorParam(cs, Ids.Camera, d.camera);

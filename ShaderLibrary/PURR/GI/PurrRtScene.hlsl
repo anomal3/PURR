@@ -133,8 +133,9 @@ bool PurrRtTraceClosest(float3 origin, float3 direction, float tMin, float tMax,
 // (PurrRtScene.GeometryFlags.Proxy, VGeo's coarse cuts) are skipped - a ray that starts under the proxy of the surface it
 // leaves (VGeo's terrain over the dunes' hollows) passes through it; the occluders it meets after are hit from the front.
 // (Hardware back-face culling on the proxies instead hung the GPU in the Bistro.)
-bool PurrRtOccluded(float3 origin, float3 direction, float tMin, float tMax)
+bool PurrRtOccluded(float3 origin, float3 direction, float tMin, float tMax, out float hitT)
 {
+    hitT = 0.0;
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = direction;
@@ -154,7 +155,16 @@ bool PurrRtOccluded(float3 origin, float3 direction, float tMin, float tMax)
         if (PurrRtAlphaPass(q.CandidateInstanceID(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
             q.CommitNonOpaqueTriangleHit();
     }
-    return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+        return false;
+    hitT = q.CommittedRayT(); // the first hit found (not necessarily the closest)
+    return true;
+}
+
+bool PurrRtOccluded(float3 origin, float3 direction, float tMin, float tMax)
+{
+    float hitT;
+    return PurrRtOccluded(origin, direction, tMin, tMax, hitT);
 }
 
 #endif

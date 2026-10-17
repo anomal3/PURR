@@ -76,6 +76,7 @@ namespace UnityEngine.Rendering.Universal
             public static readonly int Output = Shader.PropertyToID("_PurrRtsOutput");
             public static readonly int Size = Shader.PropertyToID("_PurrRtsSize");
             public static readonly int Full = Shader.PropertyToID("_PurrRtsFull");
+            public static readonly int Blur = Shader.PropertyToID("_PurrRtsBlur");
             public static readonly int Proj = Shader.PropertyToID("_PurrRtsProj");
             public static readonly int Z = Shader.PropertyToID("_PurrRtsZ");
             public static readonly int Camera = Shader.PropertyToID("_PurrRtsCamera");
@@ -153,7 +154,7 @@ namespace UnityEngine.Rendering.Universal
         }
 
         static RTHandle Alloc(int w, int h, string name) =>
-            RTHandles.Alloc(w, h, colorFormat: GraphicsFormat.R16G16_SFloat, enableRandomWrite: true, filterMode: FilterMode.Bilinear,
+            RTHandles.Alloc(w, h, colorFormat: GraphicsFormat.R16G16B16A16_SFloat, enableRandomWrite: true, filterMode: FilterMode.Bilinear,
                 wrapMode: TextureWrapMode.Clamp, name: name);
 
         // width x height: the camera's; traceWidth x traceHeight: the traced grid's (half resolution: half of it)
@@ -280,6 +281,7 @@ namespace UnityEngine.Rendering.Universal
                     var cs = d.cs;
                     cmd.SetComputeVectorParam(cs, Ids.Size, d.size);
                     cmd.SetComputeVectorParam(cs, Ids.Full, d.fullSize);
+                    cmd.SetComputeVectorParam(cs, Ids.Blur, new Vector4(1f, 0f, 0f, 0f)); // penumbra-aware
                     cmd.SetComputeVectorParam(cs, Ids.Proj, d.proj);
                     cmd.SetComputeVectorParam(cs, Ids.Z, d.z);
                     cmd.SetComputeVectorParam(cs, Ids.Camera, d.camera);

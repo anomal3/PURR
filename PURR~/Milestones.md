@@ -553,6 +553,24 @@ set at runtime did not enqueue the resolve in either scene, and with the screen 
 Also: 17.4.26's enableTriangleCulling on VGeo's proxies hung the GPU entering Play Mode in the Bistro (fence timeout,
 device removed) - PurrRtOccluded skips their back faces in the shader instead (RAY_FLAG_FORCE_NON_OPAQUE). 17.4.28.
 
+## U24 - penumbra-aware RT shadow filter; the depth of field's contour shimmer (2026-10-17, the user's review of the 0.27 video)
+
+The user: RT shadows "terrible, too blurry", contours of the defocused background shimmer, 30 fps too slow.
+Shadows: Trace keeps the mean occluder distance (z of the RGBA16 textures; Temporal accumulates it), Blur (_PurrRtsBlur.x
+= 1 for the shadows) weights its 7 taps by a gaussian of sigma = max(0.25, 0.5 x penumbra in grid cells), the penumbra
+= occluder distance x 2 tan(sun angular radius) / (2 depth tan(fov/2) / height x cell size). Stills (barrels, camp shot):
+contact shadows visibly sharper, the rocks' far shadows still soft. Note: on the stool shot the shadow lies behind the
+focus plane (85 mm f/1.8): the depth of field blurs it too.
+Contour shimmer (UNaniteUnity tools/flick_frames.py: mean |second time difference| per pixel, top 1 %): the same with
+and without RT shadows / RTAO (0.25 vs 0.27 video: 2.37 / 2.59) - it is PURR Cinematic depth of field after PURR TAA:
+the depth stays TAA-jittered, a 1-pixel band at in-focus silhouettes flips between sharp and blurred. Tried a CoC history
+in Combine (reprojected, clamped to the 3x3 CoC range): worse (2.43 -> 3.18: the blended CoC made a moving half-blurred
+band) - reverted. TAA after the depth of field (PurrRenderFeatures.taaBeforeDepthOfFieldEnabled = false): quarry stool
+2.43 -> 2.14, Bistro Vespa 4.77 -> 4.99 (the bokeh of the street's highlights) - a trade-off, the default stays.
+Pitfalls: a test's "no DoF" variant left the quarry profile's depth of field Off in memory (every later capture had no
+DoF; tools/dof_restore.cs); qab.py variants that change PurrRenderFeatures.Current outlive the run (giHalfResolution was
+left on). 17.4.29.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -632,3 +650,4 @@ device removed) - PurrRtOccluded skips their back faces in the shader instead (R
 * 2026-10-16: U21 - shadow rays through VGeo's proxies (17.4.26).
 * 2026-10-16: U22 - half resolution RT shadows and RTAO (17.4.27).
 * 2026-10-17: U23 - PURR GI Screen Probes; RT proxy culling hang fixed (17.4.28).
+* 2026-10-17: U24 - penumbra-aware RT shadow filter; DoF contour shimmer analysed (17.4.29).

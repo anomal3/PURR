@@ -10,6 +10,13 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.29] - PURR 0.29 - 2026-10-17
+U24: PURR Ray-Traced Shadows' filter follows the penumbra (HDRP's denoiser idea; the user: "the RT shadows look too
+blurry"): the trace keeps the mean occluder distance, the bilateral blur's gaussian is half the penumbra's width on screen
+(occluder distance x 2 tan(the sun's angular radius) over a grid cell's size at the pixel's depth) - contact shadows stay
+sharp, shadows far from their occluder soft. Before, every shadow got the same 7-tap blur (at half resolution up to
++-6 pixels). PurrRtOccluded returns the hit distance (an overload); the RT shadow / RTAO textures are RGBA16.
+
 ### [17.4.28] - PURR 0.28 - 2026-10-17
 U23: PURR GI Screen Probes (PURR Global Illumination's Screen Probes, off by default; the HDRP fork's Lumen-style final
 gather): a probe per 16 x 16 pixel tile of the main camera traces 32 rays over its surface's hemisphere each frame (lit as
