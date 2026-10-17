@@ -10,6 +10,17 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.34] - PURR 0.34 - 2026-10-18
+U29: lamp shadows in PURR Volumetric Fog. The point and spot lights in the fog (17.4.23: no shadows, they lit the fog
+through walls) now sample URP's additional light shadow atlas: the froxel's position through the light's slice
+(_AdditionalLightsWorldToShadow; point lights: the cube face towards it), hard compare, the light's shadow strength and
+URP's fade at the shadow distance - only where the light reaches. The light's additional light index comes from URP's
+own mapping (AdditionalLightsShadowCasterPass.GetShadowLightIndexFromLightIndex, now reachable from the renderer). New
+PURR Fog parameter Volumetric Local Light Shadows (default on). Lamp demo (UNaniteUnity AgentScripts/FogTest.cs, lamps +
+lampShadows, Assets/UNaniteTest/PURR/Fog/FogLampsDemo.unity): a block in front of a lamp casts a dark cone through the
+fog, a bar a stripe through the spot's cone; shadows only take light away. Cost at 1920 x 1080 (RTX 3060), 4 shadowed
+lights: fog pass 0.33 -> 0.43 ms (tools/fog_lampshadow_qab.py).
+
 ### [17.4.33] - PURR 0.33 - 2026-10-18
 U28: the editor's lost D3D12 device switching scenes / entering Play Mode (quarry and Bistro: ~1 in 10 entries), found
 with NVIDIA Nsight Aftermath GPU crash dumps and the D3D12 debug layer. (1) PurrExposure's histogram kernel read

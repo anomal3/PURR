@@ -5,7 +5,8 @@
 //
 //   Column    per froxel: PURR Fog's height fog density at its (jittered) centre, lit by the main light (URP's shadow
 //             cascades, Henyey-Greenstein phase of the anisotropy), the point and spot lights near the camera (URP's
-//             attenuation, no shadows) and PURR Sky's ambient light; the in-scattered radiance
+//             attenuation, their shadows from URP's additional light shadow atlas) and PURR Sky's ambient light; the
+//             in-scattered radiance
 //             blended with the previous frame's at the reprojected centre (the jitter averages over the froxel); then
 //             integrated along the column as HDRP: in-scattered light (pre-exposed) and transmittance up to the slice's end,
 //             stopped at the depth buffer's geometry
@@ -39,6 +40,15 @@ float4 _CascadeShadowSplitSpheres0, _CascadeShadowSplitSpheres1, _CascadeShadowS
 float4 _CascadeShadowSplitSphereRadii;
 float4 _MainLightShadowParams;                // x: strength
 
+// URP's point / spot light shadows (the additional light shadow atlas and its globals, Shadows.hlsl's layout: desktop
+// MAX_VISIBLE_LIGHTS), hard compare as the main light's
+#include "Packages/com.unity.render-pipelines.universal-config/Runtime/ShaderConfig.cs.hlsl"
+#define PURR_VF_MAX_LIGHTS MAX_VISIBLE_LIGHT_COUNT_DESKTOP
+Texture2D _AdditionalLightsShadowmapTexture;
+float4 _AdditionalShadowParams[PURR_VF_MAX_LIGHTS];          // x: strength, z: 1 = point (6 slices), w: first slice (< 0: none)
+float4x4 _AdditionalLightsWorldToShadow[PURR_VF_MAX_LIGHTS]; // per slice
+float4 _AdditionalShadowFadeParams;                          // x, y: fade by the squared camera distance
+
 float4 _PurrVolFogSize;        // xyz: grid (columns x, y, slices), w: voxel size (pixels)
 float4 _PurrVolFogScreen;      // xy: full resolution, z: frame index, w: 1 = the history is valid
 float4 _PurrVolFogProj;        // x: 1 / P00, y: 1 / P11, z: near plane, w: 1 = the main light casts shadows here
@@ -54,8 +64,9 @@ float4 _PurrVolFogAlbedo;      // rgb: single-scattering albedo, w: history weig
 float4 _PurrVolFogSunDir;      // towards the sun
 float4 _PurrVolFogSunColor;    // pre-exposed illuminance (lux x exposure), times the volumetric dimmer
 float4 _PurrVolFogAmbient;     // x: ambient dimmer, y: sky mip, z: point / spot lights
-StructuredBuffer<float4> _PurrVolFogLights; // per point / spot light: (position), (pre-exposed intensity x dimmer), URP's
-                                            // attenuation (1 / range^2, -, spot scale, spot offset), (spot direction, 1 = spot)
+StructuredBuffer<float4> _PurrVolFogLights; // per point / spot light: (position, w: additional light index of its shadow, < 0:
+                                            // none), (pre-exposed intensity x dimmer), URP's attenuation (1 / range^2, -, spot
+                                            // scale, spot offset), (spot direction, 1 = spot)
 
 float LinearEyeDepthVf(float d)
 {
@@ -85,6 +96,27 @@ float MainLightShadow(float3 positionWS)
         return 1.0; // beyond the shadow distance
     float s = _MainLightShadowmapTexture.SampleCmpLevelZero(sampler_LinearClampCompare, coord.xy, coord.z);
     return lerp(1.0, s, _MainLightShadowParams.x);
+}
+
+// a point / spot light's shadow at positionWS (1 = lit): its additional light index (< 0: no shadow), l towards the light,
+// the squared distance to the camera (URP's fade towards the shadow distance)
+float LocalLightShadow(int index, float3 positionWS, float3 l, float cameraDistance2)
+{
+    if (index < 0)
+        return 1.0;
+    float4 params = _AdditionalShadowParams[index];
+    int slice = (int)params.w;
+    if (slice < 0)
+        return 1.0;
+    if (params.z > 0.5)
+        slice += (int)CubeMapFaceID(-l); // point light: the cube face towards the position
+    float4 coord = mul(_AdditionalLightsWorldToShadow[slice], float4(positionWS, 1.0));
+    coord.xyz /= coord.w;
+    if (coord.w <= 0.0 || coord.z <= 0.0 || coord.z >= 1.0)
+        return 1.0;
+    float s = _AdditionalLightsShadowmapTexture.SampleCmpLevelZero(sampler_LinearClampCompare, coord.xy, coord.z);
+    float fade = saturate(cameraDistance2 * _AdditionalShadowFadeParams.x + _AdditionalShadowFadeParams.y);
+    return lerp(1.0, lerp(1.0, s, params.x), 1.0 - fade);
 }
 
 float3 SkyRadiance(float3 dir)
@@ -163,6 +195,9 @@ void Column(uint3 id : SV_DispatchThreadID)
                 float a = saturate(dot(ls.xyz, l) * la.z + la.w);
                 atten *= a * a;
             }
+            // its shadow (lp.w: the additional light index; only where the light reaches)
+            if (atten > 0.0 && lp.w >= 0.0)
+                atten *= LocalLightShadow((int)lp.w, positionWS, l, t * t);
             radiance += lc.rgb * (atten * HenyeyGreensteinPhaseFunction(_PurrVolFogMedium.w, dot(dir, l)));
         }
 

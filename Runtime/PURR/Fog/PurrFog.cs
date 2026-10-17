@@ -74,8 +74,11 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("Volumetric fog: the main light's contribution (HDRP's per-light volumetric multiplier).")]
         public MinFloatParameter volumetricLightDimmer = new MinFloatParameter(1f, 0f);
 
-        [Tooltip("Volumetric fog: point and spot lights near the camera light the fog too (the 32 nearest that reach into the volumetric range; no shadows), times this (HDRP's per-light volumetric multiplier); 0: off.")]
+        [Tooltip("Volumetric fog: point and spot lights near the camera light the fog too (the 32 nearest that reach into the volumetric range), times this (HDRP's per-light volumetric multiplier); 0: off.")]
         public MinFloatParameter volumetricLocalLightsDimmer = new MinFloatParameter(1f, 0f);
+
+        [Tooltip("Volumetric fog: the point and spot lights' shadows in the fog (URP's additional light shadow atlas: lights with shadows on that got a slice) - shafts and shadow volumes of lamps. Off: lamps light the fog through walls.")]
+        public BoolParameter volumetricLocalLightShadows = new BoolParameter(true);
 
         [Tooltip("Volumetric fog: PURR Sky's ambient light in the fog.")]
         public MinFloatParameter volumetricAmbientDimmer = new MinFloatParameter(1f, 0f);

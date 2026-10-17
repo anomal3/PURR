@@ -139,6 +139,8 @@ namespace UnityEngine.Rendering.Universal
         MotionVectorRenderPass m_MotionVectorPass;
         MainLightShadowCasterPass m_MainLightShadowCasterPass;
         AdditionalLightsShadowCasterPass m_AdditionalLightsShadowCasterPass;
+        // PURR: the point / spot light shadows' index mapping for PURR Volumetric Fog (its lamps' shadows)
+        internal AdditionalLightsShadowCasterPass purrAdditionalLightsShadowCasterPass => m_AdditionalLightsShadowCasterPass;
         GBufferPass m_GBufferPass;
         DeferredPass m_DeferredPass;
         DrawObjectsPass m_RenderOpaqueForwardOnlyPass;

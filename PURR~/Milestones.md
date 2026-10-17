@@ -686,3 +686,4 @@ loop, PurrGIUpdate PurrGIOrder ?:, HDRP-only VgTerrainLitData. Note: the GPU ran
 * 2026-10-17: U26 - non-short-circuit && / || / ?: with expensive operands fixed in PURR + VGeo; opaque pass -2 ms (17.4.31).
 * 2026-10-17: U27 - Nsight GPU Trace tooling; sun shadow pass: adaptive disk taps, cascades only where needed (17.4.32).
 * 2026-10-18: U28 - lost D3D12 device on scene / Play Mode switches: exposure groupshared OOB, RT scene meshes kept with retired structures, buffer OOB reads (17.4.33).
+* 2026-10-18: U29 - lamp shadows in PURR Volumetric Fog (URP's additional light shadow atlas; +0.1 ms for 4 lights) (17.4.34).
