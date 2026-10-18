@@ -396,7 +396,8 @@ Texture2D<float4> _PurrDofResult;       // Combine's output
 Texture2D<float4> _PurrDofHistory;      // the previous frame's stabilized result
 Texture2D<float2> _PurrDofMotion;       // URP's motion vectors (current minus previous uv)
 RWTexture2D<float4> _PurrDofHistoryOut;
-float4 _PurrDofStabilize;               // x history weight, y 1 = the history is valid
+float4 _PurrDofStabilize;               // x history weight, y 1 = the history is valid, z clamp margin of still blurred areas,
+                                        // w history weight of still pixels
 
 [numthreads(8, 8, 1)]
 void Stabilize(uint3 id : SV_DispatchThreadID)
@@ -434,7 +435,13 @@ void Stabilize(uint3 id : SV_DispatchThreadID)
     if (w > 0.0)
     {
         float2 uv = ((float2)q + 0.5) / _PurrDofViewport.xy;
-        float2 prevUV = uv - _PurrDofMotion.Load(int3(clamp(q + offset, 0, last), 0)).xy;
+        float2 motion = _PurrDofMotion.Load(int3(clamp(q + offset, 0, last), 0)).xy;
+        float2 prevUV = uv - motion;
+        // where the pixel stands still (under 0.5 px per frame) the history weighs more and strays further from this
+        // frame's range: the residual shimmer of a still view drops (quarry stool, still camera: top 1 % 1.29 -> 0.95);
+        // moving, wider ranges smeared the blurred background's edges into ghosts
+        float still = saturate(1.0 - 2.0 * length(motion * _PurrDofViewport.xy));
+        w = lerp(w, max(w, _PurrDofStabilize.w * saturate(max(-cocMin, cocMax) - 0.5)), still);
         if (all(prevUV > 0.0) && all(prevUV < 1.0))
         {
             // the history clamped to this frame's 3x3 range (only here: in focus the colour loads are skipped)
@@ -447,8 +454,11 @@ void Stabilize(uint3 id : SV_DispatchThreadID)
                 lo = min(lo, c);
                 hi = max(hi, c);
             }
+            // strongly blurred areas: their 3x3 range is nearly flat and pinned the history to this frame (the bokeh of
+            // the background kept flickering) - the range widens by a fraction of the colour there, nothing sharp to smear
+            float3 margin = _PurrDofStabilize.z * still * saturate((max(-cocMin, cocMax) - 2.0) / 6.0) * hi;
             float3 history = _PurrDofHistory.SampleLevel(s_linear_clamp_sampler, prevUV, 0.0).rgb;
-            color = lerp(color, clamp(history, lo, hi), w);
+            color = lerp(color, clamp(history, lo - margin, hi + margin), w);
         }
     }
     _PurrDofOutput[q] = float4(color, current.a);

@@ -10,6 +10,17 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.40] - PURR 0.40 - 2026-10-18
+U35: the depth of field's stabilization stronger where the picture stands still. The 0.37 measure (quarry stool shot, a
+slow dolly) mixed real shimmer with the parallax motion of the blurred background; from a still camera the shimmer was
+6.45 (top 1 %) without stabilization, 1.29 with 0.37's, and what remained sat in the blurred table behind the stool and on
+its edge next to the seat: there the 3x3 range of a smooth blur pinned the history to the current frame. Now pixels moving
+under 0.5 px per frame take history weight 0.95 (PurrRenderFeatures.depthOfFieldStabilizationStill) and, where the blur
+exceeds 2 px (full from 8), a range widened by 15 % of the colour (depthOfFieldStabilizationMargin); moving pixels keep
+0.85 and the plain range - the strong setting everywhere smeared the blurred balusters into ghosts during the dolly. Still
+camera 1.29 -> 0.95 (the hottest column behind the seat 10.0 -> 4.8); dolly 1.47 -> 1.45, no ghosts. Without depth of
+field the same shot measures 4.84: the blur also hides the background's own TAA shimmer.
+
 ### [17.4.39] - PURR 0.39 - 2026-10-18
 U34: PURR TAA when a camera renders more than once in a frame. The "dark outlines on every edge and dark specks" seen in
 the Bistro's scripted stills were PURR TAA blending the history of the editor's last frame - another camera pose - into

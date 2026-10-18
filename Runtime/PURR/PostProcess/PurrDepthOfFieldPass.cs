@@ -272,7 +272,8 @@ namespace UnityEngine.Rendering.Universal
                 if (data.stabilizeOn)
                 {
                     var history = HistoryFor(camera, size);
-                    data.stabilize = new Vector4(stabilizeWeight,history.valid ? 1f : 0f, 0f, 0f);
+                    data.stabilize = new Vector4(stabilizeWeight, history.valid ? 1f : 0f, Mathf.Max(0f, PurrRenderFeatures.depthOfFieldStabilizationMargin),
+                        Mathf.Clamp(PurrRenderFeatures.depthOfFieldStabilizationStill, 0f, 0.98f));
                     data.historyPrev = renderGraph.ImportTexture(history.aIsCurrent ? history.a : history.b);
                     data.historyCurr = renderGraph.ImportTexture(history.aIsCurrent ? history.b : history.a);
                     history.aIsCurrent = !history.aIsCurrent;

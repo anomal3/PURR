@@ -200,6 +200,15 @@ namespace UnityEngine.Rendering.Universal
         /// </summary>
         public static float depthOfFieldStabilization = 0.85f;
 
+        /// <summary>
+        /// The depth of field's stabilization: how far (fraction of the colour) its history may stray from this frame's 3x3
+        /// range where the blur is large (2..8 px CoC ramps it in); 0: the plain range.
+        /// </summary>
+        public static float depthOfFieldStabilizationMargin = 0.15f;
+
+        /// <summary>The depth of field's stabilization: the history weight where the pixel stands still (under 0.5 px per frame).</summary>
+        public static float depthOfFieldStabilizationStill = 0.95f;
+
         /// <summary>PURR Fog where a volume enables it.</summary>
         public bool fog { get => m_Fog; set => this.SetValueAndNotify(ref m_Fog, value); }
 

@@ -707,3 +707,4 @@ loop, PurrGIUpdate PurrGIOrder ?:, HDRP-only VgTerrainLitData. Note: the GPU ran
 * 2026-10-18: U32 - depth of field contour shimmer: the result's own history after TAA (-40 % flicker, +0.17 ms) (17.4.37).
 * 2026-10-18: U33 - FrameGen (AMD FSR 3.1 frame generation) merged into PURR with URP inputs; quarry player x2.00 shown frames (17.4.38).
 * 2026-10-18: U34 - the Bistro stills' dark edge outlines = PURR TAA history of another pose in same-frame renders (tools); TAA resets on a moved re-render (17.4.39).
+* 2026-10-18: U35 - DoF stabilization stronger for still pixels (still camera shimmer 1.29 -> 0.95, no ghosts in motion) (17.4.40).
