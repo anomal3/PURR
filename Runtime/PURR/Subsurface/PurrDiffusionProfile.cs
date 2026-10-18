@@ -33,6 +33,20 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("When the albedo is applied: before and after the scattering (softer) or after it (sharp albedo detail).")]
         public TexturingMode texturingMode = TexturingMode.PreAndPostScatter;
 
+        /// <summary>How light passes through (HDRP's transmission modes).</summary>
+        public enum TransmissionMode
+        {
+            /// <summary>Geometrically thick objects: the transmitted light is not shadowed (HDRP measures the thickness in the shadow map; PURR uses the material's).</summary>
+            [InspectorName("Thick Object")]
+            Regular = 0,
+            /// <summary>Thin, double-sided geometry (leaves, paper): the light's shadow at the surface applies.</summary>
+            [InspectorName("Thin Object")]
+            ThinObject = 1,
+        }
+
+        [Tooltip("Transmission: thin double-sided geometry (leaves, paper; the light's shadow applies) or thick objects (ears, noses; no shadow on the transmitted light).")]
+        public TransmissionMode transmissionMode = TransmissionMode.ThinObject;
+
         [Tooltip("Size of a world unit in meters (the scattering distance is in mm).")]
         [Min(0.001f)]
         public float worldScale = 1f;

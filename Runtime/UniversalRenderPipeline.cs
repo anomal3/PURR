@@ -371,6 +371,16 @@ namespace UnityEngine.Rendering.Universal
             }
         }
 
+        /// <summary>PURR: renders a planar reflection probe's hidden mirrored camera (PurrPlanarReflections) as a camera of its own.</summary>
+        internal static void RenderPlanarCapture(ScriptableRenderContext context, Camera camera)
+        {
+            using (new CameraRenderingScope(context, camera))
+            {
+                UpdateVolumeFramework(camera, null);
+                RenderSingleCameraInternal(context, camera);
+            }
+        }
+
         readonly struct CameraRenderingScope : IDisposable
         {
             static readonly ProfilingSampler beginCameraRenderingSampler = new ProfilingSampler($"{nameof(RenderPipeline)}.{nameof(BeginCameraRendering)}");
@@ -487,6 +497,11 @@ namespace UnityEngine.Rendering.Universal
                     // camera can be a base or an overlay camera
                     var camera = cameras[i];
                     bool isLastBaseCamera = i == lastBaseCameraIndex;
+                    // PURR: the camera's planar reflection probe captured before it renders (HDRP's probe-before-viewer order)
+                    bool planar = camera.cameraType == CameraType.SceneView ||
+                                  (IsGameCamera(camera) && (!camera.TryGetComponent<UniversalAdditionalCameraData>(out var planarData) || planarData.renderType == CameraRenderType.Base));
+                    if (planar)
+                        PurrPlanarReflections.RenderFor(renderContext, camera);
                     if (IsGameCamera(camera))
                     {
                         // Only render the stack if camera is a base camera
@@ -506,6 +521,8 @@ namespace UnityEngine.Rendering.Universal
                             RenderSingleCameraInternal(renderContext, camera, isLastBaseCamera);
                         }
                     }
+                    if (planar)
+                        PurrPlanarReflections.EndFor(renderContext);
                 }
 
                 s_RenderGraph.EndFrame();

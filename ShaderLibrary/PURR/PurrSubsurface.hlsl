@@ -8,8 +8,9 @@
 
 float4 _PurrSssShapeParams[PURR_SSS_PROFILE_COUNT];   // RGB: S = 1 / D, A: d = RgbMax(D)
 float4 _PurrSssScaleParams[PURR_SSS_PROFILE_COUNT];   // X: meters per world unit, Y: filter radius (mm), ZW: thickness remap start, range
-float4 _PurrSssBorderAndHash[PURR_SSS_PROFILE_COUNT]; // RGB: border attenuation colour, A: the profile's hash (asfloat)
-float4 _PurrSssGlobals;                               // X: profile count, Y: post-scatter texturing bits (asfloat), Z: sample budget, W: 1 on
+float4 _PurrSssBorderAndHash[PURR_SSS_PROFILE_COUNT]; // RGB: transmission tint / 4, A: the profile's hash (asfloat)
+float4 _PurrSssGlobals;                               // X: profile count, Y: bits 0-15 post-scatter texturing, 16-31 thick
+                                                      // transmission (asfloat), Z: sample budget, W: 1 (3: debug)
 
 // the profile's index from the material's hash; 0 (neutral) when the volume does not list it
 uint PurrSssProfileIndex(float hash)
@@ -54,6 +55,29 @@ float3 PurrSssTag(float3 irradiance)
 bool PurrSssTest(float3 irradiance)
 {
     return irradiance.b > 0.0;
+}
+
+// ---- transmission (HDRP's FillMaterialTransmission) ----
+
+// the pixel's transmittance for the lights from behind (Lighting.hlsl PurrTransmission)
+static float3 purrTransmittance = float3(0.0, 0.0, 0.0);
+static bool purrTransmissionThick = false;
+
+// HDRP's ComputeTransmittanceDisney: the fraction of light through thickness t (mm); volumeAlbedo premultiplied by 1/4
+float3 PurrComputeTransmittanceDisney(float3 S, float3 volumeAlbedo, float thickness)
+{
+    float3 exp_13 = exp2(((LOG2_E * (-1.0 / 3.0)) * thickness) * S); // Exp[-S * t / 3]
+    return volumeAlbedo * (exp_13 * (exp_13 * exp_13 + 3));
+}
+
+// sets purrTransmittance from the material's profile (hash) and thickness 0..1 (remapped by the profile to mm)
+void PurrSetupTransmission(float hash, float thickness)
+{
+    uint profileIndex = PurrSssProfileIndex(hash);
+    float2 remap = _PurrSssScaleParams[profileIndex].zw;
+    purrTransmittance = PurrComputeTransmittanceDisney(_PurrSssShapeParams[profileIndex].rgb, _PurrSssBorderAndHash[profileIndex].rgb,
+                                                       remap.x + remap.y * thickness);
+    purrTransmissionThick = ((asuint(_PurrSssGlobals.y) >> (16u + profileIndex)) & 1u) != 0;
 }
 
 // ---- HDRP's DiffusionProfile.hlsl ----

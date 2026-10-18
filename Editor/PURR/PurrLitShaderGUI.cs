@@ -21,8 +21,8 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
         static readonly string[] k_SurfaceTypes = { "Opaque", "Transparent" };
         static readonly string[] k_BlendModes = { "Alpha", "Additive", "Premultiply" };
         static readonly int[] k_BlendModeValues = { 0, 1, 4 }; // HDRP's BlendMode values
-        static readonly string[] k_MaterialTypes = { "Standard", "Subsurface Scattering" };
-        static readonly int[] k_MaterialTypeValues = { 1, 0 }; // HDRP's _MaterialID values
+        static readonly string[] k_MaterialTypes = { "Standard", "Subsurface Scattering", "Translucent" };
+        static readonly int[] k_MaterialTypeValues = { 1, 0, 5 }; // HDRP's _MaterialID values
 
         static bool s_SurfaceOptions = true, s_SurfaceInputs = true, s_DetailInputs = true, s_EmissionInputs = true, s_Advanced;
 
@@ -94,10 +94,29 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                 editor.TexturePropertySingleLine(new GUIContent("Normal Map", "Tangent space normal map"), normal, normal.textureValue != null ? P("_NormalScale") : null);
                 editor.TextureScaleOffsetProperty(P("_BaseColorMap"));
                 var materialId = P("_MaterialID");
-                if (materialId != null && Mathf.RoundToInt(materialId.floatValue) == 0 && P("_SurfaceType").floatValue < 0.5f)
+                int id = materialId != null ? Mathf.RoundToInt(materialId.floatValue) : 1;
+                if ((id == 0 || id == 5) && P("_SurfaceType").floatValue < 0.5f)
                 {
                     DiffusionProfileField(materials, P("_DiffusionProfileAsset"), P("_DiffusionProfileHash"));
-                    editor.TexturePropertySingleLine(new GUIContent("Subsurface Mask", "How much the diffuse lighting scatters (0: none) - the value x the map's red channel; scales the profile's radius"), P("_SubsurfaceMaskMap"), P("_SubsurfaceMask"));
+                    if (id == 0)
+                    {
+                        editor.TexturePropertySingleLine(new GUIContent("Subsurface Mask", "How much the diffuse lighting scatters (0: none) - the value x the map's red channel; scales the profile's radius"), P("_SubsurfaceMaskMap"), P("_SubsurfaceMask"));
+                        editor.ShaderProperty(P("_TransmissionEnable"), new GUIContent("Transmission", "Light from behind passes through (thin parts: ears, fingers, leaves) by the profile's thickness range and tint"));
+                    }
+                    if (id == 5 || P("_TransmissionEnable").floatValue > 0.5f)
+                    {
+                        var thicknessMap = P("_ThicknessMap");
+                        editor.TexturePropertySingleLine(new GUIContent("Thickness Map", "Thickness 0..1 (red; the profile's Thickness Remap maps it to mm) - without a map the value"), thicknessMap, thicknessMap.textureValue == null ? P("_Thickness") : null);
+                        if (thicknessMap.textureValue != null)
+                        {
+                            var remap = P("_ThicknessRemap");
+                            var v = remap.vectorValue;
+                            EditorGUI.BeginChangeCheck();
+                            EditorGUILayout.MinMaxSlider("Thickness Remapping", ref v.x, ref v.y, 0f, 1f);
+                            if (EditorGUI.EndChangeCheck())
+                                remap.vectorValue = v;
+                        }
+                    }
                 }
                 --EditorGUI.indentLevel;
             }
@@ -233,6 +252,12 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
             CoreUtils.SetKeyword(m, "_DETAIL_MAP", T("_DetailMap") != null);
             CoreUtils.SetKeyword(m, "_EMISSIVE_COLOR_MAP", T("_EmissiveColorMap") != null);
             CoreUtils.SetKeyword(m, "_SUBSURFACE_MASK_MAP", T("_SubsurfaceMaskMap") != null);
+            // HDRP's transmission: Subsurface Scattering with Transmission, or Translucent - opaque, with a diffusion profile
+            int materialId = Mathf.RoundToInt(F("_MaterialID", 1f));
+            bool transmission = F("_SurfaceType") < 0.5f && F("_DiffusionProfileHash") != 0f &&
+                                ((materialId == 0 && F("_TransmissionEnable", 1f) > 0.5f) || materialId == 5);
+            CoreUtils.SetKeyword(m, "_MATERIAL_FEATURE_TRANSMISSION", transmission);
+            CoreUtils.SetKeyword(m, "_THICKNESSMAP", transmission && T("_ThicknessMap") != null);
 
             bool transparent = F("_SurfaceType") > 0.5f;
             bool alphaTest = F("_AlphaCutoffEnable") > 0.5f;

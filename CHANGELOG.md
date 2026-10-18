@@ -10,6 +10,27 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.44] - PURR 0.44 - 2026-10-18
+U39: subsurface transmission and planar reflection probes.
+* Transmission (HDRP's): PURR/Lit's Subsurface Scattering gets Transmission (on by default) and the new Material Type
+  Translucent (_MaterialID 5: transmission without the screen-space blur), Thickness / Thickness Map / Thickness Remap
+  (keywords _MATERIAL_FEATURE_TRANSMISSION, _THICKNESSMAP); diffusion profiles get Transmission Mode (Thin / Thick) next to
+  their transmission tint and thickness remap. The lights add HDRP's diffT from behind (wrapped N.L of the flipped normal x
+  ComputeTransmittanceDisney(profile, thickness) x diffuse colour) before back face shadowing; thin objects take the
+  light's shadow from its shadow map 5 cm towards the light (the screen-space shadow is the leaf's own), thick ones none.
+  The transmitted light is blurred with the rest in the SSS pass. The profile tables are now set for every camera before
+  its opaque objects (also without the screen-space scattering).
+* PURR Planar Reflection Probe (component, HDRP's Planar Reflection Probe): before each Game / Scene view base camera the
+  nearest probe whose influence box it sees is captured by a hidden mirrored camera (CameraType.Reflection, oblique near
+  plane on the mirror, inverted culling) into the viewer's own HDR texture at a fraction of its resolution; the mips are a
+  13-tap downsample pyramid (PurrPlanarFilter.compute) for rough surfaces. GlobalIllumination's specular takes it inside the
+  box (PurrPlanar.hlsl: the reflected ray's exit from the box projected into the capture, roughness -> mip, faded at the
+  box's faces and the capture's edges), between PURR GI and PURR Reflections. Render feature switch PURR Planar
+  Reflections. Demo Assets/UNaniteTest/PURR/Planar/PlanarDemo.unity (UNaniteUnity AgentScripts/PlanarTest.cs). Cost at
+  1920 x 1080 (RTX 3060, half-resolution capture): +1.1 ms (the capture camera ~1.0, the lookup 0.08; tools/planar_qab.py).
+Not yet: one probe per camera, no depth-aware filtering (HDRP's PlanarReflectionFiltering), not in XR; thin transmission's
+shadow from URP's cascades only (not VGeo's clipmap).
+
 ### [17.4.43] - PURR 0.43 - 2026-10-18
 U38: PURR Subsurface Scattering (HDRP's screen-space subsurface scattering). PURR/Lit gets HDRP Lit's Material Type
 (_MaterialID: Standard / Subsurface Scattering), Diffusion Profile (_DiffusionProfileHash / _DiffusionProfileAsset) and

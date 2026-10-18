@@ -67,6 +67,19 @@ namespace UnityEngine.Rendering.Universal
             return true;
         }
 
+        /// <summary>
+        /// The profile tables as globals for the camera about to render (before its opaque objects: PURR/Lit's transmission
+        /// reads them in the forward pass) - the volume's profiles whether or not its scattering is enabled; neutral without.
+        /// </summary>
+        internal static void SetGlobals(PurrSubsurfaceScattering settings)
+        {
+            var globals = FillProfiles(settings);
+            Shader.SetGlobalVectorArray(Ids.ShapeParams, s_Shape);
+            Shader.SetGlobalVectorArray(Ids.ScaleParams, s_Scale);
+            Shader.SetGlobalVectorArray(Ids.BorderAndHash, s_BorderAndHash);
+            Shader.SetGlobalVector(Ids.Globals, globals);
+        }
+
         // the volume's profiles into the shaders' tables (index 0: neutral); x of the globals: the table's length
         static Vector4 FillProfiles(PurrSubsurfaceScattering settings)
         {
@@ -75,7 +88,8 @@ namespace UnityEngine.Rendering.Universal
             s_BorderAndHash[0] = Vector4.zero;
             int count = 1;
             uint postScatter = 0;
-            var list = settings.diffusionProfiles.value;
+            uint thick = 0;
+            var list = settings != null ? settings.diffusionProfiles.value : null;
             if (list != null)
                 for (int i = 0; i < list.Length && count < k_ProfileCount; i++)
                 {
@@ -86,9 +100,12 @@ namespace UnityEngine.Rendering.Universal
                         p.Validate();
                     s_Shape[count] = p.shapeParams;
                     s_Scale[count] = p.scaleParams;
-                    s_BorderAndHash[count] = new Vector4(0f, 0f, 0f, p.hashAsFloat);
+                    var tint = p.transmissionTint;
+                    s_BorderAndHash[count] = new Vector4(tint.r * 0.25f, tint.g * 0.25f, tint.b * 0.25f, p.hashAsFloat); // HDRP: premultiplied by 1/4
                     if (p.texturingMode == PurrDiffusionProfile.TexturingMode.PostScatter)
                         postScatter |= 1u << count;
+                    if (p.transmissionMode == PurrDiffusionProfile.TransmissionMode.Regular)
+                        thick |= 1u << (16 + count);
                     count++;
                 }
             for (int i = count; i < k_ProfileCount; i++)
@@ -97,7 +114,7 @@ namespace UnityEngine.Rendering.Universal
                 s_Scale[i] = s_Scale[0];
                 s_BorderAndHash[i] = Vector4.zero;
             }
-            return new Vector4(count, System.BitConverter.Int32BitsToSingle((int)postScatter), settings.sampleBudget.value, debugView == 3 ? 3f : 1f);
+            return new Vector4(count, System.BitConverter.Int32BitsToSingle((int)(postScatter | thick)), settings != null ? settings.sampleBudget.value : 0, debugView == 3 ? 3f : 1f);
         }
 
         class DrawData

@@ -1,0 +1,28 @@
+// PURR Planar Reflection Probes (Runtime/PURR/Reflections/PurrPlanarReflections.cs): the capture's mip chain for rough
+// surfaces - each mip from the previous with the 13-tap downsample (Jimenez, "Next generation post processing in Call of
+// Duty"): a smooth, Gaussian-like pyramid instead of box mips (a highlight's reflection stayed a square on rough floors).
+
+#pragma kernel Downsample
+
+Texture2D<float4> _PurrPlanarSource;  // the capture (all mips)
+SamplerState sampler_LinearClamp;
+RWTexture2D<float4> _PurrPlanarTarget; // the next mip (a temporary of its size)
+float4 _PurrPlanarFilterSize;          // xy: target size, zw: 1 / source mip size
+float _PurrPlanarSourceMip;
+
+[numthreads(8, 8, 1)]
+void Downsample(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_PurrPlanarFilterSize.xy))
+        return;
+    float2 uv = (id.xy + 0.5) / _PurrPlanarFilterSize.xy;
+    float2 t = _PurrPlanarFilterSize.zw;
+    #define TAP(x, y) _PurrPlanarSource.SampleLevel(sampler_LinearClamp, uv + float2(x, y) * t, _PurrPlanarSourceMip)
+    float4 a = TAP(-2, -2), b = TAP(0, -2), c = TAP(2, -2);
+    float4 d = TAP(-1, -1), e = TAP(1, -1);
+    float4 f = TAP(-2, 0), g = TAP(0, 0), h = TAP(2, 0);
+    float4 i = TAP(-1, 1), j = TAP(1, 1);
+    float4 k = TAP(-2, 2), l = TAP(0, 2), m = TAP(2, 2);
+    #undef TAP
+    _PurrPlanarTarget[id.xy] = (d + e + i + j) * 0.125 + (a + b + f + g + b + c + g + h + f + g + k + l + g + h + l + m) * 0.03125;
+}

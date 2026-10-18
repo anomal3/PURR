@@ -34,6 +34,11 @@ Shader "PURR/Lit"
         [HideInInspector] _DiffusionProfileAsset("Diffusion Profile Asset", Vector) = (0, 0, 0, 0)
         _SubsurfaceMask("Subsurface Mask", Range(0.0, 1.0)) = 1.0
         _SubsurfaceMaskMap("Subsurface Mask Map", 2D) = "white" {}
+        // HDRP Lit's transmission (Subsurface Scattering with Transmission on, or Material Type Translucent: _MaterialID 5)
+        [ToggleUI] _TransmissionEnable("Transmission", Float) = 1.0
+        _Thickness("Thickness", Range(0.0, 1.0)) = 1.0
+        _ThicknessMap("Thickness Map", 2D) = "white" {}
+        _ThicknessRemap("Thickness Remap", Vector) = (0, 1, 0, 0)
 
         [HDR] _EmissiveColor("Emissive Color", Color) = (0, 0, 0)
         _EmissiveColorMap("Emissive Map", 2D) = "white" {}
@@ -115,6 +120,8 @@ Shader "PURR/Lit"
             #pragma shader_feature_local_fragment _SURFACE_TYPE_TRANSPARENT
             #pragma shader_feature_local_fragment _ALPHATEST_ON
             #pragma shader_feature_local_fragment _ _ALPHAPREMULTIPLY_ON _ALPHAMODULATE_ON
+            #pragma shader_feature_local_fragment _MATERIAL_FEATURE_TRANSMISSION
+            #pragma shader_feature_local_fragment _THICKNESSMAP
 
             // -------------------------------------
             // Universal Pipeline keywords
@@ -190,6 +197,8 @@ Shader "PURR/Lit"
             #pragma shader_feature_local_fragment _MASKMAP
             #pragma shader_feature_local_fragment _ALPHATEST_ON
             #pragma shader_feature_local_fragment _SUBSURFACE_MASK_MAP
+            #pragma shader_feature_local_fragment _MATERIAL_FEATURE_TRANSMISSION
+            #pragma shader_feature_local_fragment _THICKNESSMAP
 
             // -------------------------------------
             // Universal Pipeline keywords

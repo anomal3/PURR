@@ -639,6 +639,19 @@ Cost 1080p (statue close-up, budget 40): 0.14 + 0.29 + 0.03 ms. Next: transmissi
 Translucent material type), then planar reflection probes, contact shadows (PurrContactShadows exists - check against
 HDRP), hair / fabric.
 
+## U39 - SSS transmission, PURR Planar Reflection Probe (2026-10-18, the user: "finish SSS and do planar reflection probes, a couple of features at once")
+
+Transmission: HDRP's thin / thick object modes and Material Type Translucent for PURR/Lit (see the 17.4.44 changelog).
+Test SssTest.Run(..., backlit: true): the leaf (Translucent, thin) glows green against the low sun, the skin sphere red.
+Found: thin mode with the pixel's screen-space shadow = no transmission (the leaf shadows itself; PURR's resolve offsets
+along the geometric normal, away from the light) -> the shadow looked up 5 cm towards the light in URP's cascades.
+PITFALL: force-reimporting core HLSL (Lighting.hlsl, GlobalIllumination.hlsl) in the running editor recompiles every
+dependent shader live - twice the GPU hung (fence 258, editor lost); after editing the shader library restart the editor.
+Planar reflection probes: HDRP's capture flow (probe camera before the viewer in the pipeline's camera loop - never a
+camera inside another camera's rendering), ProbeSettingsUtilities' mirror matrix and oblique near plane, the influence box
+as the proxy for the lookup, a 13-tap pyramid instead of box mips (a highlight stayed a square on a rough floor). +1.1 ms.
+Next from the list: contact shadows (PurrContactShadows exists - compare with HDRP), hair / fabric.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -733,3 +746,4 @@ HDRP), hair / fabric.
 * 2026-10-18: U36 - local volumetric fog density masks (3D texture, tiling, scroll; 64^3 atlas of 8 slots; ~free) (17.4.41).
 * 2026-10-18: U37 - volumetric fog XY filter (HDRP's Gaussian, geometry-aware, separable; +0.14 ms) (17.4.42).
 * 2026-10-18: U38 - PURR Subsurface Scattering (HDRP's Burley screen-space SSS for PURR/Lit; diffusion profiles in a volume; ~0.45 ms close-up 1080p) (17.4.43).
+* 2026-10-18: U39 - SSS transmission (thin / thick, Translucent) and PURR Planar Reflection Probe (mirrored capture, filtered mips; +1.1 ms) (17.4.44).

@@ -9,6 +9,7 @@
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrGI.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrGIScreen.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrReflections.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrPlanar.hlsl"
 
 #define AMBIENT_PROBE_BUFFER 0
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/AmbientProbe.hlsl"
@@ -596,6 +597,13 @@ half PurrHorizonOcclusion(half3 viewDirectionWS, half3 normalWS, float3 vertexNo
 static float3 purrSplitDiffuse = float3(0.0, 0.0, 0.0);
 #endif
 
+// PURR Subsurface Scattering's transmission (HDRP's): PURR/Lit with _MATERIAL_FEATURE_TRANSMISSION sets the pixel's
+// transmittance (PurrSubsurface.hlsl: diffusion profile x thickness) before the lighting; the lights add it from behind
+// (Lighting.hlsl PurrTransmission)
+#if defined(_MATERIAL_FEATURE_TRANSMISSION)
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrSubsurface.hlsl"
+#endif
+
 half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float clearCoatMask,
     half3 bakedGI, half occlusion, float3 positionWS,
     half3 normalWS, half3 viewDirectionWS, float2 normalizedScreenSpaceUV, half horizonOcclusion)
@@ -614,6 +622,8 @@ half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float cl
 #if !defined(LIGHTMAP_ON) && !defined(DYNAMICLIGHTMAP_ON)
     PurrGIApply(positionWS, normalWS, viewDirectionWS, brdfData.perceptualRoughness, indirectDiffuse, indirectSpecular);
 #endif
+    // PURR: a planar reflection probe's capture inside its box (PurrPlanar.hlsl), under PURR Reflections' traced reflection
+    PurrPlanarApply(positionWS, normalWS, viewDirectionWS, brdfData.perceptualRoughness, indirectSpecular);
     // PURR: PURR Reflections' traced reflection of this pixel over the probes' (smooth surfaces)
     PurrReflectionsApply(normalizedScreenSpaceUV, positionWS, indirectSpecular);
 #endif

@@ -53,6 +53,8 @@ half _SurfaceType;
 half _ReceivesSSRTransparent;
 float _DiffusionProfileHash;
 half _SubsurfaceMask;
+half _Thickness;
+float4 _ThicknessRemap;
 UNITY_TEXTURE_STREAMING_DEBUG_VARS;
 CBUFFER_END
 
@@ -97,8 +99,12 @@ void SetupDOTSPurrLitMaterialPropertyCaches()
 TEXTURE2D(_MaskMap);    SAMPLER(sampler_MaskMap);
 TEXTURE2D(_DetailMap);  SAMPLER(sampler_DetailMap);
 TEXTURE2D(_SubsurfaceMaskMap);  SAMPLER(sampler_SubsurfaceMaskMap);
+TEXTURE2D(_ThicknessMap);  SAMPLER(sampler_ThicknessMap);
 
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrExposure.hlsl"
+#if defined(_MATERIAL_FEATURE_TRANSMISSION)
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrSubsurface.hlsl"
+#endif
 
 // the detail map as HDRP reads it: R albedo, G normal Y, B smoothness, A normal X (albedo and smoothness as -1..1
 // overlays around 0.5)
@@ -185,6 +191,16 @@ inline void InitializeStandardLitSurfaceData(float2 uv, out SurfaceData outSurfa
 
     outSurfaceData.clearCoatMask = half(0.0);
     outSurfaceData.clearCoatSmoothness = half(0.0);
+
+#if defined(_MATERIAL_FEATURE_TRANSMISSION)
+    // HDRP Lit's thickness: the map remapped by Thickness Remap, else the value; the profile maps 0..1 to mm
+#if defined(_THICKNESSMAP)
+    float thickness = lerp(_ThicknessRemap.x, _ThicknessRemap.y, SAMPLE_TEXTURE2D(_ThicknessMap, sampler_ThicknessMap, uv).r);
+#else
+    float thickness = _Thickness;
+#endif
+    PurrSetupTransmission(_DiffusionProfileHash, thickness);
+#endif
 }
 
 // PURR Reflections: the smoothness the depth normals pass writes into the normals texture's alpha (the mask map's,

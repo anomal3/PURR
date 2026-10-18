@@ -139,11 +139,13 @@ namespace UnityEngine.Rendering.Universal
         {
             ref var cameraData = ref renderingData.cameraData;
             var type = cameraData.cameraType;
+            // every camera: the profiles for transmission (forward pass), with or without the screen-space scattering
+            var settings = VolumeManager.instance.stack.GetComponent<PurrSubsurfaceScattering>();
+            PurrSubsurfaceScatteringPass.SetGlobals(settings);
             if (!PurrRenderFeatures.Current.subsurfaceScattering || !SystemInfo.supportsComputeShaders || cameraData.xr.enabled ||
                 cameraData.camera.orthographic || cameraData.cameraTargetDescriptor.msaaSamples > 1 ||
                 (type != CameraType.Game && type != CameraType.SceneView))
                 return;
-            var settings = VolumeManager.instance.stack.GetComponent<PurrSubsurfaceScattering>();
             if (settings == null || !settings.IsActive())
                 return;
             s_SubsurfaceShader ??= Resources.Load<ComputeShader>("PurrSubsurfaceScattering");

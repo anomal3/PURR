@@ -313,6 +313,64 @@ half PurrLightFacing(float3 vertexNormalWS, half3 lightDirectionWS)
     return half(saturate(1.0 + dot(vertexNormalWS, (float3)lightDirectionWS) * rsqrt(len2) / _PurrBackFaceShadow));
 }
 
+// PURR: HDRP's transmission (Lit's EvaluateBSDF diffT) - light from behind through the material, the transmittance x the
+// wrapped N.L of the flipped normal (15 degrees of wrap) x the diffuse colour. Thin objects (leaves, paper, ears): the
+// light's shadow taken from its shadow map 5 cm towards the light (HDRP's thin mode biases the lookup the other way: the
+// surface's own shadow - the leaf shadowing itself - stays out, occluders between it and the light count; the screen-space
+// shadow of the pixel is the leaf's self-shadow). Thick objects: no shadow (HDRP measures their thickness in the shadow
+// map; PURR uses the baked thickness for every light). Evaluated before back face shadowing darkens the light.
+#if defined(_MATERIAL_FEATURE_TRANSMISSION)
+// lightIndex: -1 the main light, else the visible light's index
+half PurrTransmissionShadow(int lightIndex, float3 positionWS, half3 lightDirection)
+{
+    half shadow = half(1.0);
+    if (!purrTransmissionThick)
+    {
+        float3 p = positionWS + lightDirection * 0.05;
+        if (lightIndex < 0)
+        {
+#if defined(MAIN_LIGHT_CALCULATE_SHADOWS)
+            float4 shadowCoord = mul(_MainLightWorldToShadow[(int)ComputeCascadeIndex(p)], float4(p, 1.0));
+            shadow = half(SAMPLE_TEXTURE2D_SHADOW(_MainLightShadowmapTexture, sampler_LinearClampCompare, shadowCoord.xyz));
+            shadow = LerpWhiteTo(shadow, GetMainLightShadowParams().x);
+            shadow = lerp(shadow, half(1.0), GetMainLightShadowFade(p));
+#endif
+        }
+        else
+        {
+            shadow = AdditionalLightRealtimeShadow(lightIndex, p, lightDirection);
+        }
+    }
+    return shadow;
+}
+
+half3 PurrTransmission(BRDFData brdfData, Light light, half3 normalWS, float3 positionWS, int lightIndex)
+{
+    const float w = 0.258819; // cos(PI / 2 - PI / 12): HDRP's TRANSMISSION_WRAP_LIGHT
+    float flipped = saturate((w - dot(normalWS, light.direction)) / ((1.0 + w) * (1.0 + w)));
+    half3 t = half3(0.0, 0.0, 0.0);
+    if (flipped > 0.0)
+    {
+        float shadow = PurrTransmissionShadow(lightIndex, positionWS, light.direction);
+        t = half3(brdfData.diffuse * purrTransmittance * light.color * (flipped * light.distanceAttenuation * shadow));
+    }
+#if defined(PURR_SPLIT_DIFFUSE)
+    purrSplitDiffuse += t; // HDRP blurs the transmitted light with the rest
+#endif
+    return t;
+}
+#if USE_CLUSTER_LIGHT_LOOP
+#define PURR_VISIBLE_LIGHT_INDEX(i) ((int)(i))
+#else
+#define PURR_VISIBLE_LIGHT_INDEX(i) GetPerObjectLightIndex(i)
+#endif
+#define PURR_TRANSMISSION_MAIN(light) PurrTransmission(brdfData, light, inputData.normalWS, inputData.positionWS, -1)
+#define PURR_TRANSMISSION(light, index) PurrTransmission(brdfData, light, inputData.normalWS, inputData.positionWS, PURR_VISIBLE_LIGHT_INDEX(index))
+#else
+#define PURR_TRANSMISSION_MAIN(light) half3(0.0, 0.0, 0.0)
+#define PURR_TRANSMISSION(light, index) half3(0.0, 0.0, 0.0)
+#endif
+
 ////////////////////////////////////////////////////////////////////////////////
 /// PBR lighting...
 ////////////////////////////////////////////////////////////////////////////////
@@ -343,6 +401,7 @@ half4 UniversalFragmentPBR(InputData inputData, SurfaceData surfaceData)
     AmbientOcclusionFactor aoFactor = CreateAmbientOcclusionFactor(inputData, surfaceData);
     uint meshRenderingLayers = GetMeshRenderingLayer();
     Light mainLight = GetMainLight(inputData, shadowMask, aoFactor);
+    half3 mainTransmission = PURR_TRANSMISSION_MAIN(mainLight); // PURR
     mainLight.shadowAttenuation *= PurrLightFacing(inputData.tangentToWorld[2], mainLight.direction); // PURR
 
     // NOTE: We don't apply AO to the GI here because it's done in the lighting calculation below...
@@ -362,7 +421,7 @@ half4 UniversalFragmentPBR(InputData inputData, SurfaceData surfaceData)
         lightingData.mainLightColor = LightingPhysicallyBased(brdfData, brdfDataClearCoat,
                                                               mainLight,
                                                               inputData.normalWS, inputData.viewDirectionWS,
-                                                              surfaceData.clearCoatMask, specularHighlightsOff);
+                                                              surfaceData.clearCoatMask, specularHighlightsOff) + mainTransmission;
     }
 
     #if defined(_ADDITIONAL_LIGHTS)
@@ -374,6 +433,7 @@ half4 UniversalFragmentPBR(InputData inputData, SurfaceData surfaceData)
         CLUSTER_LIGHT_LOOP_SUBTRACTIVE_LIGHT_CHECK
 
         Light light = GetAdditionalLight(lightIndex, inputData, shadowMask, aoFactor);
+        half3 transmission = PURR_TRANSMISSION(light, lightIndex); // PURR
         light.shadowAttenuation *= PurrLightFacing(inputData.tangentToWorld[2], light.direction); // PURR
 
 #ifdef _LIGHT_LAYERS
@@ -382,13 +442,14 @@ half4 UniversalFragmentPBR(InputData inputData, SurfaceData surfaceData)
         {
             lightingData.additionalLightsColor += LightingPhysicallyBased(brdfData, brdfDataClearCoat, light,
                                                                           inputData.normalWS, inputData.viewDirectionWS,
-                                                                          surfaceData.clearCoatMask, specularHighlightsOff);
+                                                                          surfaceData.clearCoatMask, specularHighlightsOff) + transmission;
         }
     }
     #endif
 
     LIGHT_LOOP_BEGIN(pixelLightCount)
         Light light = GetAdditionalLight(lightIndex, inputData, shadowMask, aoFactor);
+        half3 transmission = PURR_TRANSMISSION(light, lightIndex); // PURR
         light.shadowAttenuation *= PurrLightFacing(inputData.tangentToWorld[2], light.direction); // PURR
 
 #ifdef _LIGHT_LAYERS
@@ -397,7 +458,7 @@ half4 UniversalFragmentPBR(InputData inputData, SurfaceData surfaceData)
         {
             lightingData.additionalLightsColor += LightingPhysicallyBased(brdfData, brdfDataClearCoat, light,
                                                                           inputData.normalWS, inputData.viewDirectionWS,
-                                                                          surfaceData.clearCoatMask, specularHighlightsOff);
+                                                                          surfaceData.clearCoatMask, specularHighlightsOff) + transmission;
         }
     LIGHT_LOOP_END
     #endif
