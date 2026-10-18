@@ -92,6 +92,9 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("Volumetric fog: the previous frames' share of each froxel's light (temporal accumulation; HDRP ~0.9). Lower: less ghosting behind moving lights, more noise.")]
         public ClampedFloatParameter volumetricHistoryWeight = new ClampedFloatParameter(0.9f, 0f, 0.98f);
 
+        [Tooltip("Volumetric fog: HDRP's Gaussian filter of the froxel grid across the screen (5 x 5, separable): the columns' steps at sharp density edges (local fog boxes, shafts) blur out; columns the geometry clips at different depths stay apart.")]
+        public BoolParameter volumetricFilter = new BoolParameter(true);
+
         /// <summary>Whether the fog shows.</summary>
         public bool IsActive() => enabled.value && meanFreePath.value < 1e6f;
     }

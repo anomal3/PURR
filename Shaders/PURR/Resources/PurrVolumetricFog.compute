@@ -17,6 +17,8 @@
 // continues.
 #pragma kernel Column
 #pragma kernel ResampleMask
+#pragma kernel FilterX
+#pragma kernel FilterY
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/VolumeRendering.hlsl"
@@ -28,6 +30,10 @@ Texture2D<float> _PurrVolFogDepth;            // the camera's depth (device), fu
 Texture3D<float4> _PurrVolFogHistory;         // previous frame's per-froxel in-scattered radiance (rgb), validity (a)
 RWTexture3D<float4> _PurrVolFogHistoryOut;    // this frame's
 RWTexture3D<float4> _PurrVolFogOutput;        // integrated: in-scattered light (pre-exposed, rgb), transmittance (a)
+RWTexture2D<float> _PurrVolFogGeometryOut;    // per column: the geometry's distance along its ray (m)
+Texture2D<float> _PurrVolFogGeometry;         // FilterX / FilterY: the same
+Texture3D<float4> _PurrVolFogFilterSrc;       // FilterX / FilterY: integrated grid in
+RWTexture3D<float4> _PurrVolFogFilterDst;     // and out
 SamplerState s_linear_clamp_sampler;
 SamplerState s_trilinear_clamp_sampler;
 SamplerState s_trilinear_repeat_sampler;
@@ -325,4 +331,40 @@ void Column(uint3 id : SV_DispatchThreadID)
         _PurrVolFogOutput[voxel] = float4(inScattered, TransmittanceFromOpticalDepth(opticalDepth));
         t0 = t1;
     }
+    _PurrVolFogGeometryOut[id.xy] = min(geomDist, 1e9); // the filter's edge test
 }
+
+// HDRP's Gaussian volumetric fog filter (VolumetricLightingFiltering) on the integrated grid, separable (FilterX, then
+// FilterY: 5 taps 1 4 6 4 1): the 8-pixel columns' steps at sharp density edges (local fog boxes) blur out. Columns the
+// geometry clips at different distances before the slice's end hold different integrals - they barely mix (no fog halo
+// around near silhouettes)
+float FilterWeight(float gCenter, float gTap, float tEnd)
+{
+    float a = min(gCenter, tEnd), b = min(gTap, tEnd);
+    return saturate(1.0 - 4.0 * abs(a - b) / tEnd);
+}
+
+void Filter(uint3 id, int2 axis)
+{
+    if (any(id >= (uint3)_PurrVolFogSize.xyz))
+        return;
+    int2 last = (int2)_PurrVolFogSize.xy - 1;
+    float tEnd = DecodeLogarithmicDepthGeneralized((id.z + 1.0) / _PurrVolFogSize.z, _PurrVolFogDecode);
+    float gCenter = _PurrVolFogGeometry[id.xy];
+    float4 sum = 0.0;
+    float wsum = 0.0;
+    [unroll] for (int k = -2; k <= 2; ++k)
+    {
+        int2 p = clamp((int2)id.xy + axis * k, 0, last);
+        float w = (k == 0 ? 6.0 : abs(k) == 1 ? 4.0 : 1.0) * FilterWeight(gCenter, _PurrVolFogGeometry[p], tEnd);
+        sum += _PurrVolFogFilterSrc[uint3(p, id.z)] * w;
+        wsum += w;
+    }
+    _PurrVolFogFilterDst[id] = sum / wsum;
+}
+
+[numthreads(8, 8, 1)]
+void FilterX(uint3 id : SV_DispatchThreadID) { Filter(id, int2(1, 0)); }
+
+[numthreads(8, 8, 1)]
+void FilterY(uint3 id : SV_DispatchThreadID) { Filter(id, int2(0, 1)); }

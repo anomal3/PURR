@@ -49,7 +49,7 @@ namespace UnityEngine.Rendering.Universal
         // per camera: the froxels' radiance history (ping-pong), the integrated grid, the previous frame's camera
         sealed class History
         {
-            public RTHandle a, b, integrated;
+            public RTHandle a, b, integrated, filterTemp, geometry;
             public bool aIsCurrent, valid;
             public Matrix4x4 prevViewProj;
             public Vector3 prevPosition;
@@ -61,7 +61,9 @@ namespace UnityEngine.Rendering.Universal
                 a?.Release();
                 b?.Release();
                 integrated?.Release();
-                a = b = integrated = null;
+                filterTemp?.Release();
+                geometry?.Release();
+                a = b = integrated = filterTemp = geometry = null;
             }
         }
 
@@ -129,7 +131,7 @@ namespace UnityEngine.Rendering.Universal
         }
 
         ComputeShader m_Shader;
-        int m_Kernel, m_MaskKernel;
+        int m_Kernel, m_MaskKernel, m_FilterXKernel, m_FilterYKernel;
         PurrFog m_Settings;
 
         public PurrVolumetricFogPass()
@@ -157,6 +159,8 @@ namespace UnityEngine.Rendering.Universal
                 m_Shader = shader;
                 m_Kernel = shader.FindKernel("Column");
                 m_MaskKernel = shader.FindKernel("ResampleMask");
+                m_FilterXKernel = shader.FindKernel("FilterX");
+                m_FilterYKernel = shader.FindKernel("FilterY");
             }
             m_Settings = settings;
             ConfigureInput(ScriptableRenderPassInput.Depth);
@@ -256,6 +260,9 @@ namespace UnityEngine.Rendering.Universal
                 h.a = Alloc3D(size, "PURR Volumetric Fog History A " + camera.name);
                 h.b = Alloc3D(size, "PURR Volumetric Fog History B " + camera.name);
                 h.integrated = Alloc3D(size, "PURR Volumetric Fog " + camera.name);
+                h.filterTemp = Alloc3D(size, "PURR Volumetric Fog Filter " + camera.name);
+                h.geometry = RTHandles.Alloc(size.x, size.y, colorFormat: GraphicsFormat.R32_SFloat, enableRandomWrite: true,
+                    filterMode: FilterMode.Point, wrapMode: TextureWrapMode.Clamp, name: "PURR Volumetric Fog Geometry " + camera.name);
                 h.size = size;
                 h.valid = false;
             }
@@ -286,10 +293,16 @@ namespace UnityEngine.Rendering.Universal
             public int boxCount;
             public GraphicsBuffer boxBuffer;
             public RenderTexture maskAtlas;
-            public int maskKernel;
+            public int maskKernel, filterXKernel, filterYKernel;
+            public bool filter;
+            public RTHandle geometry, filterTemp;
             public readonly List<(int slot, Texture3D mask)> maskUploads = new List<(int, Texture3D)>();
         }
 
+        static readonly int s_GeometryOutId = Shader.PropertyToID("_PurrVolFogGeometryOut");
+        static readonly int s_GeometryId = Shader.PropertyToID("_PurrVolFogGeometry");
+        static readonly int s_FilterSrcId = Shader.PropertyToID("_PurrVolFogFilterSrc");
+        static readonly int s_FilterDstId = Shader.PropertyToID("_PurrVolFogFilterDst");
         static readonly int s_MaskAtlasId = Shader.PropertyToID("_PurrVolFogMaskAtlas");
         static readonly int s_MaskAtlasRWId = Shader.PropertyToID("_PurrVolFogMaskAtlasRW");
         static readonly int s_MaskSourceId = Shader.PropertyToID("_PurrVolFogMaskSource");
@@ -430,6 +443,11 @@ namespace UnityEngine.Rendering.Universal
                 data.lightBuffer = s_LightBuffer;
                 data.maskAtlas = MaskAtlas();
                 data.maskKernel = m_MaskKernel;
+                data.filterXKernel = m_FilterXKernel;
+                data.filterYKernel = m_FilterYKernel;
+                data.filter = s.volumetricFilter.value;
+                data.geometry = history.geometry;
+                data.filterTemp = history.filterTemp;
                 data.boxCount = CollectBoxes(cameraPos, range, data.boxes);
                 data.maskUploads.Clear();
                 data.maskUploads.AddRange(s_MaskUploads);
@@ -504,7 +522,21 @@ namespace UnityEngine.Rendering.Universal
                     cmd.SetComputeTextureParam(cs, d.kernel, Ids.History, (RTHandle)d.historyPrev);
                     cmd.SetComputeTextureParam(cs, d.kernel, Ids.HistoryOut, (RTHandle)d.historyCurr);
                     cmd.SetComputeTextureParam(cs, d.kernel, Ids.Output, (RTHandle)d.output);
+                    cmd.SetComputeTextureParam(cs, d.kernel, s_GeometryOutId, d.geometry);
                     cmd.DispatchCompute(cs, d.kernel, ((int)d.size.x + 7) / 8, ((int)d.size.y + 7) / 8, 1);
+                    if (d.filter)
+                    {
+                        // HDRP's Gaussian filter, separable: integrated -> temp (X), temp -> integrated (Y)
+                        int gx = ((int)d.size.x + 7) / 8, gy = ((int)d.size.y + 7) / 8, gz = (int)d.size.z;
+                        cmd.SetComputeTextureParam(cs, d.filterXKernel, s_GeometryId, d.geometry);
+                        cmd.SetComputeTextureParam(cs, d.filterXKernel, s_FilterSrcId, (RTHandle)d.output);
+                        cmd.SetComputeTextureParam(cs, d.filterXKernel, s_FilterDstId, d.filterTemp);
+                        cmd.DispatchCompute(cs, d.filterXKernel, gx, gy, gz);
+                        cmd.SetComputeTextureParam(cs, d.filterYKernel, s_GeometryId, d.geometry);
+                        cmd.SetComputeTextureParam(cs, d.filterYKernel, s_FilterSrcId, d.filterTemp);
+                        cmd.SetComputeTextureParam(cs, d.filterYKernel, s_FilterDstId, (RTHandle)d.output);
+                        cmd.DispatchCompute(cs, d.filterYKernel, gx, gy, gz);
+                    }
                 });
             }
 

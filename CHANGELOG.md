@@ -10,6 +10,15 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.42] - PURR 0.42 - 2026-10-18
+U37: the volumetric fog's filter (HDRP's Gaussian volumetric fog filter). PURR Fog's new Volumetric Filter (default on, as
+HDRP's Gaussian denoising) blurs the integrated froxel grid across the screen after the column pass: separable 5-tap
+(1 4 6 4 1) kernels FilterX / FilterY through a temporary grid. The column pass now keeps each column's geometry distance;
+taps whose column the geometry clips at another distance before the slice's end weigh less (saturate(1 - 4 |a - b| / t)),
+so fog does not bleed across near silhouettes. The 8-pixel columns' steps at sharp density edges (the local fog demo's
+tilted slab) are gone; the pillars in front keep clean edges. Cost at 1920 x 1080 (RTX 3060, LocalFogDemo): fog pass 0.39
+-> 0.53 ms (tools/fog_filter_qab.py).
+
 ### [17.4.41] - PURR 0.41 - 2026-10-18
 U36: density masks for PURR Local Volumetric Fog (HDRP's Density Mask Texture). A box takes a Texture3D (its alpha, or
 red where it has no alpha), Mask Tiling and Mask Scroll Speed (box sizes per second: drifting mist). The masks of the
