@@ -54,6 +54,9 @@ half3 LightingPhysicallyBased(BRDFData brdfData, BRDFData brdfDataClearCoat,
     half3 radiance = lightColor * (lightAttenuation * NdotL);
 
     half3 brdf = brdfData.diffuse;
+#if defined(PURR_SPLIT_DIFFUSE)
+    purrSplitDiffuse += brdfData.diffuse * radiance;
+#endif
 #ifndef _SPECULARHIGHLIGHTS_OFF
     [branch] if (!specularHighlightsOff)
     {
@@ -401,6 +404,9 @@ half4 UniversalFragmentPBR(InputData inputData, SurfaceData surfaceData)
 
     #if defined(_ADDITIONAL_LIGHTS_VERTEX)
     lightingData.vertexLightingColor += inputData.vertexLighting * brdfData.diffuse;
+    #if defined(PURR_SPLIT_DIFFUSE)
+    purrSplitDiffuse += inputData.vertexLighting * brdfData.diffuse;
+    #endif
     #endif
 
 #if REAL_IS_HALF

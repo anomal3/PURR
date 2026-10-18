@@ -27,6 +27,14 @@ Shader "PURR/Lit"
         _DetailSmoothnessScale("Detail Smoothness Scale", Range(0.0, 2.0)) = 1
         [ToggleUI] _LinkDetailsWithBase("Lock to Base Tiling/Offset", Float) = 1.0
 
+        // HDRP Lit's material type (0 Subsurface Scattering, 1 Standard) and its subsurface inputs: the diffusion profile is
+        // a PurrDiffusionProfile asset (its hash here, its GUID for the inspector) listed in a PURR/Subsurface Scattering volume
+        [HideInInspector] _MaterialID("Material Type", Float) = 1
+        [HideInInspector] _DiffusionProfileHash("Diffusion Profile Hash", Float) = 0
+        [HideInInspector] _DiffusionProfileAsset("Diffusion Profile Asset", Vector) = (0, 0, 0, 0)
+        _SubsurfaceMask("Subsurface Mask", Range(0.0, 1.0)) = 1.0
+        _SubsurfaceMaskMap("Subsurface Mask Map", 2D) = "white" {}
+
         [HDR] _EmissiveColor("Emissive Color", Color) = (0, 0, 0)
         _EmissiveColorMap("Emissive Map", 2D) = "white" {}
         [ToggleUI] _AlbedoAffectEmissive("Albedo Affects Emission", Float) = 0.0
@@ -147,6 +155,70 @@ Shader "PURR/Lit"
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
 
             #define PURR_LIT_FORWARD
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/PURR/PurrLitInput.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/PURR/PurrLitPasses.hlsl"
+            ENDHLSL
+        }
+
+        // PURR Subsurface Scattering: the diffuse lighting of Material Type Subsurface Scattering (enabled per material by
+        // PurrLitShaderGUI) once more over the forward pass's depth - irradiance and the diffusion profile for the
+        // screen-space scattering (PurrSubsurfaceScatteringPass); the colour stays the forward pass's
+        Pass
+        {
+            Name "PurrSubsurface"
+            Tags
+            {
+                "LightMode" = "PurrSubsurface"
+            }
+
+            ZWrite Off
+            ZTest Equal
+            Cull[_CullMode]
+
+            HLSLPROGRAM
+            #pragma target 4.5
+
+            #pragma vertex LitPassVertex
+            #pragma fragment PurrSubsurfaceFragment
+
+            // -------------------------------------
+            // Material Keywords
+            #pragma shader_feature_local _NORMALMAP
+            #pragma shader_feature_local _DETAIL_MAP
+            #pragma shader_feature_local _RECEIVE_SHADOWS_OFF
+            #pragma shader_feature_local _DOUBLESIDED_ON
+            #pragma shader_feature_local_fragment _MASKMAP
+            #pragma shader_feature_local_fragment _ALPHATEST_ON
+            #pragma shader_feature_local_fragment _SUBSURFACE_MASK_MAP
+
+            // -------------------------------------
+            // Universal Pipeline keywords
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
+            #pragma multi_compile _ EVALUATE_SH_MIXED EVALUATE_SH_VERTEX
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_IRRADIANCE
+            #pragma multi_compile_fragment _ _DBUFFER_MRT1 _DBUFFER_MRT2 _DBUFFER_MRT3
+            #pragma multi_compile_fragment _ _LIGHT_COOKIES
+            #pragma multi_compile _ _LIGHT_LAYERS
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            #include_with_pragmas "Packages/com.unity.render-pipelines.core/ShaderLibrary/FoveatedRenderingKeywords.hlsl"
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
+
+            // -------------------------------------
+            // Unity defined keywords (no lightmaps, debug views, reflection probe options: the scattered part is the
+            // diffuse lighting of dynamic objects - fewer variants)
+            #pragma multi_compile _ LOD_FADE_CROSSFADE
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/ProbeVolumeVariants.hlsl"
+
+            #pragma multi_compile_instancing
+            #pragma instancing_options renderinglayer
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
+            #define PURR_LIT_SUBSURFACE
+            #define PURR_SPLIT_DIFFUSE
             #include "Packages/com.unity.render-pipelines.universal/Shaders/PURR/PurrLitInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/PURR/PurrLitPasses.hlsl"
             ENDHLSL

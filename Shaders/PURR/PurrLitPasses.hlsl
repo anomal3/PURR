@@ -10,7 +10,7 @@
 #define _DETAIL
 #endif
 
-#if defined(PURR_LIT_FORWARD)
+#if defined(PURR_LIT_FORWARD) || defined(PURR_LIT_SUBSURFACE)
 #include "Packages/com.unity.render-pipelines.universal/Shaders/LitForwardPass.hlsl"
 #elif defined(PURR_LIT_GBUFFER)
 #include "Packages/com.unity.render-pipelines.universal/Shaders/LitGBufferPass.hlsl"
@@ -59,6 +59,48 @@ void PurrLitPassFragment(
         , outRenderingLayers
 #endif
     );
+}
+#elif defined(PURR_LIT_SUBSURFACE)
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrSubsurface.hlsl"
+// PURR Subsurface Scattering: the forward pass's diffuse lighting once more (UniversalFragmentPBR with PURR_SPLIT_DIFFUSE
+// adds it up in purrSplitDiffuse; the rest of its result is unused and compiled out) - divided by the albedo applied after
+// the blur: the scattering pass adds post-albedo x (blurred - unblurred) to the colour. Fog scales it as it scaled the
+// forward pass's. Pixels without a listed profile or with mask 0 stay out (irradiance 0: the colour stays as it is).
+void PurrSubsurfaceFragment(
+    Varyings input
+    PURR_FACE_PARAM
+    , out float4 outIrradiance : SV_Target0
+    , out half4 outProfile : SV_Target1)
+{
+    UNITY_SETUP_INSTANCE_ID(input);
+    UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
+    PURR_DOUBLE_SIDED(input)
+
+    uint profileIndex = PurrSssProfileIndex(_DiffusionProfileHash);
+    half mask = PurrSubsurfaceMask(input.uv);
+    clip(profileIndex > 0 && mask > 0.0 ? 1.0 : -1.0);
+
+    SurfaceData surfaceData;
+    InitializeStandardLitSurfaceData(input.uv, surfaceData);
+#ifdef LOD_FADE_CROSSFADE
+    LODFadeCrossFade(input.positionCS);
+#endif
+    InputData inputData;
+    InitializeInputData(input, surfaceData.normalTS, inputData);
+#if defined(_DBUFFER)
+    ApplyDecalToSurfaceData(input.positionCS, surfaceData, inputData);
+#endif
+    InitializeBakedGIData(input, inputData);
+    surfaceData.smoothness = PurrSpecularAA(surfaceData.smoothness, inputData.normalWS);
+
+    half4 unused = UniversalFragmentPBR(inputData, surfaceData);
+    float3 diffuse = MixFog(purrSplitDiffuse, inputData.fogCoord) - MixFog(half3(0.0, 0.0, 0.0), inputData.fogCoord);
+
+    float3 post = PurrSssPostAlbedo(profileIndex, surfaceData.albedo);
+    float3 irradiance = diffuse / max(post, 1e-4);
+    outIrradiance = float4(PurrSssTag(max(irradiance, 0.0)), mask);
+    // the post-scatter albedo as sqrt (precision of dark colours in 8 bits), the profile index in alpha
+    outProfile = half4(sqrt(post), (profileIndex + 0.5) / PURR_SSS_PROFILE_COUNT);
 }
 #elif defined(PURR_LIT_GBUFFER)
 GBufferFragOutput PurrLitGBufferPassFragment(Varyings input PURR_FACE_PARAM)

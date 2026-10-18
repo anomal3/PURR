@@ -1,0 +1,117 @@
+// PURR Subsurface Scattering (Runtime/PURR/Subsurface/PurrSubsurfaceScatteringPass.cs): HDRP's screen-space scattering
+// (SubsurfaceScattering.compute) - the diffuse irradiance of PURR/Lit's Subsurface Scattering materials (pass
+// PurrSubsurface) convolved with each pixel's Normalized Burley diffusion profile: importance-sampled discs in the image
+// plane (radius from the profile's filter radius in mm and the pixel's size at its depth), bilateral by depth, the sample
+// pattern rotated per pixel and frame (TAA averages the noise). The result is the SSS pixels' new colour:
+// colour + post-scatter albedo x (blurred - unblurred), written back by Hidden/PURR/SubsurfaceComposite (the camera
+// colour is often unsigned (B10G11R11): an additive blend of the negative change would be clamped away).
+
+#pragma kernel Scatter
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Random.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Sampling/Sampling.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrSubsurface.hlsl"
+
+#define SSS_PIXELS_PER_SAMPLE 4
+
+Texture2D<float4> _PurrSssIrradiance; // rgb: irradiance / post-scatter albedo (blue > 0: SSS pixel), a: subsurface mask
+Texture2D<float4> _PurrSssProfile;    // rgb: sqrt(post-scatter albedo), a: (profile index + 0.5) / 16
+Texture2D<float> _PurrSssDepth;       // the camera's depth
+Texture2D<float4> _PurrSssColor;      // the camera's colour
+RWTexture2D<float4> _PurrSssOutput;   // the SSS pixels' colour
+float4 _PurrSssSize;                  // xy: size, z: units per pixel at depth 1 (2 tan(fov / 2) / height), w: frame
+float4 _PurrSssZ;                     // the camera's _ZBufferParams
+
+groupshared uint gs_Any;
+
+float EyeDepth(float device)
+{
+    return 1.0 / (_PurrSssZ.z * device + _PurrSssZ.w);
+}
+
+[numthreads(8, 8, 1)]
+void Scatter(uint3 id : SV_DispatchThreadID, uint groupIndex : SV_GroupIndex)
+{
+    if (groupIndex == 0)
+        gs_Any = 0;
+    GroupMemoryBarrierWithGroupSync();
+
+    int2 pixel = (int2)id.xy;
+    int2 size = (int2)_PurrSssSize.xy;
+    bool inside = pixel.x < size.x && pixel.y < size.y;
+    float4 center = 0.0;
+    if (inside)
+        center = _PurrSssIrradiance[pixel];
+    bool sss = inside && PurrSssTest(center.rgb);
+    if (sss)
+        InterlockedOr(gs_Any, 1u);
+    GroupMemoryBarrierWithGroupSync();
+    if (gs_Any == 0 || !sss)
+        return;
+
+    float4 profileData = _PurrSssProfile[pixel];
+    uint profileIndex = min((uint)(profileData.a * PURR_SSS_PROFILE_COUNT), PURR_SSS_PROFILE_COUNT - 1);
+    float3 post = profileData.rgb * profileData.rgb;
+    float3 color = _PurrSssColor[pixel].rgb;
+    if (_PurrSssGlobals.w > 2.5) // debug 3: the diffuse part removed (what stays: specular, emission)
+    {
+        _PurrSssOutput[pixel] = float4(max(color - post * center.rgb, 0.0), 1.0);
+        return;
+    }
+    float distScale = center.a;
+    float3 S = _PurrSssShapeParams[profileIndex].rgb;
+    float d = _PurrSssShapeParams[profileIndex].a;
+    float metersPerUnit = _PurrSssScaleParams[profileIndex].x;
+    float filterRadius = _PurrSssScaleParams[profileIndex].y; // mm
+
+    float linearDepth = EyeDepth(_PurrSssDepth[pixel]);
+    // rescaling the filter = scaling the world inversely
+    float mmPerUnit = 1000.0 * (metersPerUnit * rcp(distScale));
+    float unitsPerPixel = max(0.0001, linearDepth * _PurrSssSize.z);
+    float pixelsPerMm = rcp(unitsPerPixel) * rcp(mmPerUnit);
+
+    float filterArea = PI * Sq(filterRadius * pixelsPerMm);
+    uint sampleCount = (uint)(filterArea * rcp(SSS_PIXELS_PER_SAMPLE));
+    if (distScale == 0 || sampleCount < 1)
+    {
+        _PurrSssOutput[pixel] = float4(color, 1.0);
+        return;
+    }
+    uint n = min(sampleCount, (uint)_PurrSssGlobals.z);
+
+    float phase = TWO_PI * GenerateHashedRandomFloat(uint3(pixel, (uint)_PurrSssSize.w));
+    float sinPhase, cosPhase;
+    sincos(phase, sinPhase, cosPhase);
+    float scale = rcp(n);
+    float offset = rcp(n) * 0.5;
+
+    float3 totalIrradiance = 0.0;
+    float3 totalWeight = 0.0;
+    for (uint i = 0; i < n; i++)
+    {
+        float r, rcpPdf;
+        PurrSampleBurleyDiffusionProfile(i * scale + offset, d, r, rcpPdf);
+        float phi = SampleDiskGolden(i, n).y;
+        float sinPhi, cosPhi;
+        sincos(phi, sinPhi, cosPhi);
+        float sinPsi = cosPhase * sinPhi + sinPhase * cosPhi; // sin(phase + phi)
+        float cosPsi = cosPhase * cosPhi - sinPhase * sinPhi; // cos(phase + phi)
+
+        int2 position = pixel + (int2)round((pixelsPerMm * r) * float2(cosPsi, sinPsi));
+        if (any(position < 0) || any(position >= size))
+            continue;
+        float3 irradiance = _PurrSssIrradiance[position].rgb;
+        // the irradiance is 0 off SSS materials: the blur keeps its energy (no weight there)
+        if (!PurrSssTest(irradiance))
+            continue;
+        float relZ = EyeDepth(_PurrSssDepth[position]) - linearDepth;
+        // bilateral: the sample's distance in mm with its depth offset (only z needs converting)
+        float3 weight = PurrEvalBurleyDiffusionProfile(sqrt(r * r + Sq(relZ * mmPerUnit)), S) * rcpPdf;
+        totalIrradiance += weight * irradiance;
+        totalWeight += weight;
+    }
+    totalWeight = max(totalWeight, FLT_MIN);
+    float3 blurred = totalIrradiance / totalWeight;
+    _PurrSssOutput[pixel] = float4(max(color + post * (blurred - center.rgb), 0.0), 1.0);
+}

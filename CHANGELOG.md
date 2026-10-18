@@ -10,6 +10,22 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.43] - PURR 0.43 - 2026-10-18
+U38: PURR Subsurface Scattering (HDRP's screen-space subsurface scattering). PURR/Lit gets HDRP Lit's Material Type
+(_MaterialID: Standard / Subsurface Scattering), Diffusion Profile (_DiffusionProfileHash / _DiffusionProfileAsset) and
+Subsurface Mask (+ map); PurrDiffusionProfile assets (Create > Rendering > PURR Diffusion Profile: scattering distance in
+mm, texturing mode pre-and-post / post-scatter, world scale) listed in the new volume component PURR/Subsurface Scattering
+(up to 15 profiles, sample budget; render feature switch PURR Subsurface Scattering). After the opaque objects PURR/Lit's
+pass PurrSubsurface draws the SSS materials' diffuse irradiance once more over the depth (ZTest Equal; the lighting library
+adds up its diffuse part under PURR_SPLIT_DIFFUSE, the rest compiles out) with the profile; PurrSubsurfaceScattering.compute
+convolves it with HDRP's importance-sampled Normalized Burley profile (bilateral by depth, rotated per pixel and frame)
+and writes colour + post-albedo x (blurred - unblurred); Hidden/PURR/SubsurfaceComposite writes that back at the SSS
+pixels (an additive blend of the negative change was clamped by the unsigned B10G11R11 colour). The forward colour stays
+as it is where nothing scatters: without the volume the materials render as before. Demo Assets/UNaniteTest/PURR/
+Subsurface/SssDemo.unity (UNaniteUnity AgentScripts/SssTest.cs): skin sphere, marble Laocoon. Cost at 1920 x 1080 (RTX
+3060, statue close-up, budget 40): irradiance 0.14 + scattering 0.29 + composite 0.03 ms (tools/sss_qab.py).
+Not yet: transmission (thin / thick objects), Shader Graph materials, MSAA, XR.
+
 ### [17.4.42] - PURR 0.42 - 2026-10-18
 U37: the volumetric fog's filter (HDRP's Gaussian volumetric fog filter). PURR Fog's new Volumetric Filter (default on, as
 HDRP's Gaussian denoising) blurs the integrated froxel grid across the screen after the column pass: separable 5-tap

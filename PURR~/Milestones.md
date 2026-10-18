@@ -617,6 +617,28 @@ back to back): small (-0.1 ms shadows, -0.2 culling). Left: VgCull InstanceScale
 loop, PurrGIUpdate PurrGIOrder ?:, HDRP-only VgTerrainLitData. Note: the GPU ran at ~900-1600 MHz of 2115 this session
 (absolute times ~1.4x 17.4.30's). 17.4.31.
 
+## U38 - PURR Subsurface Scattering (2026-10-18, the user: "port them all: SSS, planar reflection probes, contact shadows, hair / fabric - SSS first")
+
+HDRP's screen-space subsurface scattering on URP for PURR/Lit:
+* Material: HDRP Lit's _MaterialID (0 Subsurface Scattering, 1 Standard), _DiffusionProfileHash / _DiffusionProfileAsset
+  (GUID as 4 floats, as HDRP), _SubsurfaceMask (+ _SubsurfaceMaskMap, keyword _SUBSURFACE_MASK_MAP). PurrLitShaderGUI
+  enables the pass PurrSubsurface for opaque SSS materials with a profile.
+* PurrDiffusionProfile (ScriptableObject): HDRP's profile maths (shape S = 1 / D, filter radius at 99.7 % of the CDF),
+  hash = random 23-bit mantissa with exponent 1 (a safe float). Volume PURR/Subsurface Scattering lists up to 15.
+* Pass PurrSubsurface (ZTest Equal over the forward depth, fewer variants: no lightmaps, debug, probe options): the
+  lighting library's static purrSplitDiffuse (PURR_SPLIT_DIFFUSE) adds up brdfData.diffuse x irradiance in
+  LightingPhysicallyBased, GlobalIllumination and vertex lighting; MRT irradiance / post-albedo (RGBA16F, blue tagged as
+  HDRP's TagLightingForSSS, alpha = mask) + sqrt(post-albedo), profile index (RGBA8).
+* PurrSubsurfaceScattering.compute (8 x 8, group early-out): HDRP's EvaluateSss without the LDS cache and border
+  attenuation. Compute shaders do not see global vector arrays - the profiles are set on the compute too.
+* Composite: the new colour written at SSS pixels (Blend Off) - adding a signed change clamped its negative half away on
+  the B10G11R11 camera colour (the blur only brightened).
+* Check: debug view 3 (PurrSubsurfaceScatteringPass.debugView) removes the diffuse part: the SSS objects keep only their
+  highlights - the split matches the forward lighting.
+Cost 1080p (statue close-up, budget 40): 0.14 + 0.29 + 0.03 ms. Next: transmission (HDRP's thin / thick object modes,
+Translucent material type), then planar reflection probes, contact shadows (PurrContactShadows exists - check against
+HDRP), hair / fabric.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -710,3 +732,4 @@ loop, PurrGIUpdate PurrGIOrder ?:, HDRP-only VgTerrainLitData. Note: the GPU ran
 * 2026-10-18: U35 - DoF stabilization stronger for still pixels (still camera shimmer 1.29 -> 0.95, no ghosts in motion) (17.4.40).
 * 2026-10-18: U36 - local volumetric fog density masks (3D texture, tiling, scroll; 64^3 atlas of 8 slots; ~free) (17.4.41).
 * 2026-10-18: U37 - volumetric fog XY filter (HDRP's Gaussian, geometry-aware, separable; +0.14 ms) (17.4.42).
+* 2026-10-18: U38 - PURR Subsurface Scattering (HDRP's Burley screen-space SSS for PURR/Lit; diffusion profiles in a volume; ~0.45 ms close-up 1080p) (17.4.43).

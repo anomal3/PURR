@@ -115,6 +115,10 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("HDRP's volumetric clouds where a volume enables PURR Volumetric Clouds: a cloud layer around the planet, ray marched at half or quarter resolution, lit by the main light and PURR Sky, accumulated over frames, behind the opaque objects before PURR Fog and the transparent objects. Off: no clouds, whatever the volumes say.")]
         bool m_VolumetricClouds = true;
 
+        [SerializeField, InspectorName("PURR Subsurface Scattering")]
+        [Tooltip("HDRP's screen-space subsurface scattering where a volume enables PURR Subsurface Scattering: PURR/Lit materials of Material Type Subsurface Scattering have their diffuse lighting blurred with their diffusion profile (skin, wax, marble, leaves) after the opaque objects. Off: those materials render without scattering, whatever the volumes say.")]
+        bool m_SubsurfaceScattering = true;
+
         [SerializeField, InspectorName("Light Radius Specular")]
         [Tooltip("Point and spot lights light specular highlights as spheres of their radius (the light's Radius / Baked Shadow Radius, Light.shapeRadius) instead of points: the specular lobe widens by the angle the sphere subtends (UE's source radius, HDRP's max smoothness). Highlights of small lamps on smooth glass and metal get the lamp's size and stop sparkling as the camera moves. Forward and Forward+; lights of radius 0 stay punctual.")]
         bool m_LightRadiusSpecular = true;
@@ -215,6 +219,9 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>PURR Volumetric Clouds where a volume enables them.</summary>
         public bool volumetricClouds { get => m_VolumetricClouds; set => this.SetValueAndNotify(ref m_VolumetricClouds, value); }
 
+        /// <summary>PURR Subsurface Scattering where a volume enables it.</summary>
+        public bool subsurfaceScattering { get => m_SubsurfaceScattering; set => this.SetValueAndNotify(ref m_SubsurfaceScattering, value); }
+
         /// <summary>PURR GI's lookup for the opaque lighting at half resolution.</summary>
         public bool giHalfResolution { get => m_GIHalfResolution; set => this.SetValueAndNotify(ref m_GIHalfResolution, value); }
 
@@ -256,7 +263,7 @@ namespace UnityEngine.Rendering.Universal
         static readonly PurrRenderFeatures s_StockUrp = new PurrRenderFeatures
         {
             m_SunShadows = false, m_Hbao = false, m_Reflections = false, m_AntiFlicker = false, m_Sky = false, m_ShadowCache = false,
-            m_TemporalAA = false, m_TaaBeforeDepthOfField = false, m_Fog = false, m_VolumetricClouds = false, m_LightRadiusSpecular = false, m_HorizonOcclusion = 0f,
+            m_TemporalAA = false, m_TaaBeforeDepthOfField = false, m_Fog = false, m_VolumetricClouds = false, m_SubsurfaceScattering = false, m_LightRadiusSpecular = false, m_HorizonOcclusion = 0f,
             m_BackFaceShadowing = 0f, m_MultiBounceAO = false, m_Skinning = false, m_GIHalfResolution = false, m_SunAngularDiameter = 0f,
         };
 

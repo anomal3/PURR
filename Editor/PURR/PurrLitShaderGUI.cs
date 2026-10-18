@@ -1,6 +1,7 @@
 using System;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace UnityEditor.Rendering.Universal.ShaderGUI
 {
@@ -20,6 +21,8 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
         static readonly string[] k_SurfaceTypes = { "Opaque", "Transparent" };
         static readonly string[] k_BlendModes = { "Alpha", "Additive", "Premultiply" };
         static readonly int[] k_BlendModeValues = { 0, 1, 4 }; // HDRP's BlendMode values
+        static readonly string[] k_MaterialTypes = { "Standard", "Subsurface Scattering" };
+        static readonly int[] k_MaterialTypeValues = { 1, 0 }; // HDRP's _MaterialID values
 
         static bool s_SurfaceOptions = true, s_SurfaceInputs = true, s_DetailInputs = true, s_EmissionInputs = true, s_Advanced;
 
@@ -36,6 +39,8 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                 ++EditorGUI.indentLevel;
                 var surface = P("_SurfaceType");
                 PopupFloat(surface, "Surface Type", k_SurfaceTypes, new[] { 0, 1 });
+                if (surface.floatValue < 0.5f)
+                    PopupFloat(P("_MaterialID"), "Material Type", k_MaterialTypes, k_MaterialTypeValues);
                 if (surface.floatValue > 0.5f)
                 {
                     ++EditorGUI.indentLevel;
@@ -88,6 +93,12 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                 var normal = P("_NormalMap");
                 editor.TexturePropertySingleLine(new GUIContent("Normal Map", "Tangent space normal map"), normal, normal.textureValue != null ? P("_NormalScale") : null);
                 editor.TextureScaleOffsetProperty(P("_BaseColorMap"));
+                var materialId = P("_MaterialID");
+                if (materialId != null && Mathf.RoundToInt(materialId.floatValue) == 0 && P("_SurfaceType").floatValue < 0.5f)
+                {
+                    DiffusionProfileField(materials, P("_DiffusionProfileAsset"), P("_DiffusionProfileHash"));
+                    editor.TexturePropertySingleLine(new GUIContent("Subsurface Mask", "How much the diffuse lighting scatters (0: none) - the value x the map's red channel; scales the profile's radius"), P("_SubsurfaceMaskMap"), P("_SubsurfaceMask"));
+                }
                 --EditorGUI.indentLevel;
             }
 
@@ -145,6 +156,39 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
             SetupMaterial(material);
         }
 
+        // HDRP's diffusion profile field: the asset's GUID in _DiffusionProfileAsset (4 floats), its hash in _DiffusionProfileHash
+        static void DiffusionProfileField(Material[] materials, MaterialProperty asset, MaterialProperty hash)
+        {
+            if (asset == null || hash == null)
+                return;
+            var current = AssetDatabase.LoadAssetAtPath<PurrDiffusionProfile>(AssetDatabase.GUIDToAssetPath(VectorToGuid(asset.vectorValue)));
+            EditorGUI.showMixedValue = asset.hasMixedValue;
+            EditorGUI.BeginChangeCheck();
+            var picked = (PurrDiffusionProfile)EditorGUILayout.ObjectField(new GUIContent("Diffusion Profile", "How far light scatters under the surface (a PURR Diffusion Profile asset, listed in a PURR/Subsurface Scattering volume)"), current, typeof(PurrDiffusionProfile), false);
+            EditorGUI.showMixedValue = false;
+            if (EditorGUI.EndChangeCheck())
+            {
+                asset.vectorValue = picked != null ? GuidToVector(AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(picked))) : Vector4.zero;
+                hash.floatValue = picked != null ? picked.hashAsFloat : 0f;
+            }
+            else if (current != null && !hash.hasMixedValue && BitConverter.SingleToInt32Bits(hash.floatValue) != (int)current.hash)
+                hash.floatValue = current.hashAsFloat; // the asset's hash changed (a duplicate got a new one)
+        }
+
+        static Vector4 GuidToVector(string guid)
+        {
+            if (string.IsNullOrEmpty(guid) || guid.Length != 32)
+                return Vector4.zero;
+            float F(int i) => BitConverter.Int32BitsToSingle((int)Convert.ToUInt32(guid.Substring(i * 8, 8), 16));
+            return new Vector4(F(0), F(1), F(2), F(3));
+        }
+
+        static string VectorToGuid(Vector4 v)
+        {
+            string H(float f) => ((uint)BitConverter.SingleToInt32Bits(f)).ToString("x8");
+            return H(v.x) + H(v.y) + H(v.z) + H(v.w);
+        }
+
         static void PopupFloat(MaterialProperty prop, string label, string[] names, int[] values)
         {
             if (prop == null)
@@ -188,6 +232,7 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
             CoreUtils.SetKeyword(m, "_MASKMAP", T("_MaskMap") != null);
             CoreUtils.SetKeyword(m, "_DETAIL_MAP", T("_DetailMap") != null);
             CoreUtils.SetKeyword(m, "_EMISSIVE_COLOR_MAP", T("_EmissiveColorMap") != null);
+            CoreUtils.SetKeyword(m, "_SUBSURFACE_MASK_MAP", T("_SubsurfaceMaskMap") != null);
 
             bool transparent = F("_SurfaceType") > 0.5f;
             bool alphaTest = F("_AlphaCutoffEnable") > 0.5f;
@@ -218,6 +263,7 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                 m.SetShaderPassEnabled("DepthOnly", false);
                 m.SetShaderPassEnabled("MotionVectors", false);
                 m.SetShaderPassEnabled("PurrTransparentReflections", F("_ReceivesSSRTransparent") > 0.5f);
+                m.SetShaderPassEnabled("PurrSubsurface", false);
             }
             else
             {
@@ -231,6 +277,8 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                 m.SetShaderPassEnabled("DepthOnly", true);
                 m.SetShaderPassEnabled("MotionVectors", true);
                 m.SetShaderPassEnabled("PurrTransparentReflections", false);
+                // HDRP's Material Type Subsurface Scattering (_MaterialID 0) with a diffusion profile
+                m.SetShaderPassEnabled("PurrSubsurface", Mathf.RoundToInt(F("_MaterialID", 1f)) == 0 && F("_DiffusionProfileHash") != 0f);
             }
 
             // emission for the lightmapper

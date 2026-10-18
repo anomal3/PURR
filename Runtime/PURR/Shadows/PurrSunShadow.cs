@@ -91,6 +91,9 @@ namespace UnityEngine.Rendering.Universal
         static ComputeShader s_CloudsShader;
         static Material s_CloudsMaterial;
         static int s_PruneFrame;
+        static PurrSubsurfaceScatteringPass s_SubsurfacePass;
+        static ComputeShader s_SubsurfaceShader;
+        static Material s_SubsurfaceMaterial;
 
         internal static void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
         {
@@ -104,6 +107,7 @@ namespace UnityEngine.Rendering.Universal
             AddSunShadowPasses(universal, ref renderingData, cloudShadow || rtShadow);
             AddHbaoPass(universal, ref renderingData);
             AddReflectionPasses(universal, ref renderingData);
+            AddSubsurfacePass(universal, ref renderingData);
             AddCloudsPass(universal, ref renderingData);
             AddFogPass(universal, ref renderingData);
             AddGIScreenPass(universal, ref renderingData);
@@ -128,6 +132,31 @@ namespace UnityEngine.Rendering.Universal
             s_GIScreenPass ??= new PurrGIScreenPass();
             s_GIScreenPass.Setup(s_GIScreenShader, s_GIScreenProbeShader);
             renderer.EnqueuePass(s_GIScreenPass);
+        }
+
+        // PURR Subsurface Scattering after the opaque objects, where a volume enables it (no MSAA, XR, orthographic cameras)
+        static void AddSubsurfacePass(UniversalRenderer renderer, ref RenderingData renderingData)
+        {
+            ref var cameraData = ref renderingData.cameraData;
+            var type = cameraData.cameraType;
+            if (!PurrRenderFeatures.Current.subsurfaceScattering || !SystemInfo.supportsComputeShaders || cameraData.xr.enabled ||
+                cameraData.camera.orthographic || cameraData.cameraTargetDescriptor.msaaSamples > 1 ||
+                (type != CameraType.Game && type != CameraType.SceneView))
+                return;
+            var settings = VolumeManager.instance.stack.GetComponent<PurrSubsurfaceScattering>();
+            if (settings == null || !settings.IsActive())
+                return;
+            s_SubsurfaceShader ??= Resources.Load<ComputeShader>("PurrSubsurfaceScattering");
+            if (s_SubsurfaceMaterial == null)
+            {
+                var shader = Resources.Load<Shader>("PurrSubsurfaceComposite");
+                if (shader == null || !shader.isSupported)
+                    return;
+                s_SubsurfaceMaterial = CoreUtils.CreateEngineMaterial(shader);
+            }
+            s_SubsurfacePass ??= new PurrSubsurfaceScatteringPass();
+            if (s_SubsurfacePass.Setup(s_SubsurfaceShader, s_SubsurfaceMaterial, settings))
+                renderer.EnqueuePass(s_SubsurfacePass);
         }
 
         // PURR Ray-Traced Shadows before PURR Sun Shadows' resolve (same event in deferred, enqueued first); true: enqueued

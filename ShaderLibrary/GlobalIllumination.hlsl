@@ -590,6 +590,12 @@ half PurrHorizonOcclusion(half3 viewDirectionWS, half3 normalWS, float3 vertexNo
     return half(o * o);
 }
 
+// PURR Subsurface Scattering: PURR/Lit's pass PurrSubsurface defines PURR_SPLIT_DIFFUSE - the lighting functions add their
+// diffuse part (brdfData.diffuse x irradiance) here as well, for the screen-space scattering to blur
+#if defined(PURR_SPLIT_DIFFUSE)
+static float3 purrSplitDiffuse = float3(0.0, 0.0, 0.0);
+#endif
+
 half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float clearCoatMask,
     half3 bakedGI, half occlusion, float3 positionWS,
     half3 normalWS, half3 viewDirectionWS, float2 normalizedScreenSpaceUV, half horizonOcclusion)
@@ -619,6 +625,9 @@ half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float cl
     // URP darkened corners and kerbs of light walls by the plain occlusion. The specular keeps the plain occlusion.
     half3 diffuseOcclusion = _PurrMultiBounceAO > 0.5 ? half3(GTAOMultiBounce(occlusion, brdfData.diffuse)) : half3(occlusion, occlusion, occlusion);
     half3 color = indirectDiffuse * brdfData.diffuse * diffuseOcclusion + indirectSpecular * EnvironmentBRDFSpecular(brdfData, fresnelTerm) * occlusion;
+#if defined(PURR_SPLIT_DIFFUSE)
+    purrSplitDiffuse += indirectDiffuse * brdfData.diffuse * diffuseOcclusion;
+#endif
 
     if (IsOnlyAOLightingFeatureEnabled())
     {

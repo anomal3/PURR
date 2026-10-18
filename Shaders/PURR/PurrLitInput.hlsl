@@ -51,6 +51,8 @@ half _EmissiveExposureWeight;
 half _LinkDetailsWithBase;
 half _SurfaceType;
 half _ReceivesSSRTransparent;
+float _DiffusionProfileHash;
+half _SubsurfaceMask;
 UNITY_TEXTURE_STREAMING_DEBUG_VARS;
 CBUFFER_END
 
@@ -94,6 +96,7 @@ void SetupDOTSPurrLitMaterialPropertyCaches()
 
 TEXTURE2D(_MaskMap);    SAMPLER(sampler_MaskMap);
 TEXTURE2D(_DetailMap);  SAMPLER(sampler_DetailMap);
+TEXTURE2D(_SubsurfaceMaskMap);  SAMPLER(sampler_SubsurfaceMaskMap);
 
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrExposure.hlsl"
 
@@ -196,6 +199,16 @@ half PurrDepthNormalsSmoothness(float2 uv)
 #endif
 }
 #define PURR_TRANSPARENT_REFLECTIONS (_ReceivesSSRTransparent > 0.5)
+
+// HDRP Lit's subsurface mask: the material's value x the map's red channel (Material Type Subsurface Scattering)
+half PurrSubsurfaceMask(float2 uv)
+{
+    half mask = _SubsurfaceMask;
+#if defined(_SUBSURFACE_MASK_MAP)
+    mask *= SAMPLE_TEXTURE2D(_SubsurfaceMaskMap, sampler_SubsurfaceMaskMap, uv).r;
+#endif
+    return mask;
+}
 
 // URP Lit's parallax (not in PURR/Lit)
 void ApplyPerPixelDisplacement(half3 viewDirTS, inout float2 uv)
