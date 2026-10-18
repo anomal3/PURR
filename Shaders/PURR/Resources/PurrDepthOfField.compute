@@ -19,6 +19,9 @@
 // Combine full res: "slight out of focus" - a small disc of the pixel's own CoC from the full-res colour (up to 5 px,
 //         samples whose blur reaches the pixel) - and above 4 px the CoC-aware upsampled half-res background; the
 //         foreground (near CoC from 3 px on) over it. The resolution changes only where the blur hides it
+// Stabilize (after TAA only) the result blended with its own history (reprojected with the motion vectors, clamped to the
+//         3x3 range of this frame's result) where the pixel's neighbourhood is out of focus: the depth stays
+//         TAA-jittered, so a 1-pixel band at silhouettes flipped between sharp and blurred every frame; in focus untouched
 #pragma kernel Setup
 #pragma kernel Reduce
 #pragma kernel Tiles
@@ -26,6 +29,7 @@
 #pragma kernel Gather
 #pragma kernel Filter
 #pragma kernel Combine
+#pragma kernel Stabilize
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
 
@@ -386,4 +390,67 @@ void Combine(uint3 id : SV_DispatchThreadID)
     color = color * (1.0 - fg.a) + fg.rgb;
 
     _PurrDofOutput[q] = float4(color, source.a);
+}
+
+Texture2D<float4> _PurrDofResult;       // Combine's output
+Texture2D<float4> _PurrDofHistory;      // the previous frame's stabilized result
+Texture2D<float2> _PurrDofMotion;       // URP's motion vectors (current minus previous uv)
+RWTexture2D<float4> _PurrDofHistoryOut;
+float4 _PurrDofStabilize;               // x history weight, y 1 = the history is valid
+
+[numthreads(8, 8, 1)]
+void Stabilize(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_PurrDofViewport.xy))
+        return;
+    int2 q = (int2)id.xy;
+    int2 last = (int2)_PurrDofViewport.xy - 1;
+    float4 current = _PurrDofResult.Load(int3(q, 0));
+
+    // the neighbourhood's depth: its largest CoC (in focus: no history; only where the CoC changes - silhouettes - left
+    // the evenly blurred areas' residual shimmer: quarry stool shot 1.86 instead of 1.48 for 0.07 ms less), the frontmost
+    // depth's offset (its motion)
+    float nearest = LoadDepth(q);
+    int2 offset = 0;
+    float cocMin = PurrDofCoC(nearest), cocMax = cocMin;
+    [unroll] for (int i = 0; i < 9; ++i)
+    {
+        int2 o = int2(i % 3, i / 3) - 1;
+        if (i == 4)
+            continue;
+        float d = LoadDepth(q + o);
+        float c = PurrDofCoC(d);
+        cocMin = min(cocMin, c);
+        cocMax = max(cocMax, c);
+        if (NearestDepth(nearest, d) != nearest)
+        {
+            nearest = d;
+            offset = o;
+        }
+    }
+
+    float3 color = current.rgb;
+    float w = _PurrDofStabilize.x * saturate(max(-cocMin, cocMax) - 0.5) * _PurrDofStabilize.y;
+    if (w > 0.0)
+    {
+        float2 uv = ((float2)q + 0.5) / _PurrDofViewport.xy;
+        float2 prevUV = uv - _PurrDofMotion.Load(int3(clamp(q + offset, 0, last), 0)).xy;
+        if (all(prevUV > 0.0) && all(prevUV < 1.0))
+        {
+            // the history clamped to this frame's 3x3 range (only here: in focus the colour loads are skipped)
+            float3 lo = current.rgb, hi = current.rgb;
+            [unroll] for (int k = 0; k < 9; ++k)
+            {
+                if (k == 4)
+                    continue;
+                float3 c = _PurrDofResult.Load(int3(clamp(q + int2(k % 3, k / 3) - 1, 0, last), 0)).rgb;
+                lo = min(lo, c);
+                hi = max(hi, c);
+            }
+            float3 history = _PurrDofHistory.SampleLevel(s_linear_clamp_sampler, prevUV, 0.0).rgb;
+            color = lerp(color, clamp(history, lo, hi), w);
+        }
+    }
+    _PurrDofOutput[q] = float4(color, current.a);
+    _PurrDofHistoryOut[q] = float4(color, 1.0);
 }

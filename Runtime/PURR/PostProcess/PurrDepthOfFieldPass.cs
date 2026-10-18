@@ -7,8 +7,10 @@ namespace UnityEngine.Rendering.Universal
     /// PURR: the cinematic depth of field of the HDRP fork (PHRR Cinematic) - the Depth Of Field override's mode PURR
     /// Cinematic (Shaders/PURR/Resources/PurrDepthOfField.compute). Half-resolution gather from a prefiltered pyramid (no
     /// ring / band artifacts), separate foreground and background layers, bokeh shaped by the aperture's blades, blur radii
-    /// of a real lens (URP's Bokeh mode stops at 14 pixels). Runs where URP's depth of field runs: before TAA, whose
-    /// accumulation resolves the silhouettes and the rotating sample pattern.
+    /// of a real lens (URP's Bokeh mode stops at 14 pixels). After PURR TAA by default (render feature TAA Before Depth of
+    /// Field, HDRP's order): the result then keeps a history of its own where it is out of focus (kernel Stabilize,
+    /// PurrRenderFeatures.depthOfFieldStabilization) - the depth stays TAA-jittered and the silhouettes' band flickered;
+    /// before TAA its accumulation resolves the silhouettes and the rotating sample pattern.
     /// </summary>
     internal sealed class PurrDepthOfFieldPass : PostProcessPass
     {
@@ -36,21 +38,46 @@ namespace UnityEngine.Rendering.Universal
         static readonly int s_Out2Id = Shader.PropertyToID("_PurrDofOut2");
         static readonly int s_TilesOutId = Shader.PropertyToID("_PurrDofTilesOut");
         static readonly int s_OutputId = Shader.PropertyToID("_PurrDofOutput");
+        static readonly int s_ResultId = Shader.PropertyToID("_PurrDofResult");
+        static readonly int s_HistoryId = Shader.PropertyToID("_PurrDofHistory");
+        static readonly int s_HistoryOutId = Shader.PropertyToID("_PurrDofHistoryOut");
+        static readonly int s_MotionId = Shader.PropertyToID("_PurrDofMotion");
+        static readonly int s_StabilizeId = Shader.PropertyToID("_PurrDofStabilize");
+
+        // per camera: the stabilized result of the last frame and the one being written (ping-pong)
+        sealed class History
+        {
+            public RTHandle a, b;
+            public bool aIsCurrent, valid;
+            public Vector2Int size;
+
+            public void Release()
+            {
+                a?.Release();
+                b?.Release();
+                a = b = null;
+            }
+        }
+
+        static readonly System.Collections.Generic.Dictionary<Camera, History> s_Histories = new System.Collections.Generic.Dictionary<Camera, History>();
+        static readonly System.Collections.Generic.List<Camera> s_Dead = new System.Collections.Generic.List<Camera>();
 
         ComputeShader m_Shader;
-        int m_KSetup, m_KReduce, m_KTiles, m_KDilate, m_KGather, m_KFilter, m_KCombine;
-        bool m_Temporal;
+        int m_KSetup, m_KReduce, m_KTiles, m_KDilate, m_KGather, m_KFilter, m_KCombine, m_KStabilize;
+        bool m_Temporal, m_Stabilize;
         uint m_Frame;
 
         class PassData
         {
             public ComputeShader cs;
-            public int kSetup, kReduce, kTiles, kDilate, kGather, kFilter, kCombine;
-            public Vector4 lens, limits, viewport, halfSize, sampling, aperture, zParams;
+            public int kSetup, kReduce, kTiles, kDilate, kGather, kFilter, kCombine, kStabilize;
+            public Vector4 lens, limits, viewport, halfSize, sampling, aperture, zParams, stabilize;
             public Vector2Int size, half, tiles;
             public TextureHandle source, depth, destination;
             public TextureHandle pyramid, tileMax, tileDilated, bg, fg, bgFiltered, fgFiltered;
             public TextureHandle[] levels = new TextureHandle[3];
+            public bool stabilizeOn;
+            public TextureHandle combined, motion, historyPrev, historyCurr;
         }
 
         public PurrDepthOfFieldPass()
@@ -62,13 +89,45 @@ namespace UnityEngine.Rendering.Universal
         public override void Dispose()
         {
             m_Shader = null;
+            foreach (var h in s_Histories.Values)
+                h.Release();
+            s_Histories.Clear();
         }
 
         /// <param name="temporal">TAA runs after the depth of field: the sample pattern rotates every frame and the
         /// composite uses each pixel's own (jittered) depth; TAA resolves both.</param>
-        public void Setup(bool temporal)
+        /// <param name="stabilize">TAA ran before the depth of field: the result gets a history of its own where it is out
+        /// of focus (kernel Stabilize).</param>
+        public void Setup(bool temporal, bool stabilize = false)
         {
             m_Temporal = temporal;
+            m_Stabilize = stabilize;
+        }
+
+        static History HistoryFor(Camera camera, Vector2Int size)
+        {
+            s_Dead.Clear();
+            foreach (var kv in s_Histories)
+                if (kv.Key == null)
+                    s_Dead.Add(kv.Key);
+            foreach (var c in s_Dead)
+            {
+                s_Histories[c].Release();
+                s_Histories.Remove(c);
+            }
+            if (!s_Histories.TryGetValue(camera, out var h))
+                s_Histories[camera] = h = new History();
+            if (h.a == null || h.size != size)
+            {
+                h.Release();
+                h.a = RTHandles.Alloc(size.x, size.y, colorFormat: GraphicsFormat.R16G16B16A16_SFloat, enableRandomWrite: true,
+                    filterMode: FilterMode.Bilinear, wrapMode: TextureWrapMode.Clamp, name: "PURR DoF History A " + camera.name);
+                h.b = RTHandles.Alloc(size.x, size.y, colorFormat: GraphicsFormat.R16G16B16A16_SFloat, enableRandomWrite: true,
+                    filterMode: FilterMode.Bilinear, wrapMode: TextureWrapMode.Clamp, name: "PURR DoF History B " + camera.name);
+                h.size = size;
+                h.valid = false;
+            }
+            return h;
         }
 
         bool LoadShader()
@@ -85,6 +144,7 @@ namespace UnityEngine.Rendering.Universal
             m_KGather = m_Shader.FindKernel("Gather");
             m_KFilter = m_Shader.FindKernel("Filter");
             m_KCombine = m_Shader.FindKernel("Combine");
+            m_KStabilize = m_Shader.FindKernel("Stabilize");
             return true;
         }
 
@@ -170,6 +230,7 @@ namespace UnityEngine.Rendering.Universal
                 data.kGather = m_KGather;
                 data.kFilter = m_KFilter;
                 data.kCombine = m_KCombine;
+                data.kStabilize = m_KStabilize;
                 data.size = size;
                 data.half = half;
                 data.tiles = tiles;
@@ -204,6 +265,26 @@ namespace UnityEngine.Rendering.Universal
                 data.fg = builder.CreateTransientTexture(layer);
                 data.bgFiltered = builder.CreateTransientTexture(layer);
                 data.fgFiltered = builder.CreateTransientTexture(layer);
+
+                // after TAA: Combine into a transient, Stabilize blends it with the camera's history into the destination
+                float stabilizeWeight = Mathf.Clamp(PurrRenderFeatures.depthOfFieldStabilization, 0f, 0.98f);
+                data.stabilizeOn = m_Stabilize && stabilizeWeight > 0f && resourceData.motionVectorColor.IsValid();
+                if (data.stabilizeOn)
+                {
+                    var history = HistoryFor(camera, size);
+                    data.stabilize = new Vector4(stabilizeWeight,history.valid ? 1f : 0f, 0f, 0f);
+                    data.historyPrev = renderGraph.ImportTexture(history.aIsCurrent ? history.a : history.b);
+                    data.historyCurr = renderGraph.ImportTexture(history.aIsCurrent ? history.b : history.a);
+                    history.aIsCurrent = !history.aIsCurrent;
+                    history.valid = true;
+                    builder.UseTexture(data.historyPrev, AccessFlags.Read);
+                    builder.UseTexture(data.historyCurr, AccessFlags.Write);
+                    data.motion = resourceData.motionVectorColor;
+                    builder.UseTexture(data.motion, AccessFlags.Read);
+                    var combinedDesc = new TextureDesc(size.x, size.y)
+                    { format = dstDesc.format, enableRandomWrite = true, name = "PURR DoF Combined" };
+                    data.combined = builder.CreateTransientTexture(combinedDesc);
+                }
 
                 builder.SetRenderFunc(static (PassData d, UnsafeGraphContext ctx) => Execute(d, CommandBufferHelpers.GetNativeCommandBuffer(ctx.cmd)));
             }
@@ -272,8 +353,20 @@ namespace UnityEngine.Rendering.Universal
                 cmd.SetComputeTextureParam(cs, d.kCombine, s_DepthId, d.depth);
                 cmd.SetComputeTextureParam(cs, d.kCombine, s_BgId, d.bgFiltered);
                 cmd.SetComputeTextureParam(cs, d.kCombine, s_FgId, d.fgFiltered);
-                cmd.SetComputeTextureParam(cs, d.kCombine, s_OutputId, d.destination);
+                cmd.SetComputeTextureParam(cs, d.kCombine, s_OutputId, d.stabilizeOn ? d.combined : d.destination);
                 cmd.DispatchCompute(cs, d.kCombine, (d.size.x + 7) / 8, (d.size.y + 7) / 8, 1);
+
+                if (d.stabilizeOn)
+                {
+                    cmd.SetComputeVectorParam(cs, s_StabilizeId, d.stabilize);
+                    cmd.SetComputeTextureParam(cs, d.kStabilize, s_DepthId, d.depth);
+                    cmd.SetComputeTextureParam(cs, d.kStabilize, s_ResultId, d.combined);
+                    cmd.SetComputeTextureParam(cs, d.kStabilize, s_HistoryId, d.historyPrev);
+                    cmd.SetComputeTextureParam(cs, d.kStabilize, s_MotionId, d.motion);
+                    cmd.SetComputeTextureParam(cs, d.kStabilize, s_OutputId, d.destination);
+                    cmd.SetComputeTextureParam(cs, d.kStabilize, s_HistoryOutId, d.historyCurr);
+                    cmd.DispatchCompute(cs, d.kStabilize, (d.size.x + 7) / 8, (d.size.y + 7) / 8, 1);
+                }
             }
         }
     }

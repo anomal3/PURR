@@ -190,6 +190,12 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>A/B switch of TAA Before Depth of Field for tools (the settings' setters throw in Play Mode from outside).</summary>
         public static bool taaBeforeDepthOfFieldEnabled = true;
 
+        /// <summary>
+        /// With TAA before PURR Cinematic depth of field: the history weight of the depth of field's result where the
+        /// neighbourhood is out of focus (the silhouettes' band of TAA-jittered depth stops flickering); 0: off.
+        /// </summary>
+        public static float depthOfFieldStabilization = 0.85f;
+
         /// <summary>PURR Fog where a volume enables it.</summary>
         public bool fog { get => m_Fog; set => this.SetValueAndNotify(ref m_Fog, value); }
 

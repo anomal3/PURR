@@ -234,7 +234,7 @@ namespace UnityEngine.Rendering.Universal
                 }
                 else if (depthOfField.mode.value == DepthOfFieldMode.PurrCinematic) // PURR: the HDRP fork's cinematic depth of field
                 {
-                    m_PurrDepthOfFieldPass.Setup(useTemporalAA && !purrTaaFirst);
+                    m_PurrDepthOfFieldPass.Setup(useTemporalAA && !purrTaaFirst, purrTaaFirst);
                     m_PurrDepthOfFieldPass.RecordRenderGraph(renderGraph, frameData);
                 }
                 else

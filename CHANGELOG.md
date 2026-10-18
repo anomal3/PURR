@@ -10,6 +10,18 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.37] - PURR 0.37 - 2026-10-18
+U32: the depth of field's contour shimmer (the user's review of the 0.27 video). With PURR TAA before PURR Cinematic depth
+of field (the default, HDRP's order) the colour is TAA-resolved but the depth stays TAA-jittered: a 1-pixel band at
+silhouettes flipped between sharp and blurred every frame. New kernel Stabilize after Combine: the result blended with
+its own per-camera history (reprojected with URP's motion vectors of the frontmost depth around the pixel, clamped to the
+3x3 range of this frame's result), weight 0.85 where the neighbourhood's CoC exceeds 0.5 px - in focus untouched, no
+history blur on sharp detail. PurrRenderFeatures.depthOfFieldStabilization (0: off). Quarry stool shot (85 mm f/1.8,
+UNaniteUnity tools/dof_stab_ab.cmd + flick_frames.py): top 1 % flicker 2.46 -> 1.47, mean 0.589 -> 0.518; Bistro Vespa
+(bokeh of the street lights): 4.75 -> 4.63, mean 1.33 -> 1.19. Weight 0.92 gained nothing (1.46); a mask on the CoC's
+range only (silhouettes) saved 0.07 ms but kept the evenly blurred areas' shimmer (1.86). Cost at 1920 x 1080 (RTX 3060,
+mostly defocused frame): +0.17 ms (tools/dof_stab_qab.py).
+
 ### [17.4.36] - PURR 0.36 - 2026-10-18
 U31: PURR Local Volumetric Fog (HDRP's Local Volumetric Fog). A component (Add Component > Rendering, or GameObject >
 Rendering > PURR Local Volumetric Fog) with a box (Size in the object's space: position, rotation and scale apply), its

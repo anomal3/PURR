@@ -582,6 +582,9 @@ band) - reverted. TAA after the depth of field (PurrRenderFeatures.taaBeforeDept
 Pitfalls: a test's "no DoF" variant left the quarry profile's depth of field Off in memory (every later capture had no
 DoF; tools/dof_restore.cs); qab.py variants that change PurrRenderFeatures.Current outlive the run (giHalfResolution was
 left on). 17.4.29.
+U32 (17.4.37) - the shimmer fixed on the result instead of the CoC: kernel Stabilize (after TAA only) blends the depth of
+field's output with its own history (motion vectors, 3x3 clamp of this frame's output) where the 3x3 CoC exceeds 0.5 px.
+Stool 2.46 -> 1.47, Vespa 4.75 -> 4.63; +0.17 ms 1080p. PurrRenderFeatures.depthOfFieldStabilization (0.85; 0: off).
 
 ## U25 - PURR GI's cost in the opaque pass (2026-10-17, the user: "features should be cheap")
 
@@ -701,3 +704,4 @@ loop, PurrGIUpdate PurrGIOrder ?:, HDRP-only VgTerrainLitData. Note: the GPU ran
 * 2026-10-18: U29 - lamp shadows in PURR Volumetric Fog (URP's additional light shadow atlas; +0.1 ms for 4 lights) (17.4.34).
 * 2026-10-18: U30 - VGeo's sun clipmap and the clouds' shadow in PURR Volumetric Fog (+0.05 ms) (17.4.35).
 * 2026-10-18: U31 - PURR Local Volumetric Fog boxes (+0.01 ms per box) (17.4.36).
+* 2026-10-18: U32 - depth of field contour shimmer: the result's own history after TAA (-40 % flicker, +0.17 ms) (17.4.37).
