@@ -40,6 +40,16 @@ Shader "PURR/Lit"
         _ThicknessMap("Thickness Map", 2D) = "white" {}
         _ThicknessRemap("Thickness Remap", Vector) = (0, 1, 0, 0)
 
+        // Material Types Fabric Cotton/Wool (10), Fabric Silk (11), Hair (12) - HDRP's Fabric and Hair (Kajiya-Kay) inputs
+        _SpecularColor("Specular Color", Color) = (0.2, 0.2, 0.2, 1)
+        _Anisotropy("Anisotropy", Range(-1.0, 1.0)) = 0.0
+        _SecondarySpecularColor("Secondary Specular Color", Color) = (0.5, 0.5, 0.5, 1)
+        _SpecularShift("Specular Shift", Range(-1.0, 1.0)) = 0.1
+        _SecondarySpecularShift("Secondary Specular Shift", Range(-1.0, 1.0)) = -0.1
+        _SecondarySmoothness("Secondary Smoothness", Range(0.0, 1.0)) = 0.5
+        _TransmissionColor("Transmission Color", Color) = (0.3, 0.195, 0.09, 1)
+        _RimTransmissionIntensity("Rim Transmission Intensity", Range(0.0, 2.0)) = 0.2
+
         [HDR] _EmissiveColor("Emissive Color", Color) = (0, 0, 0)
         _EmissiveColorMap("Emissive Map", 2D) = "white" {}
         [ToggleUI] _AlbedoAffectEmissive("Albedo Affects Emission", Float) = 0.0
@@ -122,6 +132,7 @@ Shader "PURR/Lit"
             #pragma shader_feature_local_fragment _ _ALPHAPREMULTIPLY_ON _ALPHAMODULATE_ON
             #pragma shader_feature_local_fragment _MATERIAL_FEATURE_TRANSMISSION
             #pragma shader_feature_local_fragment _THICKNESSMAP
+            #pragma shader_feature_local _ _PURR_FABRIC_COTTON _PURR_FABRIC_SILK _PURR_HAIR
 
             // -------------------------------------
             // Universal Pipeline keywords

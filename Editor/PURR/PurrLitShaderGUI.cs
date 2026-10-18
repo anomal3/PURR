@@ -21,8 +21,8 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
         static readonly string[] k_SurfaceTypes = { "Opaque", "Transparent" };
         static readonly string[] k_BlendModes = { "Alpha", "Additive", "Premultiply" };
         static readonly int[] k_BlendModeValues = { 0, 1, 4 }; // HDRP's BlendMode values
-        static readonly string[] k_MaterialTypes = { "Standard", "Subsurface Scattering", "Translucent" };
-        static readonly int[] k_MaterialTypeValues = { 1, 0, 5 }; // HDRP's _MaterialID values
+        static readonly string[] k_MaterialTypes = { "Standard", "Subsurface Scattering", "Translucent", "Fabric Cotton/Wool", "Fabric Silk", "Hair (Kajiya-Kay)" };
+        static readonly int[] k_MaterialTypeValues = { 1, 0, 5, 10, 11, 12 }; // HDRP Lit's _MaterialID values; 10-12 PURR's (HDRP's Fabric / Hair shaders)
 
         static bool s_SurfaceOptions = true, s_SurfaceInputs = true, s_DetailInputs = true, s_EmissionInputs = true, s_Advanced;
 
@@ -95,6 +95,21 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                 editor.TextureScaleOffsetProperty(P("_BaseColorMap"));
                 var materialId = P("_MaterialID");
                 int id = materialId != null ? Mathf.RoundToInt(materialId.floatValue) : 1;
+                if (id >= 10 && id <= 12)
+                {
+                    editor.ShaderProperty(P("_SpecularColor"), new GUIContent(id == 12 ? "Specular Color" : "Sheen / Specular Color", id == 10 ? "Tint of the fuzz (Charlie sheen; no Fresnel)" : id == 11 ? "Specular colour (F0) of the silk" : "Tint of the primary (white) lobe"));
+                    if (id == 11)
+                        editor.ShaderProperty(P("_Anisotropy"), new GUIContent("Anisotropy", "Stretch of the highlight along the tangent (+) or bitangent (-)"));
+                    if (id == 12)
+                    {
+                        editor.ShaderProperty(P("_SpecularShift"), new GUIContent("Specular Shift", "Shift of the primary lobe along the strand"));
+                        editor.ShaderProperty(P("_SecondarySpecularColor"), new GUIContent("Secondary Specular Color", "Tint of the secondary (coloured) lobe; also the environment's"));
+                        editor.ShaderProperty(P("_SecondarySmoothness"), new GUIContent("Secondary Smoothness"));
+                        editor.ShaderProperty(P("_SecondarySpecularShift"), new GUIContent("Secondary Specular Shift"));
+                        editor.ShaderProperty(P("_TransmissionColor"), new GUIContent("Transmission Color", "Light through the hair from behind"));
+                        editor.ShaderProperty(P("_RimTransmissionIntensity"), new GUIContent("Rim Transmission Intensity"));
+                    }
+                }
                 if ((id == 0 || id == 5) && P("_SurfaceType").floatValue < 0.5f)
                 {
                     DiffusionProfileField(materials, P("_DiffusionProfileAsset"), P("_DiffusionProfileHash"));
@@ -258,6 +273,10 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                                 ((materialId == 0 && F("_TransmissionEnable", 1f) > 0.5f) || materialId == 5);
             CoreUtils.SetKeyword(m, "_MATERIAL_FEATURE_TRANSMISSION", transmission);
             CoreUtils.SetKeyword(m, "_THICKNESSMAP", transmission && T("_ThicknessMap") != null);
+            // PURR's fabric / hair material types (forward / Forward+; deferred lighting shades their GBuffer as Standard)
+            CoreUtils.SetKeyword(m, "_PURR_FABRIC_COTTON", materialId == 10);
+            CoreUtils.SetKeyword(m, "_PURR_FABRIC_SILK", materialId == 11);
+            CoreUtils.SetKeyword(m, "_PURR_HAIR", materialId == 12);
 
             bool transparent = F("_SurfaceType") > 0.5f;
             bool alphaTest = F("_AlphaCutoffEnable") > 0.5f;

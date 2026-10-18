@@ -90,7 +90,7 @@ void InitializeInputData(Varyings input, half3 normalTS, out InputData inputData
     float3 bitangent = sgn * cross(input.normalWS.xyz, input.tangentWS.xyz);
     half3x3 tangentToWorld = half3x3(input.tangentWS.xyz, bitangent.xyz, input.normalWS.xyz);
 
-    #if defined(_NORMALMAP)
+    #if defined(_NORMALMAP) || defined(PURR_SPECIAL_BSDF) // PURR: fabric / hair need the frame without a normal map too
     inputData.tangentToWorld = tangentToWorld;
     #endif
     inputData.normalWS = TransformTangentToWorld(normalTS, tangentToWorld);

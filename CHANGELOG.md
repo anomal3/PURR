@@ -10,6 +10,19 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.46] - PURR 0.46 - 2026-10-18
+U41: fabric and hair for PURR/Lit (HDRP's Fabric and Hair shaders). New Material Types (_MaterialID 10-12, keywords
+_PURR_FABRIC_COTTON / _PURR_FABRIC_SILK / _PURR_HAIR): Fabric Cotton/Wool - Charlie sheen (D_Charlie x V_Ashikhmin, the
+Specular Color as the fuzz tint) + HDRP's fabric Lambert, the environment through the sheen's directional albedo
+(HDRP's Charlie FGD, integrated offline into a 16 x 16 table); Fabric Silk - anisotropic GGX (Smith joint, Anisotropy) +
+Disney diffuse, the environment through HDRP's stretched normal and roughness; Hair (Kajiya-Kay, HDRP's Approximate) - two
+shifted lobes (Specular Color / Shift, Secondary Specular Color / Smoothness / Shift), the scatter and rim transmission
+(Transmission Color, Rim Transmission Intensity), the strand along the UV's v. PurrFabricHair.hlsl replaces URP's
+LightingPhysicallyBased and the environment BRDF for them (other shaders compile nothing new). URP's InitializeInputData
+now keeps the tangent frame for them without a normal map. Forward / Forward+ (deferred lighting shades their GBuffer as
+Standard). Demo Assets/UNaniteTest/PURR/FabricHair/ (UNaniteUnity AgentScripts/FabricHairTest.cs). Not ported: HDRP's
+Marschner hair, fabric thread maps / fuzz detail.
+
 ### [17.4.45] - PURR 0.45 - 2026-10-18
 U40: PURR Contact Shadows for point and spot lights. Compared with HDRP: the main light's contact shadows were already
 HDRP's ScreenSpaceShadowRayCast (same dither, view-axis threshold, vignette, fades, per-light opt-in); missing were HDRP's

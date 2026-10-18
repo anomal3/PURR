@@ -659,6 +659,17 @@ punctual lights (its DeferredContactShadow loops the tile's lights and stores a 
 changelog. Per-light result in the demo: the warm lamp's contact shadow shows the spot's blue light inside it and vice
 versa. 0.16 ms per light at 1080p. Next from the list: hair / fabric shaders.
 
+## U41 - fabric and hair (2026-10-18, the list's last item: "hair / fabric shaders")
+
+HDRP's Fabric (cotton/wool, silk) and Hair (Kajiya-Kay) as PURR/Lit material types - see the 17.4.46 changelog. Found:
+URP's InitializeInputData keeps inputData.tangentToWorld only with _NORMALMAP (silk and hair had a zero tangent: silk white,
+hair without highlights). EDITOR CRASHES EXPLAINED: a scripted Camera.Render compiles every missing PURR/Lit variant
+synchronously (~27 s each now - the forward fragment is ~167 KB of DXBC); after a shader-library change a new scene needs
+many, the main thread blocks for minutes and Unity dies on a D3D12 fence timeout (no TDR, no Aftermath dump). Tools: build
+the scene without rendering, tools/prewarm.cs (one render with asynchronous compilation), tools/shader_idle.py, then
+render. The variant compile time (27 s vs ~11 s before the PURR feature ports) matters for player builds - a candidate
+for trimming. List done: SSS, planar probes, contact shadows, hair / fabric.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -755,3 +766,4 @@ versa. 0.16 ms per light at 1080p. Next from the list: hair / fabric shaders.
 * 2026-10-18: U38 - PURR Subsurface Scattering (HDRP's Burley screen-space SSS for PURR/Lit; diffusion profiles in a volume; ~0.45 ms close-up 1080p) (17.4.43).
 * 2026-10-18: U39 - SSS transmission (thin / thick, Translucent) and PURR Planar Reflection Probe (mirrored capture, filtered mips; +1.1 ms) (17.4.44).
 * 2026-10-18: U40 - contact shadows of point / spot lights (up to 24, HDRP's punctual contact shadows; 0.16 ms per light) (17.4.45).
+* 2026-10-18: U41 - fabric (cotton/wool, silk) and hair (Kajiya-Kay) material types for PURR/Lit (17.4.46).

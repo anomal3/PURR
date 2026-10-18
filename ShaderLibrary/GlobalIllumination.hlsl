@@ -10,6 +10,7 @@
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrGIScreen.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrReflections.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrPlanar.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrFabricHair.hlsl"
 
 #define AMBIENT_PROBE_BUFFER 0
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/AmbientProbe.hlsl"
@@ -611,11 +612,16 @@ half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float cl
     half3 reflectVector = reflect(-viewDirectionWS, normalWS);
     half NoV = saturate(dot(normalWS, viewDirectionWS));
     half fresnelTerm = Pow4(1.0 - NoV);
+    float iblPerceptualRoughness = brdfData.perceptualRoughness;
+#if defined(PURR_SPECIAL_BSDF)
+    // PURR: fabric / hair - HDRP's reflection direction and roughness for their lobes (PurrFabricHair.hlsl)
+    PurrSpecialReflection(normalWS, viewDirectionWS, brdfData.perceptualRoughness, reflectVector, iblPerceptualRoughness);
+#endif
 
     // PURR: ambient and reflections in physical units - PURR GI's probes where they are (not for lightmapped renderers) -
     // pre-exposed (PurrExposure.hlsl)
     float3 indirectDiffuse = bakedGI;
-    float3 indirectSpecular = GlossyEnvironmentReflection(reflectVector, positionWS, brdfData.perceptualRoughness, 1.0h, normalizedScreenSpaceUV);
+    float3 indirectSpecular = GlossyEnvironmentReflection(reflectVector, positionWS, iblPerceptualRoughness, 1.0h, normalizedScreenSpaceUV);
     // PURR GI and PURR Reflections need ray tracing: not on mobile (Quest, Android, iOS), where their code alone - the probe
     // lookup's unrolled loops - took the registers of every lit fragment (Quest 2: a lit ground plane 10.6 ms vs Simple Lit 3.1)
 #if !defined(SHADER_API_MOBILE)
@@ -634,7 +640,12 @@ half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float cl
     // feature Multi-Bounce AO): light bounced inside the occluded crevice brightens it the more, the brighter the surface -
     // URP darkened corners and kerbs of light walls by the plain occlusion. The specular keeps the plain occlusion.
     half3 diffuseOcclusion = _PurrMultiBounceAO > 0.5 ? half3(GTAOMultiBounce(occlusion, brdfData.diffuse)) : half3(occlusion, occlusion, occlusion);
+#if defined(PURR_SPECIAL_BSDF)
+    half3 color = indirectDiffuse * brdfData.diffuse * diffuseOcclusion * PurrSpecialDiffuseFGD(brdfData.perceptualRoughness) +
+                  indirectSpecular * PurrSpecialSpecularFGD(NoV, brdfData.perceptualRoughness) * occlusion;
+#else
     half3 color = indirectDiffuse * brdfData.diffuse * diffuseOcclusion + indirectSpecular * EnvironmentBRDFSpecular(brdfData, fresnelTerm) * occlusion;
+#endif
 #if defined(PURR_SPLIT_DIFFUSE)
     purrSplitDiffuse += indirectDiffuse * brdfData.diffuse * diffuseOcclusion;
 #endif

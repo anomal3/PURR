@@ -9,6 +9,10 @@
 #if defined(_DETAIL_MAP) && !defined(PURR_LIT_DEPTH_NORMALS)
 #define _DETAIL
 #endif
+// fabric and hair need the tangent frame (silk's anisotropy, the hair strand, the geometric normal)
+#if (defined(_PURR_FABRIC_COTTON) || defined(_PURR_FABRIC_SILK) || defined(_PURR_HAIR)) && !defined(_DETAIL) && defined(PURR_LIT_FORWARD)
+#define _DETAIL
+#endif
 
 #if defined(PURR_LIT_FORWARD) || defined(PURR_LIT_SUBSURFACE)
 #include "Packages/com.unity.render-pipelines.universal/Shaders/LitForwardPass.hlsl"

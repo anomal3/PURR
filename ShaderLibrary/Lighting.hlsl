@@ -50,6 +50,10 @@ half3 LightingPhysicallyBased(BRDFData brdfData, BRDFData brdfDataClearCoat,
     half3 normalWS, half3 viewDirectionWS,
     half clearCoatMask, bool specularHighlightsOff)
 {
+#if defined(PURR_SPECIAL_BSDF)
+    // PURR: fabric / hair (PurrFabricHair.hlsl)
+    return PurrSpecialBSDF(brdfData, lightColor, lightDirectionWS, lightAttenuation, normalWS, viewDirectionWS);
+#endif
     half NdotL = saturate(dot(normalWS, lightDirectionWS));
     half3 radiance = lightColor * (lightAttenuation * NdotL);
 
@@ -397,6 +401,9 @@ half4 UniversalFragmentPBR(InputData inputData, SurfaceData surfaceData)
 
     // Clear-coat calculation...
     BRDFData brdfDataClearCoat = CreateClearCoatBRDFData(surfaceData, brdfData);
+#if defined(PURR_SPECIAL_BSDF)
+    PurrSetupSpecialFrame(inputData.tangentToWorld, inputData.normalWS); // PURR: fabric / hair's tangent frame
+#endif
     half4 shadowMask = CalculateShadowMask(inputData);
     AmbientOcclusionFactor aoFactor = CreateAmbientOcclusionFactor(inputData, surfaceData);
     uint meshRenderingLayers = GetMeshRenderingLayer();

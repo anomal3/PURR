@@ -55,6 +55,15 @@ float _DiffusionProfileHash;
 half _SubsurfaceMask;
 half _Thickness;
 float4 _ThicknessRemap;
+// Material Types Fabric / Hair (PurrFabricHair.hlsl)
+half4 _SpecularColor;
+half4 _SecondarySpecularColor;
+half4 _TransmissionColor;
+half _Anisotropy;
+half _SpecularShift;
+half _SecondarySpecularShift;
+half _SecondarySmoothness;
+half _RimTransmissionIntensity;
 UNITY_TEXTURE_STREAMING_DEBUG_VARS;
 CBUFFER_END
 
