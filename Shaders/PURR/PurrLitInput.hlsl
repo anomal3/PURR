@@ -64,6 +64,9 @@ half _SpecularShift;
 half _SecondarySpecularShift;
 half _SecondarySmoothness;
 half _RimTransmissionIntensity;
+half _CuticleAngle;
+half _RadialSmoothness;
+half _HairScatter;
 UNITY_TEXTURE_STREAMING_DEBUG_VARS;
 CBUFFER_END
 

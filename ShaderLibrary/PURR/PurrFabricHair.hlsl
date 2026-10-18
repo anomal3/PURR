@@ -11,8 +11,13 @@
 // integrated offline). Silk: anisotropic GGX (Smith joint) + Disney diffuse, the environment through HDRP's stretched
 // normal. Hair: Kajiya-Kay's two shifted lobes (primary: specular colour, secondary: secondary colour, smoothness), the
 // scatter / rim transmission hack, Lambert diffuse; the strand runs along the UV's v (HDRP's default (0, -1, 0)).
+// Hair Marschner (_PURR_HAIR_MARSCHNER, HDRP's Physical hair without its LUTs): the R, TT and TRT paths - HDRP's Gaussian
+// longitudinal scattering (cuticle tilt; widths roughness x 1 / 0.5 / 2 as Karis') and attenuations (Fresnel, absorption from the base
+// colour by Chiang's mapping), Karis' fits for the azimuthal terms ("Physically Based Hair Shading in Unreal", in place of
+// HDRP's preintegrated azimuthal texture) and Karis' multiple scattering approximation (wrapped Kajiya-Kay diffuse,
+// sqrt(base colour), tinted in the shadow; _HairScatter). No diffuse lobe.
 
-#if defined(_PURR_FABRIC_COTTON) || defined(_PURR_FABRIC_SILK) || defined(_PURR_HAIR)
+#if defined(_PURR_FABRIC_COTTON) || defined(_PURR_FABRIC_SILK) || defined(_PURR_HAIR) || defined(_PURR_HAIR_MARSCHNER)
 #define PURR_SPECIAL_BSDF
 
 static float3 purrTangentWS = float3(1.0, 0.0, 0.0);
@@ -83,6 +88,78 @@ float PurrCharlieFGD(float NdotV, float perceptualRoughness)
 }
 #endif
 
+#if defined(_PURR_HAIR_MARSCHNER)
+// HDRP's Gaussian: beta is the variance (roughness = perceptual^2)
+float3 PurrHairGaussian(float3 thetaH, float3 beta)
+{
+    beta = max(beta, 1e-5);
+    return rsqrt(TWO_PI * beta) * exp(-thetaH * thetaH / (2.0 * beta));
+}
+
+// Chiang et al. 2016 (HDRP's AbsorptionFromReflectance): absorption from the hair's colour, radial roughness beta
+float3 PurrHairAbsorption(float3 color, float beta)
+{
+    float d = (((((0.245 * beta) + 5.574) * beta - 10.73) * beta + 2.532) * beta - 0.215) * beta + 5.969;
+    float3 l = log(max(color, 1e-3)) / d;
+    return l * l;
+}
+
+// R + TT + TRT (+ multiple scattering) for light L and view V around the strand T; skipTT for the environment (HDRP)
+float3 PurrMarschner(float3 V, float3 L, float3 T, float3 color, float perceptualRoughness, float shadow, bool skipTT)
+{
+    float sinThetaO = clamp(dot(T, V), -1.0, 1.0);
+    float sinThetaI = clamp(dot(T, L), -1.0, 1.0);
+    float thetaO = FastASin(sinThetaO);
+    float thetaI = FastASin(sinThetaI);
+    float thetaH = (thetaI + thetaO) * 0.5;
+    float cosThetaD = cos((thetaO - thetaI) * 0.5);
+    float cosThetaO = cos(thetaO);
+    float3 vp = V - sinThetaO * T;
+    float3 lp = L - sinThetaI * T;
+    float cosPhi = dot(lp, vp) * rsqrt(dot(lp, lp) * dot(vp, vp) + 1e-5);
+    float sinThetaT = sinThetaO / 1.55;
+    float cosThetaT = sqrt(saturate(1.0 - sinThetaT * sinThetaT));
+
+    float cuticle = radians(_CuticleAngle);
+    float3 alpha = float3(-cuticle, cuticle * 0.5, cuticle * 1.5);
+    // longitudinal widths as Karis': the standard deviation = roughness (R), / 2 (TT), x 2 (TRT) - HDRP's variance =
+    // roughness spread R's highlight over ~17 degrees at smoothness 0.7: no visible band on dark hair
+    float roughness = PerceptualRoughnessToRoughness(perceptualRoughness);
+    float3 sigma = max(float3(roughness, roughness * 0.5, roughness * 2.0), 0.02);
+    float3 M = PurrHairGaussian(thetaH - alpha, sigma * sigma);
+    float etaPrime = 1.19 / cosThetaD + 0.36 * cosThetaD; // Karis' modified index for IOR 1.55
+    float3 mu = PurrHairAbsorption(color, 1.0 - _RadialSmoothness);
+    const float f0 = 0.0465;
+
+    // R
+    float3 S = M.x * 0.25 * sqrt(saturate(0.5 + 0.5 * cosPhi)) * F_Schlick(f0, sqrt(saturate(0.5 + 0.5 * dot(L, V))));
+    // TT (h = 0)
+    if (!skipTT)
+    {
+        float F = F_Schlick(f0, cosThetaO);
+        float3 Tr = exp(-mu * (2.0 / max(cosThetaT, 1e-3)));
+        S += M.y * exp(-3.65 * cosPhi - 3.98) * (1.0 - F) * (1.0 - F) * Tr;
+    }
+    // TRT (h = sqrt(3) / 2)
+    {
+        float F = F_Schlick(f0, cosThetaO * 0.5);
+        float sinGammaT = 0.86602540378 / etaPrime;
+        float cosGammaT = sqrt(saturate(1.0 - sinGammaT * sinGammaT));
+        float3 Tr = exp(-mu * (2.0 * cosGammaT / max(cosThetaT, 1e-3)));
+        S += M.z * exp(17.0 * cosPhi - 16.78) * (1.0 - F) * (1.0 - F) * F * Tr * Tr;
+    }
+    S = max(S, 0.0);
+    // Karis' multiple scattering: wrapped diffuse around the fibre, tinted where the light is shadowed
+    float kajiya = 1.0 - abs(sinThetaI);
+    float3 fakeNormal = SafeNormalize(V - T * sinThetaO);
+    float wrapNdotL = saturate((dot(fakeNormal, L) + 1.0) * 0.25);
+    float luma = max(dot(color, float3(0.2126, 0.7152, 0.0722)), 1e-4);
+    float3 scatterTint = pow(max(color / luma, 1e-4), 1.0 - saturate(shadow));
+    S += INV_PI * lerp(wrapNdotL, kajiya, 0.33) * _HairScatter * sqrt(max(color, 0.0)) * scatterTint;
+    return S * PI; // URP's lights carry no 1 / PI
+}
+#endif
+
 // direct light: (diffuse + specular) x the light, N.L included (URP's LightingPhysicallyBased)
 half3 PurrSpecialBSDF(BRDFData brdfData, half3 lightColor, half3 L, float attenuation, half3 N, half3 V)
 {
@@ -111,6 +188,10 @@ half3 PurrSpecialBSDF(BRDFData brdfData, half3 lightColor, half3 L, float attenu
     float DV = DV_SmithJointGGXAniso(dot(T, H), dot(B, H), NdotH, clampedNdotV, dot(T, L), dot(B, L), abs(NdotL), roughnessT, roughnessB, partLambdaV);
     specular = F_Schlick(_SpecularColor.rgb, LdotH) * (DV * PI * clampedNdotL);
     diffuse = brdfData.diffuse * (DisneyDiffuseNoPI(clampedNdotV, abs(NdotL), LdotV, perceptualRoughness) * clampedNdotL);
+#elif defined(_PURR_HAIR_MARSCHNER)
+    // the light's shadow inside the attenuation (multiple scattering's tint)
+    specular = PurrMarschner(V, L, -purrBitangentWS, brdfData.albedo, perceptualRoughness, attenuation, false);
+    diffuse = 0.0;
 #else // _PURR_HAIR
     float3 T = -purrBitangentWS; // the strand: root to tip along -v (HDRP's default (0, -1, 0))
     float3 t1 = ShiftTangent(T, N, _SpecularShift);
@@ -145,14 +226,19 @@ void PurrSpecialReflection(half3 normalWS, half3 viewDirectionWS, float perceptu
     iblPerceptualRoughness = r;
 #elif defined(_PURR_HAIR)
     iblPerceptualRoughness = 1.0 - _SecondarySmoothness;
+#elif defined(_PURR_HAIR_MARSCHNER)
+    iblPerceptualRoughness = saturate(perceptualRoughness + 0.1); // HDRP: R and TRT 0.1 rougher for the environment
 #endif
     reflectVector = reflect(-viewDirectionWS, iblN);
 }
 
-// the environment's specular FGD and the diffuse FGD (HDRP's preintegrated terms)
-float3 PurrSpecialSpecularFGD(float NdotV, float perceptualRoughness)
+// the environment's specular FGD and the diffuse FGD (HDRP's preintegrated terms; Marschner: HDRP's BSDF with the light
+// along the normal, without TT - per unit of radiance)
+float3 PurrSpecialSpecularFGD(float NdotV, float perceptualRoughness, BRDFData brdfData, float3 N, float3 V)
 {
-#if defined(_PURR_FABRIC_COTTON)
+#if defined(_PURR_HAIR_MARSCHNER)
+    return PurrMarschner(V, N, -purrBitangentWS, brdfData.albedo, saturate(perceptualRoughness + 0.1), 1.0, true) * INV_PI;
+#elif defined(_PURR_FABRIC_COTTON)
     return _SpecularColor.rgb * PurrCharlieFGD(NdotV, perceptualRoughness);
 #elif defined(_PURR_FABRIC_SILK)
     return PurrEnvBRDFApprox(_SpecularColor.rgb, perceptualRoughness, NdotV);
@@ -165,6 +251,8 @@ float PurrSpecialDiffuseFGD(float perceptualRoughness)
 {
 #if defined(_PURR_FABRIC_COTTON)
     return FabricLambertNoPI(PerceptualRoughnessToRoughness(perceptualRoughness));
+#elif defined(_PURR_HAIR_MARSCHNER)
+    return _HairScatter; // the ambient's multiple scattering (HDRP skips the indirect diffuse of Marschner hair)
 #else
     return 1.0;
 #endif

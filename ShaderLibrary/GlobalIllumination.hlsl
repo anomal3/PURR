@@ -547,25 +547,36 @@ void PurrGIApply(float3 positionWS, float3 normalWS, float3 viewDirectionWS, flo
         float roughness = PerceptualRoughnessToRoughness(perceptualRoughness);
         dominant = normalize(lerp(dominant, R, saturate(smoothstep(0.0, 1.0, roughness * roughness))));
     }
-    // the diffuse lookup and the reflection's in one (shared probe weights)
-    if (!found && probeReflect)
+    // the probes: the diffuse where the resolve did not stand for the pixel, the rough reflection where it is wanted and
+    // not resolved - ONE lookup for both (shared probe weights). Three lookups here (diffuse + reflection, diffuse,
+    // reflection) inlined six copies of the cascade's 8-probe body: PURR/Lit's forward variants took 6 s each to compile,
+    // 95 % of it these lookups. Without probe reflections the reflection fetch is wasted (dominant = the normal).
+    bool needDiffuse = !found;
+    bool needReflection = probeReflect && !screenReflectionValid;
+    if (needDiffuse || needReflection)
     {
-        found = PurrGIIrradianceAndReflection(positionWS, normalWS, viewDirectionWS, dominant, irradiance, screenReflection);
-        screenReflectionValid = found;
+        float3 e, rr;
+        if (PurrGIIrradianceAndReflection(positionWS, normalWS, viewDirectionWS, dominant, e, rr))
+        {
+            if (needDiffuse)
+            {
+                irradiance = e;
+                found = true;
+            }
+            if (needReflection)
+            {
+                screenReflection = rr;
+                screenReflectionValid = true;
+            }
+        }
     }
-    if (!found)
-        found = PurrGIIrradiance(positionWS, normalWS, viewDirectionWS, irradiance);
     if (!found)
         return;
     indirectDiffuse = irradiance;
     if (probeReflect)
     {
         float3 reflection = screenReflection;
-        // (nested, not ||: HLSL evaluates both operands - the per-pixel lookup ran for every pixel and was dropped where
-        // the half-resolution resolve stood for it: 2 ms of the quarry's opaque pass at 1080p)
         bool reflectionFound = screenReflectionValid;
-        if (!reflectionFound)
-            reflectionFound = PurrGIIrradiance(positionWS, dominant, viewDirectionWS, reflection);
         if (reflectionFound)
         {
             // smooth surfaces keep the sharp sky reflection, dimmed by how much of the sky the probes see around it
@@ -642,7 +653,7 @@ half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float cl
     half3 diffuseOcclusion = _PurrMultiBounceAO > 0.5 ? half3(GTAOMultiBounce(occlusion, brdfData.diffuse)) : half3(occlusion, occlusion, occlusion);
 #if defined(PURR_SPECIAL_BSDF)
     half3 color = indirectDiffuse * brdfData.diffuse * diffuseOcclusion * PurrSpecialDiffuseFGD(brdfData.perceptualRoughness) +
-                  indirectSpecular * PurrSpecialSpecularFGD(NoV, brdfData.perceptualRoughness) * occlusion;
+                  indirectSpecular * PurrSpecialSpecularFGD(NoV, brdfData.perceptualRoughness, brdfData, normalWS, viewDirectionWS) * occlusion;
 #else
     half3 color = indirectDiffuse * brdfData.diffuse * diffuseOcclusion + indirectSpecular * EnvironmentBRDFSpecular(brdfData, fresnelTerm) * occlusion;
 #endif

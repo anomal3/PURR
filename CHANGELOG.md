@@ -10,6 +10,25 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.47] - PURR 0.47 - 2026-10-18
+U42: faster PURR/Lit builds and Marschner hair.
+* Shader compile time: PURR GI's probe lookup was 95 % of every forward variant's compile time (PURR/Lit, URP Lit,
+  Shader Graph Lit: the shared GlobalIllumination): PurrGIApply looked the probes up at three call sites (diffuse +
+  reflection, diffuse, reflection), each with its next-cascade blend - six inlined copies of the 8-probe unrolled body.
+  Now one call site (the combined lookup; without probe reflections its reflection fetch is wasted). D3D fragment compile
+  of PURR/Lit's ForwardLit: main light only 6.2 -> 1.3 s (139 -> 60 KB), Forward+ with lamp shadows 11.8 -> 3.7 s,
+  + cookies / probe blending / SSAO 13.6 -> 4.7 s, cascades + VGeo provider 16.8 -> 7.8 s. GPU time unchanged (Bistro,
+  interleaved A/B in one session: opaque pass with GI 1.01 / 0.98 ms old vs 0.99 / 0.98 new). Tried and dropped: one
+  inlined copy with the cascade blend and the reflection fetch in loops - 0.4 ms slower frames (the probe lookups of the
+  compute passes too).
+* Hair (Marschner), Material Type 13 (_PURR_HAIR_MARSCHNER, HDRP's physical hair without its LUTs): R, TT and TRT with
+  HDRP's attenuations (Fresnel, absorption from the base colour by Chiang's mapping, Radial Smoothness), Gaussian
+  longitudinal lobes with Karis' widths (roughness x 1 / 0.5 / 2; HDRP's treated as variance spread R's highlight too wide
+  to show) and the Cuticle Angle tilt, Karis' azimuthal fits, Karis' multiple scattering approximation (Multiple
+  Scattering, also the ambient's share); the environment as HDRP's: the BSDF with the light along the normal, without TT,
+  0.1 rougher. Test FabricHairTest.cs (fifth sphere): R and TRT bands from the front, the orange TT glow against the
+  light. Not ported: HDRP's cinematic Marschner (dual scattering, strand count probes, energy-conserving longitudinal LUT).
+
 ### [17.4.46] - PURR 0.46 - 2026-10-18
 U41: fabric and hair for PURR/Lit (HDRP's Fabric and Hair shaders). New Material Types (_MaterialID 10-12, keywords
 _PURR_FABRIC_COTTON / _PURR_FABRIC_SILK / _PURR_HAIR): Fabric Cotton/Wool - Charlie sheen (D_Charlie x V_Ashikhmin, the

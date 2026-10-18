@@ -670,6 +670,16 @@ the scene without rendering, tools/prewarm.cs (one render with asynchronous comp
 render. The variant compile time (27 s vs ~11 s before the PURR feature ports) matters for player builds - a candidate
 for trimming. List done: SSS, planar probes, contact shadows, hair / fabric.
 
+## U42 - PURR/Lit compile time, Marschner hair (2026-10-18, the user: "Marschner and trim Lit so it builds faster")
+
+Measured per keyword set (UNaniteUnity AgentScripts/CompileTiming.cs, run detached: the editor server caps synchronous
+commands at 30 s; results in MediaWork/compile_timing.txt). Temporary feature keywords around the GI blocks showed PURR GI's
+lookup = 95 % (without it the heavy Forward+ variant compiled in 1 s, 26 KB). Fix and numbers: 17.4.47 changelog. The
+runtime A/B had to be interleaved in ONE session (tools/gi_ab_inline.py: swap the files, import, wait for asynchronous
+compilation, measure in Play Mode) - two sessions differed by 25 % (the user's other editor shares the GPU). Remaining
+heavy part: VGeo's sun provider lookup in non-screen-shadow variants (transparent, reflection cameras): 7.8 s.
+Marschner: see the changelog.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -767,3 +777,4 @@ for trimming. List done: SSS, planar probes, contact shadows, hair / fabric.
 * 2026-10-18: U39 - SSS transmission (thin / thick, Translucent) and PURR Planar Reflection Probe (mirrored capture, filtered mips; +1.1 ms) (17.4.44).
 * 2026-10-18: U40 - contact shadows of point / spot lights (up to 24, HDRP's punctual contact shadows; 0.16 ms per light) (17.4.45).
 * 2026-10-18: U41 - fabric (cotton/wool, silk) and hair (Kajiya-Kay) material types for PURR/Lit (17.4.46).
+* 2026-10-18: U42 - PURR/Lit forward variants compile 3-5x faster (one PURR GI lookup site; GPU unchanged); Marschner hair (17.4.47).

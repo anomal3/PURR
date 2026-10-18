@@ -10,7 +10,7 @@
 #define _DETAIL
 #endif
 // fabric and hair need the tangent frame (silk's anisotropy, the hair strand, the geometric normal)
-#if (defined(_PURR_FABRIC_COTTON) || defined(_PURR_FABRIC_SILK) || defined(_PURR_HAIR)) && !defined(_DETAIL) && defined(PURR_LIT_FORWARD)
+#if (defined(_PURR_FABRIC_COTTON) || defined(_PURR_FABRIC_SILK) || defined(_PURR_HAIR) || defined(_PURR_HAIR_MARSCHNER)) && !defined(_DETAIL) && defined(PURR_LIT_FORWARD)
 #define _DETAIL
 #endif
 

@@ -49,6 +49,10 @@ Shader "PURR/Lit"
         _SecondarySmoothness("Secondary Smoothness", Range(0.0, 1.0)) = 0.5
         _TransmissionColor("Transmission Color", Color) = (0.3, 0.195, 0.09, 1)
         _RimTransmissionIntensity("Rim Transmission Intensity", Range(0.0, 2.0)) = 0.2
+        // Material Type Hair Marschner (13): HDRP's physical hair inputs
+        _CuticleAngle("Cuticle Angle", Range(-10.0, 10.0)) = 3.0
+        _RadialSmoothness("Radial Smoothness", Range(0.0, 1.0)) = 0.7
+        _HairScatter("Multiple Scattering", Range(0.0, 1.0)) = 0.5
 
         [HDR] _EmissiveColor("Emissive Color", Color) = (0, 0, 0)
         _EmissiveColorMap("Emissive Map", 2D) = "white" {}
@@ -132,7 +136,7 @@ Shader "PURR/Lit"
             #pragma shader_feature_local_fragment _ _ALPHAPREMULTIPLY_ON _ALPHAMODULATE_ON
             #pragma shader_feature_local_fragment _MATERIAL_FEATURE_TRANSMISSION
             #pragma shader_feature_local_fragment _THICKNESSMAP
-            #pragma shader_feature_local _ _PURR_FABRIC_COTTON _PURR_FABRIC_SILK _PURR_HAIR
+            #pragma shader_feature_local _ _PURR_FABRIC_COTTON _PURR_FABRIC_SILK _PURR_HAIR _PURR_HAIR_MARSCHNER
 
             // -------------------------------------
             // Universal Pipeline keywords

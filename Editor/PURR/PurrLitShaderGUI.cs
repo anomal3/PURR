@@ -21,8 +21,8 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
         static readonly string[] k_SurfaceTypes = { "Opaque", "Transparent" };
         static readonly string[] k_BlendModes = { "Alpha", "Additive", "Premultiply" };
         static readonly int[] k_BlendModeValues = { 0, 1, 4 }; // HDRP's BlendMode values
-        static readonly string[] k_MaterialTypes = { "Standard", "Subsurface Scattering", "Translucent", "Fabric Cotton/Wool", "Fabric Silk", "Hair (Kajiya-Kay)" };
-        static readonly int[] k_MaterialTypeValues = { 1, 0, 5, 10, 11, 12 }; // HDRP Lit's _MaterialID values; 10-12 PURR's (HDRP's Fabric / Hair shaders)
+        static readonly string[] k_MaterialTypes = { "Standard", "Subsurface Scattering", "Translucent", "Fabric Cotton/Wool", "Fabric Silk", "Hair (Kajiya-Kay)", "Hair (Marschner)" };
+        static readonly int[] k_MaterialTypeValues = { 1, 0, 5, 10, 11, 12, 13 }; // HDRP Lit's _MaterialID values; 10-12 PURR's (HDRP's Fabric / Hair shaders)
 
         static bool s_SurfaceOptions = true, s_SurfaceInputs = true, s_DetailInputs = true, s_EmissionInputs = true, s_Advanced;
 
@@ -95,6 +95,12 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                 editor.TextureScaleOffsetProperty(P("_BaseColorMap"));
                 var materialId = P("_MaterialID");
                 int id = materialId != null ? Mathf.RoundToInt(materialId.floatValue) : 1;
+                if (id == 13)
+                {
+                    editor.ShaderProperty(P("_CuticleAngle"), new GUIContent("Cuticle Angle", "Tilt of the fibre's scales (degrees): shifts the primary and secondary highlights apart (HDRP: 3)"));
+                    editor.ShaderProperty(P("_RadialSmoothness"), new GUIContent("Radial Smoothness", "Azimuthal smoothness: how saturated the colour of light through the fibres is"));
+                    editor.ShaderProperty(P("_HairScatter"), new GUIContent("Multiple Scattering", "Light scattered between fibres (Karis' approximation) - also the ambient's share"));
+                }
                 if (id >= 10 && id <= 12)
                 {
                     editor.ShaderProperty(P("_SpecularColor"), new GUIContent(id == 12 ? "Specular Color" : "Sheen / Specular Color", id == 10 ? "Tint of the fuzz (Charlie sheen; no Fresnel)" : id == 11 ? "Specular colour (F0) of the silk" : "Tint of the primary (white) lobe"));
@@ -277,6 +283,7 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
             CoreUtils.SetKeyword(m, "_PURR_FABRIC_COTTON", materialId == 10);
             CoreUtils.SetKeyword(m, "_PURR_FABRIC_SILK", materialId == 11);
             CoreUtils.SetKeyword(m, "_PURR_HAIR", materialId == 12);
+            CoreUtils.SetKeyword(m, "_PURR_HAIR_MARSCHNER", materialId == 13);
 
             bool transparent = F("_SurfaceType") > 0.5f;
             bool alphaTest = F("_AlphaCutoffEnable") > 0.5f;
