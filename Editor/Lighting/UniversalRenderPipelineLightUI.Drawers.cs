@@ -358,7 +358,7 @@ namespace UnityEditor.Rendering.Universal
                             EditorGUILayout.PropertyField(serializedLight.softShadowQualityProp, Styles.SoftShadowQuality);
 
                         // PURR: HDRP's per-light contact shadows (PURR Sun Shadows resolves them for the main light)
-                        if (lightType == LightType.Directional && serializedLight.purrContactShadowsProp != null)
+                        if ((lightType == LightType.Directional || lightType == LightType.Point || lightType == LightType.Spot) && serializedLight.purrContactShadowsProp != null)
                             EditorGUILayout.PropertyField(serializedLight.purrContactShadowsProp, Styles.PurrContactShadows);
 
                         // PURR: the shadow cache keeps a still point / spot light's maps (HDRP's shadow update mode)

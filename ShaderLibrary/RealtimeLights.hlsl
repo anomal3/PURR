@@ -258,9 +258,43 @@ Light GetAdditionalLight(uint i, float3 positionWS, half4 shadowMask)
     return light;
 }
 
+// PURR: point and spot lights' contact shadows (PurrLightContactShadowsPass - HDRP's per-light Contact Shadows): the pass's
+// texture holds per pixel the occluded lights' bits (x, slot i: 2^i) and the fade (y); _PurrContactLightSlots maps the
+// additional light index to its slot + 1 (4 per float4, 0: the light has none). Opaque surfaces (the depth buffer's);
+// not on mobile.
+#if !defined(_SURFACE_TYPE_TRANSPARENT) && !defined(SHADER_API_MOBILE)
+TEXTURE2D(_PurrContactLightMask);
+float4 _PurrContactLightSlots[64];
+float4 _PurrContactLightParams; // x: 1 on, y: opacity
+
+half PurrLightContactShadow(int lightIndex, float2 normalizedScreenSpaceUV)
+{
+    half visibility = half(1.0);
+    if (_PurrContactLightParams.x > 0.5 && lightIndex >= 0 && lightIndex < 256)
+    {
+        float slot = _PurrContactLightSlots[lightIndex >> 2][lightIndex & 3];
+        if (slot > 0.5)
+        {
+            float2 data = LOAD_TEXTURE2D(_PurrContactLightMask, uint2(normalizedScreenSpaceUV * _ScaledScreenParams.xy)).xy;
+            if ((((uint)data.x >> ((uint)slot - 1u)) & 1u) != 0u)
+                visibility = half(1.0 - data.y * _PurrContactLightParams.y);
+        }
+    }
+    return visibility;
+}
+#define PURR_LIGHT_CONTACT_SHADOWS
+#endif
+
 Light GetAdditionalLight(uint i, InputData inputData, half4 shadowMask, AmbientOcclusionFactor aoFactor)
 {
     Light light = GetAdditionalLight(i, inputData.positionWS, shadowMask);
+#if defined(PURR_LIGHT_CONTACT_SHADOWS)
+    #if USE_CLUSTER_LIGHT_LOOP
+    light.shadowAttenuation *= PurrLightContactShadow((int)i, inputData.normalizedScreenSpaceUV);
+    #else
+    light.shadowAttenuation *= PurrLightContactShadow(GetPerObjectLightIndex(i), inputData.normalizedScreenSpaceUV);
+    #endif
+#endif
 
     #if defined(_SCREEN_SPACE_OCCLUSION) && !defined(_SURFACE_TYPE_TRANSPARENT)
     if (IsLightingFeatureEnabled(DEBUGLIGHTINGFEATUREFLAGS_AMBIENT_OCCLUSION))

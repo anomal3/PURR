@@ -10,6 +10,19 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.45] - PURR 0.45 - 2026-10-18
+U40: PURR Contact Shadows for point and spot lights. Compared with HDRP: the main light's contact shadows were already
+HDRP's ScreenSpaceShadowRayCast (same dither, view-axis threshold, vignette, fades, per-light opt-in); missing were HDRP's
+punctual lights. Now up to 24 point / spot lights whose Contact Shadows (PURR) toggle is on (the light inspector shows it
+for them too) get a ray towards their position per pixel in range - Hidden/PURR/SunShadows pass "PURR Light Contact
+Shadows" after the depth prepass (the shared PurrContactRay), the occluded lights' bits and the largest fade in an RG32F
+texture (HDRP's PackContactShadowData); URP's additional light loop (RealtimeLights.hlsl GetAdditionalLight with
+InputData) multiplies each light's shadow by its bit through an additional-light-index -> slot table. Forward and
+Forward+ opaque surfaces; not deferred, transparents or mobile. Demo Assets/UNaniteTest/PURR/Contact/ContactDemo.unity
+(UNaniteUnity AgentScripts/ContactTest.cs: a stool's legs, blocks and a ball under a point and a spot light without
+shadow maps). Cost at 1920 x 1080 (RTX 3060, 2 lights, 10 samples): 0.31 ms (tools/contact_qab.py). Not ported: HDRP's
+half-resolution first steps of the march.
+
 ### [17.4.44] - PURR 0.44 - 2026-10-18
 U39: subsurface transmission and planar reflection probes.
 * Transmission (HDRP's): PURR/Lit's Subsurface Scattering gets Transmission (on by default) and the new Material Type

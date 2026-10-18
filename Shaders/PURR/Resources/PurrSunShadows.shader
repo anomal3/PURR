@@ -92,13 +92,12 @@ Shader "Hidden/PURR/SunShadows"
         }
 
         // PURR Contact Shadows: HDRP's ScreenSpaceShadowRayCast (ContactShadows.compute) on URP's depth texture, full
-        // resolution; 1 - opacity x fade where the ray hits
-        float PurrContactShadow(float3 positionWS, float linearDepth, float2 pixel)
+        // resolution, towards a light (L: direction, normalised); the occlusion x the fades (0: lit)
+        float PurrContactRay(float3 positionWS, float linearDepth, float2 pixel, float3 L)
         {
             float fadeEnd = _PurrContactShadowParams0.z;
             if (linearDepth < _PurrContactShadowParams1.x || linearDepth - fadeEnd > 1.0)
-                return 1.0;
-            float3 L = _MainLightPosition.xyz;
+                return 0.0;
             float rayLength = _PurrContactShadowParams0.x * max(0.5, linearDepth * _PurrContactShadowParams0.y);
             float3 rayStartWS = positionWS - (positionWS - _WorldSpaceCameraPos) * _PurrContactShadowParams1.z;
             float3 start = PurrScreenPosition(rayStartWS);
@@ -138,7 +137,49 @@ Shader "Hidden/PURR/SunShadows"
             float fade = occluded * saturate(1.0 - dot(vignette, vignette));
             fade *= saturate((linearDepth - _PurrContactShadowParams1.x) * rcp(_PurrContactShadowParams1.y));
             fade *= saturate((fadeEnd - linearDepth) * _PurrContactShadowParams0.w);
-            return 1.0 - fade * _PurrContactShadowParams2.y;
+            return fade;
+        }
+
+        // the main light's contact shadow: 1 - opacity x fade where the ray hits
+        float PurrContactShadow(float3 positionWS, float linearDepth, float2 pixel)
+        {
+            return 1.0 - PurrContactRay(positionWS, linearDepth, pixel, _MainLightPosition.xyz) * _PurrContactShadowParams2.y;
+        }
+
+        // PURR Contact Shadows of point and spot lights (PurrLightContactShadowsPass, HDRP's DeferredContactShadow punctual
+        // loop): per opted-in light in range a ray towards its position; x: the occluded lights' bits (slot i: 2^i, an
+        // integer in a float - up to 24 lights), y: the largest fade (HDRP's PackContactShadowData)
+        float4 _PurrContactLights[24]; // xyz: absolute position, w: range^2
+        float _PurrContactLightCount;
+
+        float2 LightContactFragment(Varyings input) : SV_Target
+        {
+            UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
+            int2 pixel = (int2)input.positionCS.xy;
+            float depth = LoadSceneDepth((uint2)pixel);
+            if (depth == UNITY_RAW_FAR_CLIP_VALUE)
+                return 0.0;
+            float3 P = PurrPositionWS(input.texcoord.xy, depth);
+            float linearDepth = LinearEyeDepth(depth, _ZBufferParams);
+            float mask = 0.0;
+            float fade = 0.0;
+            int count = (int)_PurrContactLightCount;
+            [loop]
+            for (int i = 0; i < count; ++i)
+            {
+                float3 toLight = _PurrContactLights[i].xyz - P;
+                float d2 = dot(toLight, toLight);
+                if (d2 < _PurrContactLights[i].w && d2 > 1e-8)
+                {
+                    float f = PurrContactRay(P, linearDepth, input.positionCS.xy, toLight * rsqrt(d2));
+                    if (f > 0.0)
+                    {
+                        mask += exp2((float)i);
+                        fade = max(fade, f);
+                    }
+                }
+            }
+            return float2(mask, fade);
         }
 
         half4 Fragment(Varyings input) : SV_Target
@@ -217,6 +258,20 @@ Shader "Hidden/PURR/SunShadows"
 
             #pragma vertex   Vert
             #pragma fragment Fragment
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "PURR Light Contact Shadows"
+            ZTest Always
+            ZWrite Off
+            Cull Off
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex   Vert
+            #pragma fragment LightContactFragment
             ENDHLSL
         }
     }

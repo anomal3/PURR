@@ -652,6 +652,13 @@ camera inside another camera's rendering), ProbeSettingsUtilities' mirror matrix
 as the proxy for the lookup, a 13-tap pyramid instead of box mips (a highlight stayed a square on a rough floor). +1.1 ms.
 Next from the list: contact shadows (PurrContactShadows exists - compare with HDRP), hair / fabric.
 
+## U40 - contact shadows for point and spot lights (2026-10-18, the list: "contact shadows - compare with HDRP")
+
+Comparison: PURR Contact Shadows (U-earlier) = HDRP's directional contact shadows, resolved in PURR Sun Shadows. Gap: HDRP's
+punctual lights (its DeferredContactShadow loops the tile's lights and stores a 24-bit mask + fade). Port: see the 17.4.45
+changelog. Per-light result in the demo: the warm lamp's contact shadow shows the spot's blue light inside it and vice
+versa. 0.16 ms per light at 1080p. Next from the list: hair / fabric shaders.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -747,3 +754,4 @@ Next from the list: contact shadows (PurrContactShadows exists - compare with HD
 * 2026-10-18: U37 - volumetric fog XY filter (HDRP's Gaussian, geometry-aware, separable; +0.14 ms) (17.4.42).
 * 2026-10-18: U38 - PURR Subsurface Scattering (HDRP's Burley screen-space SSS for PURR/Lit; diffusion profiles in a volume; ~0.45 ms close-up 1080p) (17.4.43).
 * 2026-10-18: U39 - SSS transmission (thin / thick, Translucent) and PURR Planar Reflection Probe (mirrored capture, filtered mips; +1.1 ms) (17.4.44).
+* 2026-10-18: U40 - contact shadows of point / spot lights (up to 24, HDRP's punctual contact shadows; 0.16 ms per light) (17.4.45).

@@ -188,9 +188,9 @@ namespace UnityEngine.Rendering.Universal
 
         /// <summary>
         /// PURR: whether PURR Contact Shadows (a screen-space ray march towards the light, parameters in the volume
-        /// component) darken this light's shadow - HDRP's per-light Contact Shadows. The main light only.
+        /// component) darken this light's shadow - HDRP's per-light Contact Shadows. The main light, and up to 24 point / spot lights (forward / Forward+).
         /// </summary>
-        [Tooltip("PURR: screen-space contact shadows for this light where a volume enables PURR Contact Shadows (HDRP's per-light Contact Shadows). The main light only.")]
+        [Tooltip("PURR: screen-space contact shadows for this light where a volume enables PURR Contact Shadows (HDRP's per-light Contact Shadows). The main light and up to 24 point / spot lights (forward / Forward+).")]
         public bool purrContactShadows
         {
             get => m_PurrContactShadows;

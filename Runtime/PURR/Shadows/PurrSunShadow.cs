@@ -92,6 +92,7 @@ namespace UnityEngine.Rendering.Universal
         static Material s_CloudsMaterial;
         static int s_PruneFrame;
         static PurrSubsurfaceScatteringPass s_SubsurfacePass;
+        static PurrLightContactShadowsPass s_LightContactPass;
         static ComputeShader s_SubsurfaceShader;
         static Material s_SubsurfaceMaterial;
 
@@ -105,6 +106,7 @@ namespace UnityEngine.Rendering.Universal
             bool cloudShadow = AddCloudShadowPass(universal, ref renderingData);
             bool rtShadow = AddRtShadowsPass(universal, ref renderingData);
             AddSunShadowPasses(universal, ref renderingData, cloudShadow || rtShadow);
+            AddLightContactShadowsPass(universal, ref renderingData);
             AddHbaoPass(universal, ref renderingData);
             AddReflectionPasses(universal, ref renderingData);
             AddSubsurfacePass(universal, ref renderingData);
@@ -132,6 +134,35 @@ namespace UnityEngine.Rendering.Universal
             s_GIScreenPass ??= new PurrGIScreenPass();
             s_GIScreenPass.Setup(s_GIScreenShader, s_GIScreenProbeShader);
             renderer.EnqueuePass(s_GIScreenPass);
+        }
+
+        // PURR Contact Shadows of point and spot lights that opt in (forward / Forward+), before the opaque lighting
+        static void AddLightContactShadowsPass(UniversalRenderer renderer, ref RenderingData renderingData)
+        {
+            PurrLightContactShadowsPass.Disable();
+            ref var cameraData = ref renderingData.cameraData;
+            var camera = cameraData.camera;
+            var type = cameraData.cameraType;
+            if (!PurrRenderFeatures.Current.sunShadows || renderer.usesDeferredLighting || camera.orthographic || cameraData.xr.enabled ||
+                cameraData.renderType != CameraRenderType.Base || (type != CameraType.Game && type != CameraType.SceneView) ||
+                renderingData.lightData.additionalLightsCount == 0)
+                return;
+            var contact = VolumeManager.instance.stack?.GetComponent<PurrContactShadows>();
+            if (contact == null || !contact.enable.value || contact.length.value <= 0f || contact.opacity.value <= 0f)
+                return;
+            if (s_SunShadowMaterial == null)
+            {
+                var shader = Resources.Load<Shader>("PurrSunShadows");
+                if (shader == null || !shader.isSupported)
+                    return;
+                s_SunShadowMaterial = CoreUtils.CreateEngineMaterial(shader);
+            }
+            s_LightContactPass ??= new PurrLightContactShadowsPass();
+            if (!s_LightContactPass.Setup(s_SunShadowMaterial, contact, cameraData.IsTemporalAAEnabled(), ref renderingData))
+                return;
+            s_LightContactPass.renderPassEvent = RenderPassEvent.AfterRenderingPrePasses + 1;
+            s_LightContactPass.ConfigureInput(ScriptableRenderPassInput.Depth);
+            renderer.EnqueuePass(s_LightContactPass);
         }
 
         // PURR Subsurface Scattering after the opaque objects, where a volume enables it (no MSAA, XR, orthographic cameras)
