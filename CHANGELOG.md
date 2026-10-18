@@ -10,6 +10,19 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.36] - PURR 0.36 - 2026-10-18
+U31: PURR Local Volumetric Fog (HDRP's Local Volumetric Fog). A component (Add Component > Rendering, or GameObject >
+Rendering > PURR Local Volumetric Fog) with a box (Size in the object's space: position, rotation and scale apply), its
+own Mean Free Path and Albedo, a Blend Distance over which the density fades in from every face and HDRP's Distance Fade
+(start / end from the camera). PURR Volumetric Fog adds the boxes nearest the camera that reach into the volumetric
+range (up to 32; HDRP's additive blending) to PURR Fog's medium per froxel - extinction and scattering summed, so a box
+tints the fog with its albedo - and the box's fog is lit like the rest (sun with its shadows, lamps, ambient). Needs
+PURR Fog with Volumetric Fog on (as in HDRP); the analytic fog beyond the range does not see the boxes. Not yet: HDRP's
+3D density mask texture and blend modes other than additive. Demo (UNaniteUnity AgentScripts/FogTest.cs localFog,
+Assets/UNaniteTest/PURR/Fog/LocalFogDemo.unity): a ground mist band with light shafts between the pillars, an orange
+cloud, a tilted blue slab. Cost at 1920 x 1080 (RTX 3060), 3 boxes: fog pass 0.237 -> 0.268 ms
+(tools/fog_local_qab.py). The 0.35 package's display name still read 0.34 - fixed.
+
 ### [17.4.35] - PURR 0.35 - 2026-10-18
 U30: the sun's shadow in PURR Volumetric Fog as PURR Sun Shadows resolves it. The fog sampled only URP's cascades - with
 VGeo's sun clipmap in Clipmap mode (or MinWithHdrp working as Clipmap) they hold no virtual geometry, so the fog was lit

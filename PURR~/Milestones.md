@@ -485,6 +485,12 @@ where it has a page, URP's cascades elsewhere (in Clipmap mode the cascades hold
 walls), times the clouds' shadow. Bistro street with a low sun (UNaniteUnity AgentScripts/FogClip.cs, tools/fog_clip.py,
 fog_clip_ab.py = HEAD vs working tree): the shaded street's fog is dark, only the sunlit end glows. +0.05 ms
 (tools/fog_clip_qab.py: 0.231 -> 0.283).
+Step 5 (U31, 17.4.36) - PURR Local Volumetric Fog (HDRP's Local Volumetric Fog, additive): boxes (transform x Size, Mean
+Free Path, Albedo, Blend Distance from the faces, Distance Fade) summed into the froxels' extinction and scattering, up
+to 32 nearest the camera (6 float4 each: world -> unit cube, medium, face fade, distance fade). Demo LocalFogDemo.unity
+(FogTest.cs localFog): mist band, orange cloud, tilted blue slab; +0.03 ms for 3 boxes (tools/fog_local_qab.py).
+Sharp faces (blend below the froxel size) show the 8 px froxel steps - as in HDRP. Next: the 3D density mask (HDRP's
+texture atlas), the XY filter.
 
 ## U19 - PURR Ray-Traced Shadows (2026-10-16, the user: "ray tracing - do we have it?")
 
@@ -694,3 +700,4 @@ loop, PurrGIUpdate PurrGIOrder ?:, HDRP-only VgTerrainLitData. Note: the GPU ran
 * 2026-10-18: U28 - lost D3D12 device on scene / Play Mode switches: exposure groupshared OOB, RT scene meshes kept with retired structures, buffer OOB reads (17.4.33).
 * 2026-10-18: U29 - lamp shadows in PURR Volumetric Fog (URP's additional light shadow atlas; +0.1 ms for 4 lights) (17.4.34).
 * 2026-10-18: U30 - VGeo's sun clipmap and the clouds' shadow in PURR Volumetric Fog (+0.05 ms) (17.4.35).
+* 2026-10-18: U31 - PURR Local Volumetric Fog boxes (+0.01 ms per box) (17.4.36).

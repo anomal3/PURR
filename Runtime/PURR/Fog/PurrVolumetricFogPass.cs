@@ -7,7 +7,7 @@ namespace UnityEngine.Rendering.Universal
     /// <summary>
     /// PURR Volumetric Fog (PURR Fog's Volumetric Fog): HDRP's volumetric fog - a froxel grid lit by the main light with its
     /// shadow (PURR Sun Shadows' provider, URP's cascades, the clouds'), the point and spot lights and PURR Sky's ambient
-    /// light, accumulated over frames, integrated from the camera
+    /// light, PURR Fog's medium plus the PURR Local Volumetric Fog boxes, accumulated over frames, integrated from the camera
     /// (PurrVolumetricFog.compute) - before PURR Fog's pass, which reads it with the transparent objects (PurrFog.hlsl).
     /// </summary>
     sealed class PurrVolumetricFogPass : ScriptableRenderPass
@@ -38,6 +38,7 @@ namespace UnityEngine.Rendering.Universal
             public static readonly int Lights = Shader.PropertyToID("_PurrVolFogLights");
             public static readonly int AdditionalShadows = Shader.PropertyToID("_AdditionalLightsShadowmapTexture");
             public static readonly int SunShadow = Shader.PropertyToID("_PurrVolFogSunShadow");
+            public static readonly int Boxes = Shader.PropertyToID("_PurrVolFogBoxes");
             // PurrFog.hlsl
             public static readonly int Texture = Shader.PropertyToID("_PurrVolFogTexture");
             public static readonly int Params = Shader.PropertyToID("_PurrVolFogParams");
@@ -83,6 +84,12 @@ namespace UnityEngine.Rendering.Universal
         static GraphicsBuffer s_LightBuffer;
         static readonly List<(float distance, int index)> s_LightOrder = new List<(float, int)>();
 
+        // PURR Local Volumetric Fog: the boxes nearest the camera that reach into the volumetric range, 6 float4 each
+        const int k_MaxBoxes = 32;
+        const int k_BoxStride = 6;
+        static GraphicsBuffer s_BoxBuffer;
+        static readonly List<(float distance, PurrLocalVolumetricFog box)> s_BoxOrder = new List<(float, PurrLocalVolumetricFog)>();
+
         ComputeShader m_Shader;
         int m_Kernel;
         PurrFog m_Settings;
@@ -125,6 +132,47 @@ namespace UnityEngine.Rendering.Universal
             current = default;
             s_LightBuffer?.Release();
             s_LightBuffer = null;
+            s_BoxBuffer?.Release();
+            s_BoxBuffer = null;
+        }
+
+        // the PURR Local Volumetric Fog boxes that reach into the volumetric range (bounding sphere), nearest first
+        static int CollectBoxes(Vector3 cameraPos, float range, Vector4[] output)
+        {
+            s_BoxOrder.Clear();
+            foreach (var box in PurrLocalVolumetricFog.active)
+            {
+                if (box == null || box.meanFreePath <= 0f)
+                    continue;
+                var m = box.BoxToWorld();
+                float radius = 0.5f * new Vector3(m.GetColumn(0).magnitude, m.GetColumn(1).magnitude, m.GetColumn(2).magnitude).magnitude;
+                float d = Vector3.Distance(m.GetColumn(3), cameraPos);
+                if (d - radius < range && (box.distanceFadeEnd <= 0f || d - radius < box.distanceFadeEnd))
+                    s_BoxOrder.Add((d, box));
+            }
+            s_BoxOrder.Sort((a, b) => a.distance.CompareTo(b.distance));
+            int n = Mathf.Min(s_BoxOrder.Count, k_MaxBoxes);
+            for (int k = 0; k < n; k++)
+            {
+                var box = s_BoxOrder[k].box;
+                var worldToBox = box.BoxToWorld().inverse;
+                int o = k * k_BoxStride;
+                output[o + 0] = worldToBox.GetRow(0);
+                output[o + 1] = worldToBox.GetRow(1);
+                output[o + 2] = worldToBox.GetRow(2);
+                float ext = box.extinction;
+                Color a = box.albedo; // as PURR Fog's albedo
+                output[o + 3] = new Vector4(a.r * ext, a.g * ext, a.b * ext, ext);
+                // the faces' fade: (0.5 - |u|) x size / blend, size in metres along each axis of the box
+                var m = box.BoxToWorld();
+                float blend = Mathf.Max(box.blendDistance, 1e-4f);
+                output[o + 4] = new Vector4(m.GetColumn(0).magnitude / blend, m.GetColumn(1).magnitude / blend, m.GetColumn(2).magnitude / blend, 0f);
+                float fadeLength = box.distanceFadeEnd - box.distanceFadeStart;
+                output[o + 5] = box.distanceFadeEnd > 0f
+                    ? new Vector4(1f / Mathf.Max(fadeLength, 1e-3f), box.distanceFadeEnd / Mathf.Max(fadeLength, 1e-3f), 0f, 0f)
+                    : new Vector4(0f, 1f, 0f, 0f);
+            }
+            return n;
         }
 
         static RTHandle Alloc3D(Vector3Int size, string name) =>
@@ -176,6 +224,9 @@ namespace UnityEngine.Rendering.Universal
             public Vector4[] lights = new Vector4[k_MaxLights * 4];
             public int lightCount;
             public GraphicsBuffer lightBuffer;
+            public Vector4[] boxes = new Vector4[k_MaxBoxes * k_BoxStride];
+            public int boxCount;
+            public GraphicsBuffer boxBuffer;
         }
 
         // the point and spot lights that reach into the volumetric range, nearest first (URP's light constants: PURR's units)
@@ -295,7 +346,10 @@ namespace UnityEngine.Rendering.Universal
                     builder.UseTexture(resourceData.additionalShadowsTexture, AccessFlags.Read);
                 s_LightBuffer ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured, k_MaxLights * 4, 16) { name = "PURR Volumetric Fog lights" };
                 data.lightBuffer = s_LightBuffer;
-                data.ambient = new Vector4(s.volumetricAmbientDimmer.value, PurrClouds.k_SkyMip, data.lightCount, 0f);
+                data.boxCount = CollectBoxes(cameraPos, range, data.boxes);
+                s_BoxBuffer ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured, k_MaxBoxes * k_BoxStride, 16) { name = "PURR Local Volumetric Fog boxes" };
+                data.boxBuffer = s_BoxBuffer;
+                data.ambient = new Vector4(s.volumetricAmbientDimmer.value, PurrClouds.k_SkyMip, data.lightCount, data.boxCount);
                 data.depth = depth;
                 data.historyPrev = renderGraph.ImportTexture(history.aIsCurrent ? history.a : history.b);
                 data.historyCurr = renderGraph.ImportTexture(history.aIsCurrent ? history.b : history.a);
@@ -341,6 +395,9 @@ namespace UnityEngine.Rendering.Universal
                     if (d.lightCount > 0)
                         cmd.SetBufferData(d.lightBuffer, d.lights, 0, 0, d.lightCount * 4);
                     cmd.SetComputeBufferParam(cs, d.kernel, Ids.Lights, d.lightBuffer);
+                    if (d.boxCount > 0)
+                        cmd.SetBufferData(d.boxBuffer, d.boxes, 0, 0, d.boxCount * k_BoxStride);
+                    cmd.SetComputeBufferParam(cs, d.kernel, Ids.Boxes, d.boxBuffer);
                     cmd.SetComputeTextureParam(cs, d.kernel, Ids.Depth, (RTHandle)d.depth);
                     if (d.additionalShadows.IsValid())
                         cmd.SetComputeTextureParam(cs, d.kernel, Ids.AdditionalShadows, (RTHandle)d.additionalShadows);

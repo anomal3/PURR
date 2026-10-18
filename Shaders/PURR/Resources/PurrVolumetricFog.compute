@@ -3,7 +3,8 @@
 // logarithmically up to the volumetric fog distance (HDRP's EncodeLogarithmicDepthGeneralized, slice distribution
 // uniformity) - holds, per column, the fog in front of each slice's far end integrated from the camera:
 //
-//   Column    per froxel: PURR Fog's height fog density at its (jittered) centre, lit by the main light (its shadow as
+//   Column    per froxel: PURR Fog's height fog density at its (jittered) centre plus the PURR Local Volumetric Fog
+//             boxes there (their extinction and albedo), lit by the main light (its shadow as
 //             PURR Sun Shadows resolves it - VGeo's sun clipmap where it has pages, URP's cascades - times the clouds'
 //             shadow; Henyey-Greenstein phase of the anisotropy), the point and spot lights near the camera (URP's
 //             attenuation, their shadows from URP's additional light shadow atlas) and PURR Sky's ambient light; the
@@ -73,10 +74,13 @@ float4 _PurrVolFogMedium;      // x: extinction at the base, y: base height, z: 
 float4 _PurrVolFogAlbedo;      // rgb: single-scattering albedo, w: history weight
 float4 _PurrVolFogSunDir;      // towards the sun
 float4 _PurrVolFogSunColor;    // pre-exposed illuminance (lux x exposure), times the volumetric dimmer
-float4 _PurrVolFogAmbient;     // x: ambient dimmer, y: sky mip, z: point / spot lights
+float4 _PurrVolFogAmbient;     // x: ambient dimmer, y: sky mip, z: point / spot lights, w: local fog boxes
 StructuredBuffer<float4> _PurrVolFogLights; // per point / spot light: (position, w: additional light index of its shadow, < 0:
                                             // none), (pre-exposed intensity x dimmer), URP's attenuation (1 / range^2, -, spot
                                             // scale, spot offset), (spot direction, 1 = spot)
+StructuredBuffer<float4> _PurrVolFogBoxes;  // per PURR Local Volumetric Fog box: world -> unit cube (-0.5..0.5) rows 0..2,
+                                            // (scattering = extinction x albedo, extinction), (size / blend distance per
+                                            // axis, -), (distance fade: 1 / length, end / length; 0, 1 = none)
 
 float LinearEyeDepthVf(float d)
 {
@@ -172,6 +176,27 @@ float Extinction(float3 positionWS)
     return _PurrVolFogMedium.x * exp(-max(positionWS.y - _PurrVolFogMedium.y, 0.0) * _PurrVolFogMedium.z);
 }
 
+// the local fog boxes at positionWS, t from the camera (HDRP's additive local volumetric fog): their extinction and scattering
+// added to the medium's, each faded in from its faces over the blend distance and out with the camera distance
+void AddLocalFog(float3 positionWS, float t, inout float extinction, inout float3 scattering)
+{
+    uint count = (uint)_PurrVolFogAmbient.w;
+    for (uint i = 0; i < count; i++)
+    {
+        float4 p = float4(positionWS, 1.0);
+        float3 u = float3(dot(_PurrVolFogBoxes[i * 6 + 0], p), dot(_PurrVolFogBoxes[i * 6 + 1], p), dot(_PurrVolFogBoxes[i * 6 + 2], p));
+        float3 inside = 0.5 - abs(u);
+        if (any(inside <= 0.0))
+            continue;
+        float4 medium = _PurrVolFogBoxes[i * 6 + 3];
+        float3 face = saturate(inside * _PurrVolFogBoxes[i * 6 + 4].xyz);
+        float4 fade = _PurrVolFogBoxes[i * 6 + 5];
+        float w = face.x * face.y * face.z * saturate(fade.y - t * fade.x);
+        extinction += medium.w * w;
+        scattering += medium.rgb * w;
+    }
+}
+
 [numthreads(8, 8, 1)]
 void Column(uint3 id : SV_DispatchThreadID)
 {
@@ -216,6 +241,8 @@ void Column(uint3 id : SV_DispatchThreadID)
         float3 positionWS = _PurrVolFogCamera.xyz + dir * t;
 
         float extinction = Extinction(positionWS);
+        float3 scattering = extinction * _PurrVolFogAlbedo.rgb;
+        AddLocalFog(positionWS, t, extinction, scattering);
         float3 radiance = _PurrVolFogSunColor.rgb * (phase * MainLightShadow(positionWS)) + ambient;
         // point and spot lights (HDRP's local lights in the fog; URP's distance and angle attenuation)
         uint lightCount = (uint)_PurrVolFogAmbient.z;
@@ -265,7 +292,6 @@ void Column(uint3 id : SV_DispatchThreadID)
         // Integral{transmittance}
         if (dt > 0.0 && extinction > 1e-7)
         {
-            float3 scattering = extinction * _PurrVolFogAlbedo.rgb;
             inScattered += TransmittanceFromOpticalDepth(opticalDepth) * scattering * radiance * TransmittanceIntegralHomogeneousMedium(extinction, dt);
             opticalDepth += extinction * dt;
         }
