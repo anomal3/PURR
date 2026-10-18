@@ -84,14 +84,52 @@ namespace UnityEngine.Rendering.Universal
         static GraphicsBuffer s_LightBuffer;
         static readonly List<(float distance, int index)> s_LightOrder = new List<(float, int)>();
 
-        // PURR Local Volumetric Fog: the boxes nearest the camera that reach into the volumetric range, 6 float4 each
+        // PURR Local Volumetric Fog: the boxes nearest the camera that reach into the volumetric range, 8 float4 each
         const int k_MaxBoxes = 32;
-        const int k_BoxStride = 6;
+        const int k_BoxStride = 8;
         static GraphicsBuffer s_BoxBuffer;
         static readonly List<(float distance, PurrLocalVolumetricFog box)> s_BoxOrder = new List<(float, PurrLocalVolumetricFog)>();
 
+        // their density masks: resampled to 64^3 into one atlas (slots stacked along z), refreshed when a slot's texture
+        // changes (another texture, or the same one updated)
+        const int k_MaskSize = 64;
+        const int k_MaskSlots = 8;
+        static RenderTexture s_MaskAtlas;
+        static readonly Texture3D[] s_SlotMask = new Texture3D[k_MaskSlots];
+        static readonly uint[] s_SlotUpdate = new uint[k_MaskSlots];
+        static readonly bool[] s_SlotUsed = new bool[k_MaskSlots];
+        static readonly List<(int slot, Texture3D mask)> s_MaskUploads = new List<(int, Texture3D)>();
+
+        // the atlas slot of a mask this frame (-1: none / no slot left), queuing its resample when the slot changed
+        static int MaskSlot(Texture3D mask)
+        {
+            if (mask == null)
+                return -1;
+            for (int s = 0; s < k_MaskSlots; s++)
+                if (s_SlotMask[s] == mask)
+                {
+                    if (s_SlotUpdate[s] != mask.updateCount)
+                    {
+                        s_SlotUpdate[s] = mask.updateCount;
+                        s_MaskUploads.Add((s, mask));
+                    }
+                    s_SlotUsed[s] = true;
+                    return s;
+                }
+            for (int s = 0; s < k_MaskSlots; s++)
+                if (!s_SlotUsed[s])
+                {
+                    s_SlotMask[s] = mask;
+                    s_SlotUpdate[s] = mask.updateCount;
+                    s_SlotUsed[s] = true;
+                    s_MaskUploads.Add((s, mask));
+                    return s;
+                }
+            return -1;
+        }
+
         ComputeShader m_Shader;
-        int m_Kernel;
+        int m_Kernel, m_MaskKernel;
         PurrFog m_Settings;
 
         public PurrVolumetricFogPass()
@@ -118,6 +156,7 @@ namespace UnityEngine.Rendering.Universal
             {
                 m_Shader = shader;
                 m_Kernel = shader.FindKernel("Column");
+                m_MaskKernel = shader.FindKernel("ResampleMask");
             }
             m_Settings = settings;
             ConfigureInput(ScriptableRenderPassInput.Depth);
@@ -134,6 +173,9 @@ namespace UnityEngine.Rendering.Universal
             s_LightBuffer = null;
             s_BoxBuffer?.Release();
             s_BoxBuffer = null;
+            CoreUtils.Destroy(s_MaskAtlas);
+            s_MaskAtlas = null;
+            System.Array.Clear(s_SlotMask, 0, k_MaskSlots);
         }
 
         // the PURR Local Volumetric Fog boxes that reach into the volumetric range (bounding sphere), nearest first
@@ -152,6 +194,17 @@ namespace UnityEngine.Rendering.Universal
             }
             s_BoxOrder.Sort((a, b) => a.distance.CompareTo(b.distance));
             int n = Mathf.Min(s_BoxOrder.Count, k_MaxBoxes);
+            System.Array.Clear(s_SlotUsed, 0, k_MaskSlots);
+            s_MaskUploads.Clear();
+            // masks already in the atlas keep their slots (a new mask must not take a slot another box still needs)
+            for (int k = 0; k < n; k++)
+            {
+                var mask = s_BoxOrder[k].box.densityMask;
+                for (int s = 0; s < k_MaskSlots && mask != null; s++)
+                    if (s_SlotMask[s] == mask)
+                        s_SlotUsed[s] = true;
+            }
+            float time =Application.isPlaying ? Time.time : (float)Time.realtimeSinceStartupAsDouble;
             for (int k = 0; k < n; k++)
             {
                 var box = s_BoxOrder[k].box;
@@ -171,6 +224,11 @@ namespace UnityEngine.Rendering.Universal
                 output[o + 5] = box.distanceFadeEnd > 0f
                     ? new Vector4(1f / Mathf.Max(fadeLength, 1e-3f), box.distanceFadeEnd / Mathf.Max(fadeLength, 1e-3f), 0f, 0f)
                     : new Vector4(0f, 1f, 0f, 0f);
+                // the density mask: tiling, atlas slot (-1: none), scroll offset (box sizes, wrapped)
+                int slot = MaskSlot(box.densityMask);
+                var scroll = box.maskScrollSpeed * time;
+                output[o + 6] = new Vector4(box.maskTiling.x, box.maskTiling.y, box.maskTiling.z, slot);
+                output[o + 7] = new Vector4(scroll.x - Mathf.Floor(scroll.x), scroll.y - Mathf.Floor(scroll.y), scroll.z - Mathf.Floor(scroll.z), 0f);
             }
             return n;
         }
@@ -227,6 +285,30 @@ namespace UnityEngine.Rendering.Universal
             public Vector4[] boxes = new Vector4[k_MaxBoxes * k_BoxStride];
             public int boxCount;
             public GraphicsBuffer boxBuffer;
+            public RenderTexture maskAtlas;
+            public int maskKernel;
+            public readonly List<(int slot, Texture3D mask)> maskUploads = new List<(int, Texture3D)>();
+        }
+
+        static readonly int s_MaskAtlasId = Shader.PropertyToID("_PurrVolFogMaskAtlas");
+        static readonly int s_MaskAtlasRWId = Shader.PropertyToID("_PurrVolFogMaskAtlasRW");
+        static readonly int s_MaskSourceId = Shader.PropertyToID("_PurrVolFogMaskSource");
+        static readonly int s_MaskParamsId = Shader.PropertyToID("_PurrVolFogMaskParams");
+
+        static RenderTexture MaskAtlas()
+        {
+            if (s_MaskAtlas == null)
+            {
+                s_MaskAtlas = new RenderTexture(k_MaskSize, k_MaskSize, 0, GraphicsFormat.R8_UNorm)
+                {
+                    dimension = TextureDimension.Tex3D, volumeDepth = k_MaskSize * k_MaskSlots, enableRandomWrite = true,
+                    filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Repeat, name = "PURR Local Volumetric Fog masks",
+                    hideFlags = HideFlags.HideAndDontSave,
+                };
+                s_MaskAtlas.Create();
+                System.Array.Clear(s_SlotMask, 0, k_MaskSlots); // a new atlas holds nothing yet
+            }
+            return s_MaskAtlas;
         }
 
         // the point and spot lights that reach into the volumetric range, nearest first (URP's light constants: PURR's units)
@@ -346,7 +428,11 @@ namespace UnityEngine.Rendering.Universal
                     builder.UseTexture(resourceData.additionalShadowsTexture, AccessFlags.Read);
                 s_LightBuffer ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured, k_MaxLights * 4, 16) { name = "PURR Volumetric Fog lights" };
                 data.lightBuffer = s_LightBuffer;
+                data.maskAtlas = MaskAtlas();
+                data.maskKernel = m_MaskKernel;
                 data.boxCount = CollectBoxes(cameraPos, range, data.boxes);
+                data.maskUploads.Clear();
+                data.maskUploads.AddRange(s_MaskUploads);
                 s_BoxBuffer ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured, k_MaxBoxes * k_BoxStride, 16) { name = "PURR Local Volumetric Fog boxes" };
                 data.boxBuffer = s_BoxBuffer;
                 data.ambient = new Vector4(s.volumetricAmbientDimmer.value, PurrClouds.k_SkyMip, data.lightCount, data.boxCount);
@@ -398,6 +484,18 @@ namespace UnityEngine.Rendering.Universal
                     if (d.boxCount > 0)
                         cmd.SetBufferData(d.boxBuffer, d.boxes, 0, 0, d.boxCount * k_BoxStride);
                     cmd.SetComputeBufferParam(cs, d.kernel, Ids.Boxes, d.boxBuffer);
+                    // density masks that changed: resampled into their atlas slots (alpha, or red without alpha)
+                    foreach (var (slot, mask) in d.maskUploads)
+                    {
+                        if (mask == null)
+                            continue;
+                        bool alpha = GraphicsFormatUtility.HasAlphaChannel(mask.graphicsFormat);
+                        cmd.SetComputeVectorParam(cs, s_MaskParamsId, new Vector4(slot, alpha ? 1f : 0f, k_MaskSize, 0f));
+                        cmd.SetComputeTextureParam(cs, d.maskKernel, s_MaskSourceId, mask);
+                        cmd.SetComputeTextureParam(cs, d.maskKernel, s_MaskAtlasRWId, d.maskAtlas);
+                        cmd.DispatchCompute(cs, d.maskKernel, k_MaskSize / 4, k_MaskSize / 4, k_MaskSize / 4);
+                    }
+                    cmd.SetComputeTextureParam(cs, d.kernel, s_MaskAtlasId, d.maskAtlas);
                     cmd.SetComputeTextureParam(cs, d.kernel, Ids.Depth, (RTHandle)d.depth);
                     if (d.additionalShadows.IsValid())
                         cmd.SetComputeTextureParam(cs, d.kernel, Ids.AdditionalShadows, (RTHandle)d.additionalShadows);

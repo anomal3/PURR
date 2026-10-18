@@ -10,6 +10,15 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.41] - PURR 0.41 - 2026-10-18
+U36: density masks for PURR Local Volumetric Fog (HDRP's Density Mask Texture). A box takes a Texture3D (its alpha, or
+red where it has no alpha), Mask Tiling and Mask Scroll Speed (box sizes per second: drifting mist). The masks of the
+boxes in view are resampled (kernel ResampleMask, trilinear, wrapping) into one R8 atlas of 64^3 slots stacked along z (up
+to 8 different masks per frame, 2 MB), only when a slot gets another texture or its texture was updated; the froxels
+read it tiled and scrolled, z kept inside the slot. Demo LocalFogDemo.unity (FogTest.cs masks: HDRP's Worley cloud noise
+on the orange cloud and the mist band): lumpy cloud, patchy mist; the unmasked slab unchanged. Cost: 3 boxes, 2 masked
++0.035 ms (unmasked +0.031) at 1920 x 1080.
+
 ### [17.4.40] - PURR 0.40 - 2026-10-18
 U35: the depth of field's stabilization stronger where the picture stands still. The 0.37 measure (quarry stool shot, a
 slow dolly) mixed real shimmer with the parallax motion of the blurred background; from a still camera the shimmer was

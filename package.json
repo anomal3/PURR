@@ -1,9 +1,9 @@
 {
   "name": "com.unity.render-pipelines.universal",
   "description": "PURR - Proper Universal-Resolution Render: a fork of the Universal Render Pipeline 17.4.0, the successor of PHRR (Proper High-Resolution Render, the HDRP fork) now that HDRP gets no new features - PHRR's features are ported from it. PURR keeps the URP package id, so URP content (assets, renderer features, Shader Graph's URP target, VFX Graph) keeps working, and adds PURR/Lit - HDRP Lit's material (Base Map, Mask Map, Normal Map, Detail Map, emission; the same property names, so HDRP materials switch over as they are) on URP's forward, Forward+ and deferred passes, physical light units with camera exposure, VGeo virtual geometry and PURR GI (ray-traced probes). The HDRP fork's other features (sun clipmap shadows, depth of field, ...) move over step by step. URP code: Unity Technologies, Unity Companion License.",
-  "version": "17.4.40",
+  "version": "17.4.41",
   "unity": "6000.4",
-  "displayName": "PURR 0.40 - Proper Universal-Resolution Render",
+  "displayName": "PURR 0.41 - Proper Universal-Resolution Render",
   "author": {
     "name": "Roman Koscheev"
   },

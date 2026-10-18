@@ -6,7 +6,8 @@ namespace UnityEngine.Rendering.Universal
     /// PURR Local Volumetric Fog: HDRP's Local Volumetric Fog on PURR - a box of fog (its own mean free path and albedo) added
     /// to PURR Volumetric Fog's medium where it overlaps the volumetric range, fading in over the blend distance from each
     /// face. The global PURR Fog with Volumetric Fog must be on (as in HDRP); the analytic fog beyond the range does not see
-    /// it. The box is the object's transform (position, rotation, scale) times Size; up to 32 boxes nearest the camera.
+    /// it. The box is the object's transform (position, rotation, scale) times Size; up to 32 boxes nearest the camera. An
+    /// optional 3D density mask (tiled, scrolling) shapes the density inside the box.
     /// </summary>
     [ExecuteAlways]
     [AddComponentMenu("Rendering/PURR Local Volumetric Fog")]
@@ -32,6 +33,15 @@ namespace UnityEngine.Rendering.Universal
 
         [Min(0f)]
         public float distanceFadeEnd = 0f;
+
+        [Tooltip("3D texture that scales the density inside the box (HDRP's Density Mask Texture): its alpha channel, or red where it has no alpha. Resampled to 64^3 (up to 8 different masks per frame).")]
+        public Texture3D densityMask;
+
+        [Tooltip("Repetitions of the density mask across the box per axis.")]
+        public Vector3 maskTiling = Vector3.one;
+
+        [Tooltip("Scrolling of the density mask (box sizes per second, per axis): drifting mist.")]
+        public Vector3 maskScrollSpeed = Vector3.zero;
 
         static readonly List<PurrLocalVolumetricFog> s_Active = new List<PurrLocalVolumetricFog>();
 

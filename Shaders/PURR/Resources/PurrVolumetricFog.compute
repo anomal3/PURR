@@ -16,6 +16,7 @@
 // PurrFog.hlsl samples the result for the opaque fog pass and transparent surfaces; beyond the range the analytic fog
 // continues.
 #pragma kernel Column
+#pragma kernel ResampleMask
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/VolumeRendering.hlsl"
@@ -29,6 +30,8 @@ RWTexture3D<float4> _PurrVolFogHistoryOut;    // this frame's
 RWTexture3D<float4> _PurrVolFogOutput;        // integrated: in-scattered light (pre-exposed, rgb), transmittance (a)
 SamplerState s_linear_clamp_sampler;
 SamplerState s_trilinear_clamp_sampler;
+SamplerState s_trilinear_repeat_sampler;
+SamplerState s_linear_repeat_sampler;
 
 TEXTURECUBE(_GlossyEnvironmentCubeMap);       // PURR Sky
 float4 _GlossyEnvironmentCubeMap_HDR;
@@ -80,7 +83,13 @@ StructuredBuffer<float4> _PurrVolFogLights; // per point / spot light: (position
                                             // scale, spot offset), (spot direction, 1 = spot)
 StructuredBuffer<float4> _PurrVolFogBoxes;  // per PURR Local Volumetric Fog box: world -> unit cube (-0.5..0.5) rows 0..2,
                                             // (scattering = extinction x albedo, extinction), (size / blend distance per
-                                            // axis, -), (distance fade: 1 / length, end / length; 0, 1 = none)
+                                            // axis, -), (distance fade: 1 / length, end / length; 0, 1 = none), (mask
+                                            // tiling, atlas slot; < 0: none), (mask scroll offset)
+#define PURR_VF_MASK_SLOTS 8
+Texture3D<float> _PurrVolFogMaskAtlas;      // the boxes' density masks, 64^3 each, slots stacked along z
+Texture3D<float4> _PurrVolFogMaskSource;    // ResampleMask: a box's density mask
+RWTexture3D<float> _PurrVolFogMaskAtlasRW;
+float4 _PurrVolFogMaskParams;               // ResampleMask: x slot, y 1 = alpha (else red), z slot size
 
 float LinearEyeDepthVf(float d)
 {
@@ -184,17 +193,35 @@ void AddLocalFog(float3 positionWS, float t, inout float extinction, inout float
     for (uint i = 0; i < count; i++)
     {
         float4 p = float4(positionWS, 1.0);
-        float3 u = float3(dot(_PurrVolFogBoxes[i * 6 + 0], p), dot(_PurrVolFogBoxes[i * 6 + 1], p), dot(_PurrVolFogBoxes[i * 6 + 2], p));
+        float3 u = float3(dot(_PurrVolFogBoxes[i * 8 + 0], p), dot(_PurrVolFogBoxes[i * 8 + 1], p), dot(_PurrVolFogBoxes[i * 8 + 2], p));
         float3 inside = 0.5 - abs(u);
         if (any(inside <= 0.0))
             continue;
-        float4 medium = _PurrVolFogBoxes[i * 6 + 3];
-        float3 face = saturate(inside * _PurrVolFogBoxes[i * 6 + 4].xyz);
-        float4 fade = _PurrVolFogBoxes[i * 6 + 5];
+        float4 medium = _PurrVolFogBoxes[i * 8 + 3];
+        float3 face = saturate(inside * _PurrVolFogBoxes[i * 8 + 4].xyz);
+        float4 fade = _PurrVolFogBoxes[i * 8 + 5];
         float w = face.x * face.y * face.z * saturate(fade.y - t * fade.x);
+        float4 mask = _PurrVolFogBoxes[i * 8 + 6];
+        if (mask.w >= 0.0)
+        {
+            // HDRP's density mask: tiled and scrolled over the box; z kept inside the slot (no bleeding into the next)
+            float3 m = frac((u + 0.5) * mask.xyz + _PurrVolFogBoxes[i * 8 + 7].xyz);
+            float z = (mask.w + clamp(m.z, 0.5 / 64.0, 1.0 - 0.5 / 64.0)) / PURR_VF_MASK_SLOTS;
+            w *= _PurrVolFogMaskAtlas.SampleLevel(s_linear_repeat_sampler, float3(m.xy, z), 0);
+        }
         extinction += medium.w * w;
         scattering += medium.rgb * w;
     }
+}
+
+// a box's density mask resampled into its atlas slot (trilinear, wrapping like the tiled lookup)
+[numthreads(4, 4, 4)]
+void ResampleMask(uint3 id : SV_DispatchThreadID)
+{
+    float n = _PurrVolFogMaskParams.z;
+    float3 uvw = ((float3)id + 0.5) / n;
+    float4 v = _PurrVolFogMaskSource.SampleLevel(s_trilinear_repeat_sampler, uvw, 0);
+    _PurrVolFogMaskAtlasRW[uint3(id.xy, id.z + (uint)(_PurrVolFogMaskParams.x * n))] = _PurrVolFogMaskParams.y > 0.5 ? v.a : v.r;
 }
 
 [numthreads(8, 8, 1)]
