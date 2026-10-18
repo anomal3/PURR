@@ -10,6 +10,20 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.48] - PURR 0.48 - 2026-10-18
+U43: samples and the Feature Guide.
+* Package Manager samples (Samples~, PURR > Samples > Import): Subsurface Scattering (skin heads, hand, marble, a
+  translucent leaf against a low sun), Fabric and Hair (procedural hair cards in Kajiya-Kay and Marschner, cotton cushions,
+  a silk curtain), Planar Reflections, Contact Shadows (lamps without shadow maps), Volumetric Fog (colonnade, lamps, a
+  masked ground mist), Volumetric Clouds, Ray Tracing (GI, reflections, RT shadows, RTAO in an open sunlit room). Each with
+  its own materials, profiles, meshes and a README object (PurrSampleNote); the cameras sway on PurrSampleTurntable. The
+  URP sample entries inherited from URP (their folders are not in PURR) are gone.
+* Window > PURR > Feature Guide: every PURR feature - what it does, where its settings live, its cost, "Import and open
+  the sample". PurrSampleNote's inspector links to it.
+* UNaniteUnity tools: AgentScripts/BuildPurrSamples.cs (builds the samples with fresh GUIDs and copies them into
+  Samples~), ImportSample.cs, ExportPurr.cs (Client.Pack tarball + samples .unitypackage), tools/sample_shot.cmd,
+  samples_all.cmd.
+
 ### [17.4.47] - PURR 0.47 - 2026-10-18
 U42: faster PURR/Lit builds and Marschner hair.
 * Shader compile time: PURR GI's probe lookup was 95 % of every forward variant's compile time (PURR/Lit, URP Lit,

@@ -1,0 +1,151 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d7fd9488000d3734a9e00ee676215985, type: 3}
+  m_Name: Volumetric Fog Volume
+  m_EditorClassIdentifier: Unity.RenderPipelines.Core.Runtime::UnityEngine.Rendering.VolumeProfile
+  components:
+  - {fileID: 2439202906865506563}
+  - {fileID: 2340369861659810741}
+--- !u!114 &2340369861659810741
+MonoBehaviour:
+  m_ObjectHideFlags: 3
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 066305376e9b8684b89b1a259c06e1e1, type: 3}
+  m_Name: PurrGlobalIllumination
+  m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.PurrGlobalIllumination
+  active: 1
+  enable:
+    m_OverrideState: 1
+    m_Value: 0
+  probeSpacing:
+    m_OverrideState: 1
+    m_Value: 1.5
+  cascades:
+    m_OverrideState: 1
+    m_Value: 3
+  cascadeScale:
+    m_OverrideState: 1
+    m_Value: 4
+  raysPerProbe:
+    m_OverrideState: 1
+    m_Value: 64
+  probesPerFrame:
+    m_OverrideState: 1
+    m_Value: 2048
+  hysteresis:
+    m_OverrideState: 1
+    m_Value: 0.97
+  skyIntensity:
+    m_OverrideState: 1
+    m_Value: 1
+  localLights:
+    m_OverrideState: 1
+    m_Value: 1
+  decorrelatedRays:
+    m_OverrideState: 1
+    m_Value: 1
+  probeReflections:
+    m_OverrideState: 1
+    m_Value: 1
+  screenProbes:
+    m_OverrideState: 1
+    m_Value: 0
+--- !u!114 &2439202906865506563
+MonoBehaviour:
+  m_ObjectHideFlags: 3
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 21a93218d27970646b29d253a244b463, type: 3}
+  m_Name: PurrFog
+  m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.PurrFog
+  active: 1
+  enabled:
+    m_OverrideState: 1
+    m_Value: 1
+  meanFreePath:
+    m_OverrideState: 1
+    m_Value: 60
+  baseHeight:
+    m_OverrideState: 1
+    m_Value: 0
+  maximumHeight:
+    m_OverrideState: 1
+    m_Value: 40
+  maxFogDistance:
+    m_OverrideState: 1
+    m_Value: 5000
+  colorMode:
+    m_OverrideState: 1
+    m_Value: 1
+  color:
+    m_OverrideState: 1
+    m_Value: {r: 0.5, g: 0.5, b: 0.5, a: 1}
+  tint:
+    m_OverrideState: 1
+    m_Value: {r: 1, g: 1, b: 1, a: 1}
+  mipFogMaxMip:
+    m_OverrideState: 1
+    m_Value: 0.5
+  mipFogNear:
+    m_OverrideState: 1
+    m_Value: 0
+  mipFogFar:
+    m_OverrideState: 1
+    m_Value: 1000
+  volumetricFog:
+    m_OverrideState: 1
+    m_Value: 1
+  albedo:
+    m_OverrideState: 1
+    m_Value: {r: 1, g: 1, b: 1, a: 1}
+  anisotropy:
+    m_OverrideState: 1
+    m_Value: 0.6
+  volumetricFogDistance:
+    m_OverrideState: 1
+    m_Value: 64
+  sliceDistributionUniformity:
+    m_OverrideState: 1
+    m_Value: 0.75
+  volumetricLightDimmer:
+    m_OverrideState: 1
+    m_Value: 1
+  volumetricLocalLightsDimmer:
+    m_OverrideState: 1
+    m_Value: 1
+  volumetricLocalLightShadows:
+    m_OverrideState: 1
+    m_Value: 1
+  volumetricAmbientDimmer:
+    m_OverrideState: 1
+    m_Value: 1
+  volumetricVoxelSize:
+    m_OverrideState: 1
+    m_Value: 8
+  volumetricSliceCount:
+    m_OverrideState: 1
+    m_Value: 64
+  volumetricHistoryWeight:
+    m_OverrideState: 1
+    m_Value: 0.9
+  volumetricFilter:
+    m_OverrideState: 1
+    m_Value: 1

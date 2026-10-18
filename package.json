@@ -1,9 +1,9 @@
 {
   "name": "com.unity.render-pipelines.universal",
   "description": "PURR - Proper Universal-Resolution Render: a fork of the Universal Render Pipeline 17.4.0, the successor of PHRR (Proper High-Resolution Render, the HDRP fork) now that HDRP gets no new features - PHRR's features are ported from it. PURR keeps the URP package id, so URP content (assets, renderer features, Shader Graph's URP target, VFX Graph) keeps working, and adds PURR/Lit - HDRP Lit's material (Base Map, Mask Map, Normal Map, Detail Map, emission; the same property names, so HDRP materials switch over as they are) on URP's forward, Forward+ and deferred passes, physical light units with camera exposure, VGeo virtual geometry and PURR GI (ray-traced probes). The HDRP fork's other features (sun clipmap shadows, depth of field, ...) move over step by step. URP code: Unity Technologies, Unity Companion License.",
-  "version": "17.4.47",
+  "version": "17.4.48",
   "unity": "6000.4",
-  "displayName": "PURR 0.47 - Proper Universal-Resolution Render",
+  "displayName": "PURR 0.48 - Proper Universal-Resolution Render",
   "author": {
     "name": "Roman Koscheev"
   },
@@ -22,23 +22,39 @@
   ],
   "samples": [
     {
-      "displayName": "URP Package Samples",
-      "description": "Collection of scenes showcasing different features of the Universal Render Pipeline.\n \nTo setup the project to use the samples, the URP Package Samples/SharedAssets/Settings/PackageSamplesURPAsset.asset has to be assigned in the Project Settings/Graphics/Set Default Render Pipeline Asset/Default Render pipeline and/or in the Project Settings/Quality/Rendering/Render Pipeline Asset.",
-      "path": "Samples~/URPPackageSamples"
+      "displayName": "PURR Subsurface Scattering",
+      "description": "Skin, marble and a leaf: screen-space subsurface scattering with diffusion profiles, transmission through ears, fingers and a leaf against a low sun (PURR/Lit Material Types Subsurface Scattering and Translucent, the PURR/Subsurface Scattering volume). Window > PURR > Feature Guide describes every PURR feature.",
+      "path": "Samples~/SubsurfaceScattering"
     },
     {
-      "displayName": "URP RenderGraph Samples",
-      "description": "Collection of scripts with some examples of RenderGraph and how it is used within the Universal Render Pipeline.",
-      "path": "Samples~/URPRenderGraphSamples"
+      "displayName": "PURR Fabric and Hair",
+      "description": "Hair cards in Hair (Kajiya-Kay) and Hair (Marschner), cushions in Fabric Cotton/Wool, a curtain in Fabric Silk (PURR/Lit material types). Window > PURR > Feature Guide describes every PURR feature.",
+      "path": "Samples~/FabricAndHair"
     },
     {
-      "displayName": "Renderer Shader User Value Samples",
-      "description": "Adds a set of examples using Renderer Shader User Value feature.",
-      "path": "Samples~/RendererShaderUserValueSamples",
-      "dependencies": [
-        "com.unity.render-pipelines.core/Samples~/Common",
-        "com.unity.render-pipelines.core/Samples~/RendererShaderUserValue_Common"
-      ]
+      "displayName": "PURR Planar Reflections",
+      "description": "A PURR Planar Reflection Probe mirroring the scene into a smooth and a rough floor. Window > PURR > Feature Guide describes every PURR feature.",
+      "path": "Samples~/PlanarReflections"
+    },
+    {
+      "displayName": "PURR Contact Shadows",
+      "description": "Contact shadows of a point light, a spot light and the sun under a stool and small objects (lights without shadow maps). Window > PURR > Feature Guide describes every PURR feature.",
+      "path": "Samples~/ContactShadows"
+    },
+    {
+      "displayName": "PURR Volumetric Fog",
+      "description": "Light shafts of a low sun through a colonnade, lamps with shadows in the fog, a drifting ground mist (PURR Fog, PURR Local Volumetric Fog with a density mask). Window > PURR > Feature Guide describes every PURR feature.",
+      "path": "Samples~/VolumetricFog"
+    },
+    {
+      "displayName": "PURR Volumetric Clouds",
+      "description": "A drifting cloud layer with its shadows over a landscape of monoliths (PURR/Volumetric Clouds). Window > PURR > Feature Guide describes every PURR feature.",
+      "path": "Samples~/VolumetricClouds"
+    },
+    {
+      "displayName": "PURR Ray Tracing",
+      "description": "An open sunlit room: PURR Global Illumination (colour bleeding), PURR Reflections, Ray-Traced Shadows and Ray-Traced Ambient Occlusion. Needs DX12 and a GPU with ray tracing. Window > PURR > Feature Guide describes every PURR feature.",
+      "path": "Samples~/RayTracing"
     }
   ],
   "_fingerprint": "18d0e59f18f19c3e22834c10b46832aa94472c52"

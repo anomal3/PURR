@@ -680,6 +680,11 @@ compilation, measure in Play Mode) - two sessions differed by 25 % (the user's o
 heavy part: VGeo's sun provider lookup in non-screen-shadow variants (transparent, reflection cameras): 7.8 s.
 Marschner: see the changelog.
 
+## U43 - samples, Feature Guide, export (2026-10-18, the user: "samples importable from the Package Manager, a description window for every feature, one package to give to another user")
+
+See the 17.4.48 changelog. Delivery: com.unity.render-pipelines.universal-17.4.48.tgz (Package Manager > + > Add package
+from tarball, replacing URP) - the samples travel inside it; PURR_Samples.unitypackage as an extra.
+
 ## Log
 
 * 2026-09-30: fork created (vendor commit `urp-upstream`), PURR/Lit + inspector + converter (U1), test project.
@@ -778,3 +783,4 @@ Marschner: see the changelog.
 * 2026-10-18: U40 - contact shadows of point / spot lights (up to 24, HDRP's punctual contact shadows; 0.16 ms per light) (17.4.45).
 * 2026-10-18: U41 - fabric (cotton/wool, silk) and hair (Kajiya-Kay) material types for PURR/Lit (17.4.46).
 * 2026-10-18: U42 - PURR/Lit forward variants compile 3-5x faster (one PURR GI lookup site; GPU unchanged); Marschner hair (17.4.47).
+* 2026-10-18: U43 - Package Manager samples for 7 features, Window > PURR > Feature Guide, tarball export (17.4.48).
