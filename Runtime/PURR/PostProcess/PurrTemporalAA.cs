@@ -34,6 +34,7 @@ namespace UnityEngine.Rendering.Universal
             public readonly RTHandle[] color = new RTHandle[2], velocity = new RTHandle[2];
             public int current, width, height, lastFrame = -1;
             public bool valid;
+            public Matrix4x4 frameView, frameProjection; // the camera of the frame's first render
 
             public void Release()
             {
@@ -76,6 +77,14 @@ namespace UnityEngine.Rendering.Universal
             s_Histories.Clear();
             CoreUtils.Destroy(s_Material);
             s_Material = null;
+        }
+
+        static bool SameMatrix(in Matrix4x4 a, in Matrix4x4 b)
+        {
+            for (int i = 0; i < 16; ++i)
+                if (Mathf.Abs(a[i] - b[i]) > 1e-5f)
+                    return false;
+            return true;
         }
 
         static History HistoryFor(Camera camera, int width, int height)
@@ -133,15 +142,24 @@ namespace UnityEngine.Rendering.Universal
             var camera = cameraData.camera;
             var history = HistoryFor(camera, width, height);
 
-            // a new frame swaps the histories; the same frame rendered again (paused editor) resolves against the same one
+            // a new frame swaps the histories; the same frame rendered again (paused editor, a script's extra Camera.Render)
+            // resolves against the same one with the same motion vectors - URP updates its motion matrices once per frame.
+            // Rendered again from elsewhere (a script moved the camera within the frame) nothing reprojects that history:
+            // it starts over (resolved against the last frame's view it drew dark dashes along every edge)
             bool newFrame = history.lastFrame != Time.frameCount;
+            Matrix4x4 view = camera.worldToCameraMatrix, projection = camera.projectionMatrix;
+            bool moved = false;
             if (newFrame)
             {
                 history.current ^= 1;
                 history.lastFrame = Time.frameCount;
+                history.frameView = view;
+                history.frameProjection = projection;
             }
+            else
+                moved = !SameMatrix(view, history.frameView) || !SameMatrix(projection, history.frameProjection);
             int next = history.current, prev = history.current ^ 1;
-            bool reset = !history.valid || cameraData.taaSettings.resetHistoryFrames != 0;
+            bool reset = !history.valid || cameraData.taaSettings.resetHistoryFrames != 0 || moved;
 
             var settings = VolumeManager.instance.stack.GetComponent<PurrTemporalAntiAliasing>();
             float sharpen = settings.sharpenStrength.value;
@@ -182,7 +200,7 @@ namespace UnityEngine.Rendering.Universal
                 passData.material = Material;
                 passData.source = source;
                 passData.depth = depth;
-                passData.motionVectors = newFrame ? motionVectors : renderGraph.defaultResources.blackTexture; // the same frame again: no motion
+                passData.motionVectors = motionVectors;
                 passData.history = renderGraph.ImportTexture(history.color[prev]);
                 passData.velocityHistory = renderGraph.ImportTexture(history.velocity[prev]);
                 builder.UseTexture(passData.source);

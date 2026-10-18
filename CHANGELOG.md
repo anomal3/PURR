@@ -10,6 +10,15 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.39] - PURR 0.39 - 2026-10-18
+U34: PURR TAA when a camera renders more than once in a frame. The "dark outlines on every edge and dark specks" seen in
+the Bistro's scripted stills were PURR TAA blending the history of the editor's last frame - another camera pose - into
+Camera.Render calls made within one frame (Time.frameCount does not advance; URP keeps its motion matrices per frame).
+Play Mode was never affected (quarry stool flicker unchanged, 1.47). Now a render in the same frame from another camera
+pose (view or projection changed) starts the history over, and a repeated render from the same pose uses the frame's real
+motion vectors (they match the last frame's history) instead of none. Scripted stills should still reset the history per
+render (UniversalAdditionalCameraData.resetHistory): their history is the editor frame's.
+
 ### [17.4.38] - PURR 0.38 - 2026-10-18
 U33: frame generation - FrameGen (AMD FSR 3.1 frame generation, D:/UnityGithub/FrameGen's com.framegen.fsr3 0.8.0, built
 for HDRP) merged into PURR as the folder FrameGen/ (as VGeo was): the native plugin (FrameGenPlugin.dll: swap chain hook,
