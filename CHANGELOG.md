@@ -10,6 +10,16 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.35] - PURR 0.35 - 2026-10-18
+U30: the sun's shadow in PURR Volumetric Fog as PURR Sun Shadows resolves it. The fog sampled only URP's cascades - with
+VGeo's sun clipmap in Clipmap mode (or MinWithHdrp working as Clipmap) they hold no virtual geometry, so the fog was lit
+through every VGeo wall (the Bistro's shaded street glowed). The froxels now read the provider first (VgSunShadowPoint:
+one tap, no normal offset - HDRP's volumetric contexts), its value alone where it has a page or the darker of both
+(MinWithHdrp), URP's cascades elsewhere; the light's shadow strength on both. The provider is read only where its pass
+bound the lookup for this camera (PurrSunShadow.providerBound). PURR Volumetric Clouds' shadow now darkens the fog too
+(as HDRP's cloud shadow cookie). Cost at 1920 x 1080 (RTX 3060, Bistro street, low sun; UNaniteUnity
+tools/fog_clip_qab.py): fog pass 0.231 -> 0.283 ms.
+
 ### [17.4.34] - PURR 0.34 - 2026-10-18
 U29: lamp shadows in PURR Volumetric Fog. The point and spot lights in the fog (17.4.23: no shadows, they lit the fog
 through walls) now sample URP's additional light shadow atlas: the froxel's position through the light's slice

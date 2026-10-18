@@ -3,8 +3,9 @@
 // logarithmically up to the volumetric fog distance (HDRP's EncodeLogarithmicDepthGeneralized, slice distribution
 // uniformity) - holds, per column, the fog in front of each slice's far end integrated from the camera:
 //
-//   Column    per froxel: PURR Fog's height fog density at its (jittered) centre, lit by the main light (URP's shadow
-//             cascades, Henyey-Greenstein phase of the anisotropy), the point and spot lights near the camera (URP's
+//   Column    per froxel: PURR Fog's height fog density at its (jittered) centre, lit by the main light (its shadow as
+//             PURR Sun Shadows resolves it - VGeo's sun clipmap where it has pages, URP's cascades - times the clouds'
+//             shadow; Henyey-Greenstein phase of the anisotropy), the point and spot lights near the camera (URP's
 //             attenuation, their shadows from URP's additional light shadow atlas) and PURR Sky's ambient light; the
 //             in-scattered radiance
 //             blended with the previous frame's at the reprojected centre (the jitter averages over the froxel); then
@@ -39,6 +40,15 @@ float4x4 _MainLightWorldToShadow[5];
 float4 _CascadeShadowSplitSpheres0, _CascadeShadowSplitSpheres1, _CascadeShadowSplitSpheres2, _CascadeShadowSplitSpheres3;
 float4 _CascadeShadowSplitSphereRadii;
 float4 _MainLightShadowParams;                // x: strength
+
+// PURR Sun Shadows' provider (VGeo's sun clipmap: its lookup globals, bound by its pass this frame) and PURR Volumetric
+// Clouds' shadow
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrSunShadow.hlsl"
+float4 _PurrVolFogSunShadow;                  // x: 1 = the provider's lookup is bound for this camera
+Texture2D<float> _PurrCloudShadowTexture;
+float4 _PurrCloudShadowOrigin;                // xyz: the shadow's centre, w: 1 / its size (m)
+float4 _PurrCloudShadowRight;                 // xyz: the light's right axis, w: 1 = the clouds shadow this camera
+float4 _PurrCloudShadowUp;                    // xyz: the light's up axis
 
 // URP's point / spot light shadows (the additional light shadow atlas and its globals, Shadows.hlsl's layout: desktop
 // MAX_VISIBLE_LIGHTS), hard compare as the main light's
@@ -86,16 +96,47 @@ float CascadeIndex(float3 positionWS)
     return 4.0 - dot(weights, float4(4, 3, 2, 1));
 }
 
-float MainLightShadow(float3 positionWS)
+float CascadeShadow(float3 positionWS)
 {
-    if (_PurrVolFogProj.w <= 0.0)
-        return 1.0;
     int cascade = (int)CascadeIndex(positionWS);
     float3 coord = mul(_MainLightWorldToShadow[cascade], float4(positionWS, 1.0)).xyz;
     if (coord.z <= 0.0 || coord.z >= 1.0)
         return 1.0; // beyond the shadow distance
-    float s = _MainLightShadowmapTexture.SampleCmpLevelZero(sampler_LinearClampCompare, coord.xy, coord.z);
-    return lerp(1.0, s, _MainLightShadowParams.x);
+    return _MainLightShadowmapTexture.SampleCmpLevelZero(sampler_LinearClampCompare, coord.xy, coord.z);
+}
+
+// PURR Volumetric Clouds' shadow at a world position, fading out at the edge of its square (PurrSunShadows.shader's)
+float CloudShadow(float3 positionWS)
+{
+    if (_PurrCloudShadowRight.w <= 0.0)
+        return 1.0;
+    float3 d = positionWS - _PurrCloudShadowOrigin.xyz;
+    float2 uv = float2(dot(d, _PurrCloudShadowRight.xyz), dot(d, _PurrCloudShadowUp.xyz)) * _PurrCloudShadowOrigin.w + 0.5;
+    float edge = saturate(min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y)) * 10.0);
+    float shadow = SAMPLE_TEXTURE2D_LOD(_PurrCloudShadowTexture, s_linear_clamp_sampler, saturate(uv), 0).r;
+    return lerp(1.0, shadow, edge);
+}
+
+// the sun's shadow as PURR Sun Shadows resolves it: the provider's (VGeo's sun clipmap, one tap without a normal offset -
+// HDRP's volumetric contexts) alone where it has a page or the darker of both, else URP's cascades; times the clouds'
+float MainLightShadow(float3 positionWS)
+{
+    if (_PurrVolFogProj.w <= 0.0)
+        return 1.0;
+    float visibility = 1.0;
+    bool cascades = true;
+    if (_PurrVolFogSunShadow.x > 0.5)
+    {
+        float provider;
+        if (VgSunShadowPoint(positionWS, 0.0, provider)) // (nested, not &&: HLSL evaluates every operand)
+        {
+            visibility = provider;
+            cascades = !PurrSunProviderReplaces();
+        }
+    }
+    if (cascades)
+        visibility = min(visibility, CascadeShadow(positionWS));
+    return lerp(1.0, visibility, _MainLightShadowParams.x) * CloudShadow(positionWS);
 }
 
 // a point / spot light's shadow at positionWS (1 = lit): its additional light index (< 0: no shadow), l towards the light,

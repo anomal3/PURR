@@ -479,6 +479,12 @@ them while recording broke the frame (black): Forward+'s TilingJob / ZBinningJob
 Night test (FogTest lamps): glows around the lamps, the spot light's cone in the fog.
 Next: the lamps' shadows in the fog, VGeo's sun clipmap shadow beyond the cascades, local fog volumes, the XY filter
 (HDRP's VolumetricLightingFiltering).
+Step 3 (U29, 17.4.34) - the lamps' shadows (URP's additional light shadow atlas).
+Step 4 (U30, 17.4.35) - the sun's shadow as PURR Sun Shadows resolves it: VGeo's clipmap (one tap, no normal offset)
+where it has a page, URP's cascades elsewhere (in Clipmap mode the cascades hold no VGeo: the fog was lit through the
+walls), times the clouds' shadow. Bistro street with a low sun (UNaniteUnity AgentScripts/FogClip.cs, tools/fog_clip.py,
+fog_clip_ab.py = HEAD vs working tree): the shaded street's fog is dark, only the sunlit end glows. +0.05 ms
+(tools/fog_clip_qab.py: 0.231 -> 0.283).
 
 ## U19 - PURR Ray-Traced Shadows (2026-10-16, the user: "ray tracing - do we have it?")
 
@@ -687,3 +693,4 @@ loop, PurrGIUpdate PurrGIOrder ?:, HDRP-only VgTerrainLitData. Note: the GPU ran
 * 2026-10-17: U27 - Nsight GPU Trace tooling; sun shadow pass: adaptive disk taps, cascades only where needed (17.4.32).
 * 2026-10-18: U28 - lost D3D12 device on scene / Play Mode switches: exposure groupshared OOB, RT scene meshes kept with retired structures, buffer OOB reads (17.4.33).
 * 2026-10-18: U29 - lamp shadows in PURR Volumetric Fog (URP's additional light shadow atlas; +0.1 ms for 4 lights) (17.4.34).
+* 2026-10-18: U30 - VGeo's sun clipmap and the clouds' shadow in PURR Volumetric Fog (+0.05 ms) (17.4.35).

@@ -6,7 +6,8 @@ namespace UnityEngine.Rendering.Universal
 {
     /// <summary>
     /// PURR Volumetric Fog (PURR Fog's Volumetric Fog): HDRP's volumetric fog - a froxel grid lit by the main light with its
-    /// shadow cascades and PURR Sky's ambient light, accumulated over frames, integrated from the camera
+    /// shadow (PURR Sun Shadows' provider, URP's cascades, the clouds'), the point and spot lights and PURR Sky's ambient
+    /// light, accumulated over frames, integrated from the camera
     /// (PurrVolumetricFog.compute) - before PURR Fog's pass, which reads it with the transparent objects (PurrFog.hlsl).
     /// </summary>
     sealed class PurrVolumetricFogPass : ScriptableRenderPass
@@ -36,6 +37,7 @@ namespace UnityEngine.Rendering.Universal
             public static readonly int Ambient = Shader.PropertyToID("_PurrVolFogAmbient");
             public static readonly int Lights = Shader.PropertyToID("_PurrVolFogLights");
             public static readonly int AdditionalShadows = Shader.PropertyToID("_AdditionalLightsShadowmapTexture");
+            public static readonly int SunShadow = Shader.PropertyToID("_PurrVolFogSunShadow");
             // PurrFog.hlsl
             public static readonly int Texture = Shader.PropertyToID("_PurrVolFogTexture");
             public static readonly int Params = Shader.PropertyToID("_PurrVolFogParams");
@@ -73,6 +75,9 @@ namespace UnityEngine.Rendering.Universal
             public Vector4 parameters, encode, uv;
         }
         internal static Result current;
+
+        /// <summary>Debugging (A/B): false = the fog ignores PURR Sun Shadows' provider (URP's cascades only).</summary>
+        internal static bool sunProvider = true;
 
         const int k_MaxLights = 32;
         static GraphicsBuffer s_LightBuffer;
@@ -165,8 +170,9 @@ namespace UnityEngine.Rendering.Universal
             public ComputeShader cs;
             public int kernel;
             public TextureHandle depth, historyPrev, historyCurr, output, additionalShadows;
-            public Vector4 size, screen, proj, z, camera, decode, encode, prevOffset, medium, albedo, sunDir, sunColor, ambient;
+            public Vector4 size, screen, proj, z, camera, decode, encode, prevOffset, medium, albedo, sunDir, sunColor, ambient, sunShadow;
             public Matrix4x4 viewToWorld, reproject;
+            public PurrClouds.ShadowState cloudShadow;
             public Vector4[] lights = new Vector4[k_MaxLights * 4];
             public int lightCount;
             public GraphicsBuffer lightBuffer;
@@ -270,6 +276,11 @@ namespace UnityEngine.Rendering.Universal
                 data.albedo = new Vector4(albedo.r, albedo.g, albedo.b, s.volumetricHistoryWeight.value);
                 data.sunDir = sunDir;
                 data.sunColor = sunColor;
+                // the sun's shadow as PURR Sun Shadows resolves it: its provider (VGeo's clipmap; in its Clipmap mode URP's
+                // cascades hold no virtual geometry) where the provider's pass bound its lookup for this camera, and the
+                // clouds' shadow (both passes recorded before this one)
+                data.sunShadow = new Vector4(shadows && sunProvider && PurrSunShadow.providerBound ? 1f : 0f, 0f, 0f, 0f);
+                data.cloudShadow = shadows ? PurrClouds.currentShadow : default;
                 data.lightCount = m_LightCount;
                 System.Array.Copy(m_Lights, data.lights, m_LightCount * 4);
                 // the lamps' shadows: URP's additional light shadow atlas (rendered before this pass), its per-light data
@@ -315,6 +326,18 @@ namespace UnityEngine.Rendering.Universal
                     cmd.SetComputeVectorParam(cs, Ids.SunDir, d.sunDir);
                     cmd.SetComputeVectorParam(cs, Ids.SunColor, d.sunColor);
                     cmd.SetComputeVectorParam(cs, Ids.Ambient, d.ambient);
+                    cmd.SetComputeVectorParam(cs, Ids.SunShadow, d.sunShadow);
+                    var cloud = d.cloudShadow;
+                    bool cloudOn = cloud.active && cloud.texture != null;
+                    cmd.SetComputeVectorParam(cs, PurrClouds.Ids.ShadowRight, cloudOn ? cloud.right : Vector4.zero);
+                    if (!cloudOn)
+                        cmd.SetComputeTextureParam(cs, d.kernel, PurrClouds.Ids.ShadowTexture, Texture2D.whiteTexture); // never sampled
+                    else
+                    {
+                        cmd.SetComputeTextureParam(cs, d.kernel, PurrClouds.Ids.ShadowTexture, cloud.texture);
+                        cmd.SetComputeVectorParam(cs, PurrClouds.Ids.ShadowOrigin, cloud.origin);
+                        cmd.SetComputeVectorParam(cs, PurrClouds.Ids.ShadowUp, cloud.up);
+                    }
                     if (d.lightCount > 0)
                         cmd.SetBufferData(d.lightBuffer, d.lights, 0, 0, d.lightCount * 4);
                     cmd.SetComputeBufferParam(cs, d.kernel, Ids.Lights, d.lightBuffer);

@@ -34,6 +34,12 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>The registered provider (null: URP's cascades only).</summary>
         public static IProvider provider;
 
+        /// <summary>
+        /// Whether the provider's pass of the camera being rendered bound its lookup globals (set when PURR Sun Shadows'
+        /// pass records; PURR Volumetric Fog's shadow reads the provider then).
+        /// </summary>
+        internal static bool providerBound;
+
         /// <summary>Debugging: when set, each resolve is copied into it (the screen-space shadow of the last camera).</summary>
         public static RenderTexture debugCopy;
 
@@ -323,6 +329,7 @@ namespace UnityEngine.Rendering.Universal
 
         static void AddSunShadowPasses(UniversalRenderer renderer, ref RenderingData renderingData, bool cloudShadow)
         {
+            PurrSunShadow.providerBound = false; // this camera's own, set when its pass records
             ref var cameraData = ref renderingData.cameraData;
             var camera = cameraData.camera;
             if (!PurrRenderFeatures.Current.sunShadows || !renderingData.shadowData.supportsMainLightShadows || renderingData.lightData.mainLightIndex == -1)
@@ -460,6 +467,7 @@ namespace UnityEngine.Rendering.Universal
                     Debug.LogException(e);
                 }
             }
+            PurrSunShadow.providerBound = provider;
 
             var desc = cameraData.cameraTargetDescriptor;
             desc.depthStencilFormat = GraphicsFormat.None;
