@@ -10,25 +10,25 @@ using UnityEngine.SceneManagement;
 
 namespace FrameGen
 {
-    // Сбор входов FSR Frame Generation из URP (PURR) и передача их в FrameGenPlugin.dll.
+    // Gathers the FSR Frame Generation inputs from URP (PURR) and passes them to FrameGenPlugin.dll.
     //
-    // Кадр выглядит так:
-    //  1. beginContextRendering: если включена защита UI — Screen Space Overlay рисует не URP (внутри render graph),
-    //     а движок после SRP. URP решает это в AdjustUIOverlayOwnership до этого колбэка.
-    //  2. beginCameraRendering главной камеры: в её рендерер ставится FrameGenInputsPass (BeforeRenderingPostProcessing,
-    //     render resolution): глубина и векторы движения копируются в свои постоянные RenderTexture (указатели
-    //     ID3D12Resource стабильны между кадрами), джиттер TAA этого кадра берётся из матриц камеры.
-    //  3. endContextRendering: URP закончил кадр, backbuffer = готовый кадр без UI. IssuePluginEventAndData →
-    //     DLL на рендер-потоке копирует backbuffer в HUD-less, делает ffxConfigure + PrepareV2.
-    //  4. Движок рисует uGUI в backbuffer и вызывает Present — прокси FSR генерирует промежуточный кадр,
-    //     находя UI по разнице backbuffer и HUD-less.
-    // Там же живут ровный вывод (FrameGenPacing), маркеры Reflex / Anti-Lag 2 (FrameGenLatency) и motion blur при FG.
+    // A frame goes like this:
+    //  1. beginContextRendering: if UI protection is on, Screen Space Overlay is drawn not by URP (inside the render graph)
+    //     but by the engine after the SRP. URP decides this in AdjustUIOverlayOwnership before this callback.
+    //  2. beginCameraRendering of the main camera: FrameGenInputsPass is enqueued in its renderer (BeforeRenderingPostProcessing,
+    //     render resolution): depth and motion vectors are copied into dedicated persistent RenderTextures (the
+    //     ID3D12Resource pointers stay stable between frames), and this frame's TAA jitter is taken from the camera matrices.
+    //  3. endContextRendering: URP has finished the frame, the backbuffer holds the finished frame without UI. IssuePluginEventAndData ->
+    //     on the render thread the DLL copies the backbuffer into the HUD-less texture and runs ffxConfigure + PrepareV2.
+    //  4. The engine draws uGUI into the backbuffer and calls Present; the FSR proxy generates the intermediate frame,
+    //     finding the UI from the difference between the backbuffer and the HUD-less texture.
+    // Even pacing (FrameGenPacing), Reflex / Anti-Lag 2 markers (FrameGenLatency) and motion blur under FG also live here.
     [DisallowMultipleComponent]
     public sealed class FrameGenCapture : MonoBehaviour
     {
-        const int ParamSlots = 4;  // рендер-поток отстаёт от главного — кольцо буферов параметров
+        const int ParamSlots = 4;  // the render thread lags behind the main thread, hence a ring of parameter buffers
 
-        // Камера, для которой собираются входы; null — Camera.main
+        // Camera whose inputs are gathered; null means Camera.main
         public static Camera TargetCamera;
 
         internal static FrameGenCapture Instance { get; private set; }
@@ -63,7 +63,7 @@ namespace FrameGen
         {
             if (!FrameGenNative.Available)
             {
-                enabled = false;  // редактор или DLL не загружена: ничего не трогаем
+                enabled = false;  // Editor, or the DLL is not loaded: leave everything alone
                 return;
             }
 
@@ -96,7 +96,7 @@ namespace FrameGen
                 m_fpsFrames = 0;
             }
 
-            // Смена разрешения / частоты монитора — уровень ровного вывода подбирается заново
+            // Resolution / monitor refresh rate changed: the even pacing level is selected again
             double hz = FrameGenPacing.RefreshRate();
             if (Screen.width != m_screenW || Screen.height != m_screenH || System.Math.Abs(hz - m_screenHz) > 0.5)
             {
@@ -123,12 +123,12 @@ namespace FrameGen
             m_pass = null;
             m_cmd?.Release();
             m_cmd = null;
-            // Буферы параметров могут ещё читаться рендер-потоком этого кадра — освобождаем только при выходе
+            // The render thread may still be reading the parameter buffers for this frame, so they are only freed on quit
         }
 
         void OnApplicationQuit()
         {
-            // Рендер-поток к этому моменту остановлен после последнего кадра
+            // By now the render thread has stopped after the last frame
             if (m_params != IntPtr.Zero)
             {
                 Marshal.FreeHGlobal(m_params);
@@ -139,14 +139,14 @@ namespace FrameGen
         void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             m_resetPending = true;
-            FrameGenPacing.Restart();  // другая сцена — другая нагрузка
+            FrameGenPacing.Restart();  // a different scene means a different load
         }
 
         bool UiProtectionActive()
         {
             FrameGenProfile p = FrameGeneration.Profile;
-            // При HDR-выводе URP рисует UI в отдельный буфер и сам композитит его в final pass —
-            // отдавать UI движку нельзя; FG работает, но UI интерполируется (см. README, риски)
+            // With HDR output URP draws the UI into a separate buffer and composites it in the final pass itself,
+            // so the UI cannot be handed to the engine; FG works, but the UI gets interpolated (see README, risks)
             return p.enabled && p.uiProtection && FrameGeneration.IsAvailable && !HDROutputSettings.main.active;
         }
 
@@ -154,8 +154,8 @@ namespace FrameGen
         {
             if (UiProtectionActive())
             {
-                // URP только что (AdjustUIOverlayOwnership) забрал UI себе — возвращаем движку: тогда uGUI
-                // рисуется после endContextRendering, а до него backbuffer — чистый кадр без UI
+                // URP has just taken the UI for itself (AdjustUIOverlayOwnership); hand it back to the engine: uGUI is then
+                // drawn after endContextRendering, and until then the backbuffer holds a clean frame without UI
                 SupportedRenderingFeatures.active.rendersUIOverlay = false;
                 m_uiOwnershipTaken = true;
             }
@@ -165,7 +165,7 @@ namespace FrameGen
             }
         }
 
-        // Проход сбора входов — в рендерер главной камеры (документированный способ URP добавить проход из скрипта)
+        // The input capture pass goes into the main camera's renderer (URP's documented way to add a pass from a script)
         void OnBeginCameraRendering(ScriptableRenderContext context, Camera cam)
         {
             if (m_pass == null || !IsTargetCamera(cam))
@@ -178,7 +178,7 @@ namespace FrameGen
 
         void ReleaseUiOwnership()
         {
-            // URP сам выставит rendersUIOverlay = true в начале следующего Render
+            // URP sets rendersUIOverlay = true itself at the start of the next Render
             m_uiOwnershipTaken = false;
         }
 
@@ -195,7 +195,7 @@ namespace FrameGen
             bool   reset = m_resetPending || c.sizeChanged || FrameGeneration.ConsumeResetRequest();
             m_resetPending = false;
 
-            uint flags = SystemInfo.usesReversedZBuffer ? FrameGenNative.PrepareDepthInverted : 0u;  // D3D12 — reversed-Z
+            uint flags = SystemInfo.usesReversedZBuffer ? FrameGenNative.PrepareDepthInverted : 0u;  // D3D12 uses reversed-Z
             if (reset)
                 flags |= FrameGenNative.PrepareReset;
             if (m_uiOwnershipTaken)
@@ -211,11 +211,11 @@ namespace FrameGen
                 motionVectors           = c.motionPtr,
                 renderWidth             = (uint)c.width,
                 renderHeight            = (uint)c.height,
-                // FSR ждёт (предыдущая − текущая) в пикселях, ось Y вниз — как в backbuffer. URP, как и HDRP, хранит
-                // (текущая − предыдущая) в UV; копия переворачивает строки (буферы на D3D лежат «снизу вверх»),
-                // поэтому по X знак меняется (−width), а по Y — нет (+height) — как в HDRP-версии (проверено -fg-pan /
-                // -fg-pitch). Джиттер: HDRP сдвигает плоскости фрустума на +j (картинка уходит на −j), URP сдвигает
-                // клип-пространство на +j (картинка уходит на +j) — отсюда знаки обратные HDRP-версии: (+x, −y).
+                // FSR expects (previous − current) in pixels with Y pointing down, as in the backbuffer. URP, like HDRP, stores
+                // (current − previous) in UV; the copy flips the rows (D3D buffers are stored bottom-up),
+                // so the sign flips on X (−width) but not on Y (+height), same as the HDRP version (verified with -fg-pan /
+                // -fg-pitch). Jitter: HDRP shifts the frustum planes by +j (the image moves by −j), URP shifts
+                // clip space by +j (the image moves by +j), hence the signs are the reverse of the HDRP version: (+x, −y).
                 jitterX                 = c.jitter.x,
                 jitterY                 = -c.jitter.y,
                 motionVectorScaleX      = -c.width,
@@ -242,8 +242,8 @@ namespace FrameGen
         }
     }
 
-    // Проход URP: копия глубины и векторов движения главной камеры в свои RenderTexture (render resolution) и
-    // джиттер TAA этого кадра
+    // URP pass: copies the main camera's depth and motion vectors into dedicated RenderTextures (render resolution) and
+    // records this frame's TAA jitter
     public sealed class FrameGenInputsPass : ScriptableRenderPass
     {
         internal struct Captured
@@ -255,9 +255,9 @@ namespace FrameGen
             public IntPtr  motionPtr;
             public int     width;
             public int     height;
-            public Vector2 jitter;      // пиксели рендера, сдвиг картинки (URP: клип-пространство на +jitter)
+            public Vector2 jitter;      // render pixels, image shift (URP: clip space by +jitter)
             public bool    sizeChanged;
-            public RenderTexture depthTexture;   // для диагностики (-fg-diag)
+            public RenderTexture depthTexture;   // for diagnostics (-fg-diag)
             public RenderTexture motionTexture;
         }
 
@@ -269,7 +269,7 @@ namespace FrameGen
 
         internal Captured LastCapture;
 
-        // Диагностика (-fg-diag): запрос чтения копий с GPU в том же command buffer, сразу после копирования
+        // Diagnostics (-fg-diag): GPU readback request for the copies in the same command buffer, right after copying
         internal static Action<AsyncGPUReadbackRequest> DiagMotionCallback;
         internal static Action<AsyncGPUReadbackRequest> DiagDepthCallback;
 
@@ -291,7 +291,7 @@ namespace FrameGen
             if (m_shader != null)
                 m_kernel = m_shader.FindKernel("CopyInputs");
             else
-                Debug.LogError("[FrameGen] compute shader FrameGenCopyInputs не найден");
+                Debug.LogError("[FrameGen] compute shader FrameGenCopyInputs not found");
         }
 
         class PassData
@@ -319,8 +319,8 @@ namespace FrameGen
             int h = cameraData.cameraTargetDescriptor.height;
             bool sizeChanged = EnsureTargets(w, h);
 
-            // джиттер TAA: URP умножает проекцию слева на Translate(ox, oy) в клип-пространстве;
-            // camera.projectionMatrix — без джиттера
+            // TAA jitter: URP left-multiplies the projection by Translate(ox, oy) in clip space;
+            // camera.projectionMatrix has no jitter
             Matrix4x4 jittered = cameraData.GetProjectionMatrix();
             Matrix4x4 plain    = cam.projectionMatrix;
             Vector2 offset = cam.orthographic
@@ -380,7 +380,7 @@ namespace FrameGen
             };
         }
 
-        // Пересоздание при смене разрешения рендера (ресайз окна, render scale)
+        // Recreated when the render resolution changes (window resize, render scale)
         bool EnsureTargets(int w, int h)
         {
             if (m_depth != null && m_depth.width == w && m_depth.height == h)
@@ -390,7 +390,7 @@ namespace FrameGen
             m_motionHandle = Create("FrameGen.MotionVectors", w, h, GraphicsFormat.R16G16_SFloat);
             m_depth  = m_depthHandle.rt;
             m_motion = m_motionHandle.rt;
-            // На D3D12 GetNativeTexturePtr — ID3D12Resource*. Разово при создании (синхронизация с рендер-потоком)
+            // On D3D12 GetNativeTexturePtr returns ID3D12Resource*. Called once at creation (it syncs with the render thread)
             m_depthPtr  = m_depth.GetNativeTexturePtr();
             m_motionPtr = m_motion.GetNativeTexturePtr();
             return true;
@@ -402,7 +402,7 @@ namespace FrameGen
 
         void ReleaseTargets()
         {
-            // Старые текстуры FSR мог ещё читать в prepare прошлого кадра — Unity уничтожает их отложенно
+            // FSR may still be reading the old textures in the previous frame's prepare; Unity destroys them deferred
             m_depthHandle?.Release();
             m_motionHandle?.Release();
             m_depthHandle = m_motionHandle = null;

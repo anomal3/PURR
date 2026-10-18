@@ -1,16 +1,16 @@
-# Settings Menu (пример)
+# Settings Menu (sample)
 
-`FrameGenSettingsPanel` — панель настроек генерации кадров на uGUI:
-- пресет (Off / Quality / Balanced / Performance) с описанием;
-- снижение задержки — подпись и варианты зависят от видеокарты (NVIDIA Reflex / AMD Anti-Lag 2);
-- переключатель отладочного оверлея;
-- строка состояния: генерирует ли FSR, fps игры и на экране, задержка.
+`FrameGenSettingsPanel` is a uGUI frame generation settings panel:
+- preset (Off / Quality / Balanced / Performance) with a description;
+- latency reduction: the label and options depend on the GPU (NVIDIA Reflex / AMD Anti-Lag 2);
+- debug overlay toggle;
+- status line: whether FSR is generating, game and display fps, latency.
 
-**Быстро посмотреть.** Создайте пустой объект в первой сцене и добавьте `FrameGenSettingsPanel`. Панель появится
-в правом верхнем углу собранной игры. В редакторе она покажет «Available in the built game only.».
+**Quick look.** Create an empty GameObject in the first scene and add `FrameGenSettingsPanel`. The panel appears
+in the top-right corner of the built game. In the Editor it shows "Available in the built game only.".
 
-**В своём меню.** Укажите в инспекторе свои Dropdown / Text / Toggle — компонент заполнит и свяжет их. Или
-перенесите нужные вызовы в код своего меню: панель использует только публичное API пакета, всё описано
-в комментарии в начале файла.
+**In your own menu.** Assign your own Dropdown / Text / Toggle in the Inspector and the component fills and wires them. Or
+move the calls you need into your menu code: the panel only uses the package's public API, and everything is described
+in the comment at the top of the file.
 
-Подписи английские; ключи для локализации — имена значений `FrameGenPreset` и `FrameGenLowLatency`.
+The labels are in English; use the value names of `FrameGenPreset` and `FrameGenLowLatency` as localisation keys.

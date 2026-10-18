@@ -4,18 +4,18 @@ using UnityEngine;
 
 namespace FrameGen
 {
-    // Публичное API генерации кадров для кода игры (меню настроек, катсцены, телепорты).
+    // Public frame generation API for game code (settings menus, cutscenes, teleports).
     //
-    //   FrameGeneration.SetPreset(FrameGenPreset.Balanced);     // из меню графики; сохраняется в PlayerPrefs
-    //   FrameGeneration.SetLowLatency(FrameGenLowLatency.On);   // NVIDIA Reflex / AMD Anti-Lag 2 (отдельно от пресета)
-    //   FrameGeneration.SetCustomProfile(profile);              // «Своё»: отдельные параметры
-    //   FrameGeneration.ResetHistory();                         // разрыв камеры: телепорт, смена камеры, катсцена
-    //   FrameGenStatus s = FrameGeneration.GetStatus();         // для серых пунктов меню и индикатора fps
-    //   FrameGeneration.Changed += OnFrameGenChanged;           // любое изменение настроек (для обновления UI)
+    //   FrameGeneration.SetPreset(FrameGenPreset.Balanced);     // from the graphics menu; saved to PlayerPrefs
+    //   FrameGeneration.SetLowLatency(FrameGenLowLatency.On);   // NVIDIA Reflex / AMD Anti-Lag 2 (separate from the preset)
+    //   FrameGeneration.SetCustomProfile(profile);              // "Custom": individual parameters
+    //   FrameGeneration.ResetHistory();                         // camera cut: teleport, camera switch, cutscene
+    //   FrameGenStatus s = FrameGeneration.GetStatus();         // for greyed-out menu items and the fps indicator
+    //   FrameGeneration.Changed += OnFrameGenChanged;           // any settings change (to refresh the UI)
     //
-    // По умолчанию всё поднимается само после загрузки первой сцены (Project Settings → Frame Generation →
-    // Auto Initialize). Иначе — FrameGeneration.Initialize() в нужный момент.
-    // Работает только в Windows x64 плеере на D3D12; в редакторе все вызовы безопасны и ничего не делают.
+    // By default everything starts by itself after the first scene loads (Project Settings > Frame Generation >
+    // Auto Initialize). Otherwise call FrameGeneration.Initialize() when needed.
+    // Only works in a Windows x64 player on D3D12; in the Editor all calls are safe and do nothing.
     public static class FrameGeneration
     {
         static FrameGenPreset     s_preset = FrameGenPreset.Balanced;
@@ -29,22 +29,22 @@ namespace FrameGen
         static string PrefsCustom  => FrameGenSettings.Instance.playerPrefsPrefix + "Custom";
         static string PrefsLatency => FrameGenSettings.Instance.playerPrefsPrefix + "LowLatency";
 
-        // Любое изменение настроек (пресет, профиль, задержка, отладка) — обновить UI игры
+        // Any settings change (preset, profile, latency, debug): refresh the game UI
         public static event Action Changed;
 
-        // --- Запуск ------------------------------------------------------------------------------
+        // --- Startup -----------------------------------------------------------------------------
 
-        // Поднять сбор входов, ровный вывод и снижение задержки (объект "FrameGen", DontDestroyOnLoad).
-        // Нужен, только если Auto Initialize в настройках проекта выключен. Повторный вызов безопасен.
+        // Starts input capture, even pacing and latency reduction (the "FrameGen" object, DontDestroyOnLoad).
+        // Only needed if Auto Initialize is disabled in the project settings. Calling it again is safe.
         public static void Initialize() => FrameGenBootstrap.EnsureRuntime();
 
         public static bool IsInitialized => FrameGenCapture.Instance != null;
 
-        // --- Настройки игрока --------------------------------------------------------------------
+        // --- Player settings ---------------------------------------------------------------------
 
         public static FrameGenPreset Preset { get { EnsureLoaded(); return s_preset; } }
 
-        // Действующие параметры (для Custom — пользовательские, иначе — из таблицы пресета)
+        // Effective parameters (user-defined for Custom, otherwise from the preset table)
         public static FrameGenProfile Profile
         {
             get
@@ -56,7 +56,7 @@ namespace FrameGen
 
         public static FrameGenProfile CustomProfile { get { EnsureLoaded(); return s_custom; } }
 
-        // save: false — не писать в PlayerPrefs (игра хранит настройки сама или временная смена, например в катсцене)
+        // save: false means do not write to PlayerPrefs (the game stores settings itself, or a temporary change such as in a cutscene)
         public static void SetPreset(FrameGenPreset preset, bool save = true)
         {
             EnsureLoaded();
@@ -66,7 +66,7 @@ namespace FrameGen
             Apply();
         }
 
-        // Меняет пользовательский профиль и переключает на пресет Custom
+        // Changes the custom profile and switches to the Custom preset
         public static void SetCustomProfile(FrameGenProfile profile, bool save = true)
         {
             EnsureLoaded();
@@ -77,8 +77,8 @@ namespace FrameGen
             Apply();
         }
 
-        // Снижение задержки: NVIDIA Reflex или AMD Anti-Lag 2 — по видеокарте (см. LatencyTech). На GPU без них
-        // настройка хранится, но ничего не делает.
+        // Latency reduction: NVIDIA Reflex or AMD Anti-Lag 2, depending on the GPU (see LatencyTech). On GPUs without them
+        // the setting is stored but does nothing.
         public static FrameGenLowLatency LowLatency
         {
             get { EnsureLoaded(); return s_latency; }
@@ -97,33 +97,33 @@ namespace FrameGen
             Apply();
         }
 
-        // Следующий кадр FSR начнёт без истории (иначе после резкой смены вида будет «размазанный» кадр)
+        // FSR starts the next frame without history (otherwise an abrupt view change produces a smeared frame)
         public static void ResetHistory() => s_resetRequested = true;
 
-        // Отладка FSR (полосы, окно отладки, только сгенерированные кадры) — не сохраняется
+        // FSR debugging (tear lines, debug view, generated frames only); not saved
         public static FrameGenDebug DebugFlags
         {
             get => s_debug;
             set { s_debug = value; Apply(); }
         }
 
-        // --- Состояние ---------------------------------------------------------------------------
+        // --- State -------------------------------------------------------------------------------
 
-        // Генерация кадров возможна: DLL загружена и swapchain Unity заменён прокси FSR
+        // Frame generation is possible: the DLL is loaded and Unity's swapchain has been replaced by the FSR proxy
         public static bool IsAvailable =>
             FrameGenNative.TryGetStats(out var s) && s.swapChainWrapped != 0;
 
-        // На последнем кадре FSR действительно генерировал кадры (с учётом авто-выключения при низкой базе)
+        // FSR actually generated frames on the last frame (taking auto-disable at a low base rate into account)
         public static bool IsGenerating =>
             FrameGenNative.TryGetStats(out var s) && s.generating != 0;
 
-        // Чем снижается задержка на этой видеокарте
+        // Which latency reduction technology this GPU uses
         public static FrameGenLatencyTech LatencyTech =>
             FrameGenNative.TryGetStats(out var s) ? (FrameGenLatencyTech)s.lowLatencyTech : FrameGenLatencyTech.None;
 
         public static string LatencyTechName(FrameGenLatencyTech tech) => FrameGenOptions.LowLatencyFeatureName(tech);
 
-        // Ровный вывод: текущее ограничение базовой частоты (0 — нет) и описание для UI
+        // Even pacing: the current base frame rate cap (0 = none) and a description for the UI
         public static float  PacingLevelFps    => FrameGenPacing.LevelFps;
         public static string PacingDescription => FrameGenPacing.Describe();
 
@@ -164,9 +164,9 @@ namespace FrameGen
                                                : FrameGenUnavailableReason.SwapChainNotIntercepted;
         }
 
-        // --- Внутреннее --------------------------------------------------------------------------
+        // --- Internal ----------------------------------------------------------------------------
 
-        // A/B-тест: без сохранения
+        // A/B test: not saved
         internal static void SetLowLatencyForTest(FrameGenLowLatency value) => SetLowLatency(value, save: false);
 
         internal static bool ConsumeResetRequest()
@@ -202,7 +202,7 @@ namespace FrameGen
             ApplyCommandLine();
         }
 
-        // Переопределения из командной строки (не сохраняются; разрешаются в Project Settings → Command Line):
+        // Command-line overrides (not saved; allowed in Project Settings > Command Line):
         //   -fg-preset Off|Quality|Balanced|Performance|Custom   -fg-ui on|off   -fg-async on|off
         //   -fg-pacing none|half|even   -fg-blur keep|half|off   -fg-min <fps>   -fg-latency off|on|boost (= -fg-reflex)
         //   -fg-debug TearLines,DebugView,OnlyGenerated
@@ -218,7 +218,7 @@ namespace FrameGen
                 }
                 else if (key == "-fg-ui" || key == "-fg-async" || key == "-fg-pacing" || key == "-fg-blur" || key == "-fg-min")
                 {
-                    // Переопределение одного параметра — становится «Своим» на основе выбранного пресета
+                    // Overriding a single parameter turns it into Custom based on the selected preset
                     FrameGenProfile p = s_preset == FrameGenPreset.Custom ? s_custom : FrameGenProfile.ForPreset(s_preset);
                     bool   on = value.Equals("on", StringComparison.OrdinalIgnoreCase) || value == "1";
                     string v  = value.ToLowerInvariant();
@@ -259,7 +259,7 @@ namespace FrameGen
             PlayerPrefs.Save();
         }
 
-        // Настройки изменились: передать в DLL и заново подобрать уровень ровного вывода
+        // Settings changed: pass them to the DLL and select the even pacing level again
         internal static void Apply()
         {
             EnsureLoaded();
@@ -268,7 +268,7 @@ namespace FrameGen
             Changed?.Invoke();
         }
 
-        // Профиль + решения контроллера ровного вывода (v-sync прокси, лимит драйвера) -> DLL
+        // Profile + even pacing controller decisions (proxy v-sync, driver limit) -> DLL
         internal static void PushNative()
         {
             if (!FrameGenNative.Available)

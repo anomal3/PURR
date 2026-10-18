@@ -6,19 +6,19 @@ using UnityEngine.Rendering;
 
 namespace FrameGen
 {
-    // Снижение задержки в Unity (этап 6): точки кадра для драйвера — NVIDIA Reflex или AMD Anti-Lag 2
-    // (что есть на этой видеокарте, решает DLL; C# одинаковый).
+    // Latency reduction in Unity (stage 6): frame markers for the driver, NVIDIA Reflex or AMD Anti-Lag 2
+    // (the DLL decides which one this GPU has; the C# side is the same).
     //
-    //   Initialization (самое начало, до опроса ввода в EarlyUpdate) -> FgpLowLatencyFrameStart:
+    //   Initialization (the very start, before input polling in EarlyUpdate) -> FgpLowLatencyFrameStart:
     //       Reflex: NvAPI_D3D_Sleep + SIMULATION_START;  Anti-Lag 2: AntiLag2DX12::Update.
-    //       Здесь драйвер «придерживает» главный поток, если GPU не успевает: ввод читается позже, кадр не ждёт
-    //       в очереди. TimeUpdate (ожидание v-sync / targetFrameRate Unity) идёт раньше.
-    //   PostLateUpdate (начало, перед рендером) -> SIMULATION_END и событие рендер-потоку с frameID:
-    //       рендер-поток, дойдя до него, ставит RENDERSUBMIT_START (только Reflex).
-    //   Вокруг Present DLL ставит маркеры Reflex или MarkEndOfFrameRendering Anti-Lag 2.
+    //       This is where the driver holds back the main thread if the GPU cannot keep up: input is read later and the frame
+    //       does not wait in the queue. TimeUpdate (Unity's v-sync / targetFrameRate wait) runs earlier.
+    //   PostLateUpdate (start, before rendering) -> SIMULATION_END and a render-thread event carrying the frameID:
+    //       when the render thread reaches it, it sets RENDERSUBMIT_START (Reflex only).
+    //   Around Present the DLL sets the Reflex markers or Anti-Lag 2 MarkEndOfFrameRendering.
     //
-    // frameID — свой счётчик: он идёт через command buffer на рендер-поток, поэтому маркеры одного кадра
-    // с разных потоков совпадают, даже когда рендер-поток отстаёт на кадр.
+    // frameID is our own counter: it travels to the render thread through a command buffer, so the markers of one frame
+    // from different threads match even when the render thread lags a frame behind.
     internal static class FrameGenLatency
     {
         struct FrameStartSystem { }
@@ -43,7 +43,7 @@ namespace FrameGen
                          new PlayerLoopSystem { type = typeof(SimulationEndSystem), updateDelegate = OnSimulationEnd });
             if (!ok)
             {
-                Debug.LogWarning("[FrameGen] low latency: не найдены Initialization/PostLateUpdate в PlayerLoop — маркеры не ставятся");
+                Debug.LogWarning("[FrameGen] low latency: Initialization/PostLateUpdate not found in the PlayerLoop, markers are not set");
                 return;
             }
             PlayerLoop.SetPlayerLoop(loop);
@@ -65,8 +65,8 @@ namespace FrameGen
 
         static void OnFrameStart()
         {
-            // Sleep зовётся всегда (и при Reflex Off): так советует NVIDIA — работает лимит FPS из панели драйвера
-            // и отчёт задержки для оверлея; режим low latency включается настройкой (FgpSettings.lowLatencyMode); у Anti-Lag 2 здесь вставляется задержка
+            // Sleep is always called (even with Reflex Off), as NVIDIA recommends: the driver panel FPS limit and the latency
+            // report for the overlay keep working; low latency mode is enabled by a setting (FgpSettings.lowLatencyMode); for Anti-Lag 2 this is where the delay is inserted
             s_frameId++;
             FrameGenNative.FgpLowLatencyFrameStart(s_frameId);
         }

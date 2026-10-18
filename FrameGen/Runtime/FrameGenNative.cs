@@ -3,15 +3,15 @@ using System.Runtime.InteropServices;
 
 namespace FrameGen
 {
-    // P/Invoke к FrameGenPlugin.dll. Раскладка структур — один в один с plugin/include/FrameGenPlugin.h
-    // (LayoutKind.Sequential даёт то же выравнивание, что MSVC x64: указатели и ulong по 8 байт).
-    // Внутреннее: игра работает через FrameGeneration / FrameGenStatus, а не напрямую с DLL
+    // P/Invoke to FrameGenPlugin.dll. The struct layouts match plugin/include/FrameGenPlugin.h one to one
+    // (LayoutKind.Sequential gives the same alignment as MSVC x64: pointers and ulong are 8 bytes).
+    // Internal: the game goes through FrameGeneration / FrameGenStatus, not the DLL directly
     internal static class FrameGenNative
     {
         const string Dll = "FrameGenPlugin";
         public const uint ApiVersion = 4;
         public const int EventPrepare     = 0x46470001;  // FGP_UNITY_EVENT_PREPARE
-        public const int EventRenderBegin = 0x46470002;  // FGP_UNITY_EVENT_RENDER_BEGIN (данные — frameID)
+        public const int EventRenderBegin = 0x46470002;  // FGP_UNITY_EVENT_RENDER_BEGIN (data: frameID)
 
         // FgpLatencyMarker (= NV_LATENCY_MARKER_TYPE)
         public const uint MarkerSimulationEnd = 1;
@@ -36,8 +36,8 @@ namespace FrameGen
             public uint flags;
             public IntPtr depth;          // ID3D12Resource* (RenderTexture.GetNativeTexturePtr)
             public IntPtr motionVectors;
-            public IntPtr hudLess;        // в Unity не используется: DLL снимает копию backbuffer сама
-            public uint depthState;       // заполняет DLL (через IUnityGraphicsD3D12v8::RequestResourceState)
+            public IntPtr hudLess;        // unused in Unity: the DLL copies the backbuffer itself
+            public uint depthState;       // filled in by the DLL (via IUnityGraphicsD3D12v8::RequestResourceState)
             public uint motionVectorsState;
             public uint hudLessState;
             public uint renderWidth;
@@ -66,9 +66,9 @@ namespace FrameGen
             public uint debugFlags;
             public int onlyPresentGenerated;
             public float minBaseFps;
-            public int presentSyncInterval;  // 0 — как у Unity; 1 — v-sync в прокси (ровный вывод без ограничителя драйвера)
+            public int presentSyncInterval;  // 0: same as Unity; 1: v-sync in the proxy (even pacing without the driver limiter)
             public int lowLatencyMode;       // FrameGenLowLatency
-            public float frameLimitFps;      // ограничитель драйвера (Reflex / Anti-Lag 2); 0 — нет
+            public float frameLimitFps;      // driver limiter (Reflex / Anti-Lag 2); 0 = none
         }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
@@ -103,7 +103,7 @@ namespace FrameGen
             public int reflexActive;
             public int reflexVrr;
             public uint reflexSleepIntervalUs;
-            public float latencyMs;       // начало симуляции -> конец рендера на GPU (отчёт Reflex)
+            public float latencyMs;       // simulation start -> end of GPU rendering (Reflex report)
             public float latencySimMs;
             public float latencyQueueMs;
             public float gpuActiveMs;
@@ -124,8 +124,8 @@ namespace FrameGen
         static bool s_checked;
         static bool s_available;
 
-        // DLL есть только в Windows x64-плеере (в редакторе она отключена в настройках импорта:
-        // хук DXGI в процессе редактора перехватил бы swapchain его окон)
+        // The DLL only exists in a Windows x64 player (it is disabled for the Editor in the import settings:
+        // a DXGI hook in the Editor process would intercept the swapchains of its windows)
         public static bool Available
         {
             get
@@ -138,7 +138,7 @@ namespace FrameGen
                     uint version = FgpGetApiVersion();
                     s_available = version == ApiVersion;
                     if (!s_available)
-                        UnityEngine.Debug.LogError($"[FrameGen] FrameGenPlugin.dll API v{version}, пакет ожидает v{ApiVersion}");
+                        UnityEngine.Debug.LogError($"[FrameGen] FrameGenPlugin.dll API v{version}, the package expects v{ApiVersion}");
                 }
                 catch (DllNotFoundException) { s_available = false; }
                 catch (EntryPointNotFoundException) { s_available = false; }

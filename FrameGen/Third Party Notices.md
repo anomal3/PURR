@@ -1,16 +1,16 @@
 # Third Party Notices
 
-Пакет содержит или включает в `FrameGenPlugin.dll` сторонние компоненты. При распространении игры сохраните
-эти уведомления (например, в разделе «Лицензии» / credits игры).
+The package contains third-party components or links them into `FrameGenPlugin.dll`. When distributing your game, keep
+these notices (for example in the game's "Licences" / credits section).
 
-| Компонент | Что используется | Лицензия |
+| Component | What is used | Licence |
 |---|---|---|
-| AMD FidelityFX SDK (FSR) 2.3.0 | `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll` (из `Kits/FidelityFX/signedbin`), заголовки `Kits/FidelityFX/api/include`, `framegeneration/include` | MIT — эти файлы перечислены в разделе MIT файла `docs/license.md` SDK |
-| NVIDIA NVAPI SDK | `nvapi.h`, `amd64/nvapi64.lib` (статически в `FrameGenPlugin.dll`) | MIT |
-| AMD Anti-Lag 2 SDK | `ffx_antilag2_dx12.h` (скомпилирован в `FrameGenPlugin.dll`) | MIT |
+| AMD FidelityFX SDK (FSR) 2.3.0 | `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll` (from `Kits/FidelityFX/signedbin`), headers `Kits/FidelityFX/api/include`, `framegeneration/include` | MIT: these files are listed in the MIT section of the SDK's `docs/license.md` |
+| NVIDIA NVAPI SDK | `nvapi.h`, `amd64/nvapi64.lib` (statically linked into `FrameGenPlugin.dll`) | MIT |
+| AMD Anti-Lag 2 SDK | `ffx_antilag2_dx12.h` (compiled into `FrameGenPlugin.dll`) | MIT |
 
-Сами NVIDIA Reflex и AMD Anti-Lag 2 работают через драйвер видеокарты игрока (`nvapi64.dll`, `amdxc64.dll`);
-эти файлы в пакет не входят и не распространяются.
+NVIDIA Reflex and AMD Anti-Lag 2 themselves run through the player's graphics driver (`nvapi64.dll`, `amdxc64.dll`);
+these files are not part of the package and are not redistributed.
 
 ---
 

@@ -76,8 +76,11 @@ namespace UnityEngine.Rendering.Universal
             public static readonly int Albedo = Shader.PropertyToID("_PurrRtAlbedo");
         }
 
-        /// <summary>Inline ray tracing available (DX12 / Vulkan and a GPU with DXR 1.1).</summary>
-        public static bool Supported => SystemInfo.supportsRayTracing && SystemInfo.supportsInlineRayTracing;
+        /// <summary>Inline ray tracing available (DX12 / Vulkan and a GPU with DXR 1.1) and the render feature PURR Ray Tracing on.</summary>
+        public static bool Supported => HardwareSupported && PurrRenderFeatures.Current.rayTracing;
+
+        /// <summary>The device can trace inline rays (DX12 / Vulkan and a GPU with DXR 1.1), whatever the render features say.</summary>
+        public static bool HardwareSupported => SystemInfo.supportsRayTracing && SystemInfo.supportsInlineRayTracing;
 
         /// <summary>Diagnostics of the last build: instances, geometries, materials, textures, triangles, vertices.</summary>
         public static (int instances, int geometries, int materials, int textures, long triangles, long vertices) Stats { get; private set; }

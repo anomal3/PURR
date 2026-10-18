@@ -1,0 +1,206 @@
+// PURR Water: HDRP's water simulation (Water/Shaders/WaterSimulation.compute) - the Phillips spectrum of each band, its
+// dispersion at the simulation time (then PurrWaterFFT.compute's inverse FFT gives the displacement), the surface
+// gradients and the Jacobian of the displaced surface, and height queries (the camera's water level, scripts).
+#pragma kernel InitializePhillipsSpectrum
+#pragma kernel EvaluateDispersion
+#pragma kernel EvaluateNormals
+#pragma kernel EvaluateHeights
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/NormalSurfaceGradient.hlsl"
+
+#define EARTH_GRAVITY 9.81
+#define ONE_OVER_SQRT2 0.70710678118
+#define PHILLIPS_AMPLITUDE_SCALAR 0.2
+#define NOISE_FUNCTION_OFFSET 64
+#define CHOPPINESS 2.25
+
+uint _PurrWaterBandResolution;
+float4 _PurrWaterInvPatchSize;     // per band
+float4 _PurrWaterWindSpeed;        // per band (m/s)
+float4 _PurrWaterDirDampener;      // per band
+float4 _PurrWaterBandOrientation;  // per band (rad)
+float4 _PurrWaterAmplitude;        // per band multiplier
+float _PurrWaterTime;
+
+uint4 WaterHashFunctionUInt4(uint3 coord)
+{
+    uint4 x = coord.xyzz;
+    x = ((x >> 16u) ^ x.yzxy) * 0x45d9f3bu;
+    x = ((x >> 16u) ^ x.yzxz) * 0x45d9f3bu;
+    x = ((x >> 16u) ^ x.yzxx) * 0x45d9f3bu;
+    return x;
+}
+
+float4 WaterHashFunctionFloat4(uint3 p)
+{
+    return WaterHashFunctionUInt4(p) / (float)0xffffffffU;
+}
+
+float GaussianDis(float u, float v)
+{
+    return sqrt(-2.0 * log(max(u, 1e-6f))) * cos(PI * v);
+}
+
+float Phillips(float2 k, float2 w, float V, float directionDampener, float invPatchSize)
+{
+    float kk = k.x * k.x + k.y * k.y;
+    float result = 0.0;
+    if (kk != 0.0)
+    {
+        float L = (V * V) / EARTH_GRAVITY;
+        float wk = lerp(dot(normalize(k), w), 0.5, directionDampener);
+        float phillips = (exp(-1.0f / (kk * L * L)) / (kk * kk)) * (wk * wk);
+        result = phillips * (wk < 0.0f ? directionDampener : 1.0);
+    }
+    return PHILLIPS_AMPLITUDE_SCALAR * result * invPatchSize * invPatchSize;
+}
+
+float2 ComplexExp(float arg)
+{
+    return float2(cos(arg), sin(arg));
+}
+
+float2 ComplexMult(float2 a, float2 b)
+{
+    return float2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
+}
+
+RWTexture2DArray<float2> _H0BufferRW;
+
+[numthreads(8, 8, 1)]
+void InitializePhillipsSpectrum(uint3 thread : SV_DispatchThreadID)
+{
+    // the same spectrum whatever the resolution (HDRP's EvaluateWaterNoiseSampleOffset)
+    int sampleOffset = 0;
+    if (_PurrWaterBandResolution == 128)
+        sampleOffset = 64;
+    if (_PurrWaterBandResolution == 64)
+        sampleOffset = 96;
+    uint3 sampleCoordinate = uint3(thread.xy + sampleOffset, thread.z);
+    float4 rn = WaterHashFunctionFloat4(sampleCoordinate + NOISE_FUNCTION_OFFSET);
+    float2 E = ONE_OVER_SQRT2 * float2(GaussianDis(rn.x, rn.y), GaussianDis(rn.z, rn.w));
+
+    float invPatchSize = _PurrWaterInvPatchSize[thread.z];
+    float2 k = TWO_PI * ((float2)thread.xy - _PurrWaterBandResolution * 0.5) * invPatchSize;
+    float orientation = _PurrWaterBandOrientation[thread.z];
+    float2 windDirection = -float2(cos(orientation), sin(orientation));
+    float P = Phillips(k, windDirection, _PurrWaterWindSpeed[thread.z], _PurrWaterDirDampener[thread.z], invPatchSize);
+    _H0BufferRW[int3(thread.xyz)] = E * sqrt(P);
+}
+
+Texture2DArray<float2> _H0Buffer;
+RWTexture2DArray<float4> _HtRealBufferRW;
+RWTexture2DArray<float4> _HtImaginaryBufferRW;
+
+[numthreads(8, 8, 1)]
+void EvaluateDispersion(uint3 currentThread : SV_DispatchThreadID)
+{
+    float invPatchSize = _PurrWaterInvPatchSize[currentThread.z];
+    float2 k = TWO_PI * ((float2)currentThread.xy - _PurrWaterBandResolution * 0.5) * invPatchSize;
+
+    float kl = length(k);
+    float w = sqrt(EARTH_GRAVITY * kl);
+    float2 kx = float2(k.x / kl, 0.0);
+    float2 ky = float2(k.y / kl, 0.0);
+
+    float2 h0 = _H0Buffer[currentThread];
+    float2 ht = ComplexMult(h0, ComplexExp(w * _PurrWaterTime));
+    float2 dx = ComplexMult(ComplexMult(float2(0, -1), kx), ht);
+    float2 dy = ComplexMult(ComplexMult(float2(0, -1), ky), ht);
+
+    if (dx.x != dx.x) dx.x = 0.f;
+    if (dx.y != dx.y) dx.y = 0.f;
+    if (dy.x != dy.x) dy.x = 0.f;
+    if (dy.y != dy.y) dy.y = 0.f;
+
+    uint halfBandResolution = _PurrWaterBandResolution / 2;
+    if ((currentThread.x == halfBandResolution) && (currentThread.y == halfBandResolution))
+    {
+        dx = float2(0, 0);
+        dy = float2(0, 0);
+    }
+
+    _HtRealBufferRW[currentThread] = float4(ht.x, dx.x, dy.x, 0);
+    _HtImaginaryBufferRW[currentThread] = float4(ht.y, dx.y, dy.y, 0);
+}
+
+Texture2DArray<float4> _WaterDisplacementBuffer;
+RWTexture2DArray<float4> _WaterAdditionalDataBufferRW;
+
+float3 ShuffleDisplacement(float3 displacement)
+{
+    return float3(-displacement.y, displacement.x, -displacement.z);
+}
+
+[numthreads(8, 8, 1)]
+void EvaluateNormals(uint3 currentThread : SV_DispatchThreadID)
+{
+    uint2 coord = currentThread.xy;
+    uint bandIdx = currentThread.z;
+    uint mask = _PurrWaterBandResolution - 1;
+
+    float3 displacementCenter = ShuffleDisplacement(_WaterDisplacementBuffer[uint3(coord, bandIdx)].xyz);
+    float3 displacementRight = ShuffleDisplacement(_WaterDisplacementBuffer[uint3((coord + uint2(1, 0)) & mask, bandIdx)].xyz);
+    float3 displacementUp = ShuffleDisplacement(_WaterDisplacementBuffer[uint3((coord + uint2(0, 1)) & mask, bandIdx)].xyz);
+
+    float invPatchSize = _PurrWaterInvPatchSize[bandIdx];
+    float pixelSize = rcp(_PurrWaterBandResolution * invPatchSize);
+    float normalization = _PurrWaterAmplitude[bandIdx];
+
+    // without the choppiness (HDRP: it does not behave for distant surfaces)
+    float3 p0 = displacementCenter * normalization;
+    float3 p1 = displacementRight * normalization + float3(pixelSize, 0, 0);
+    float3 p2 = displacementUp * normalization + float3(0, 0, pixelSize);
+
+    float3 v0 = normalize(p1 - p0);
+    float3 v1 = normalize(p2 - p0);
+    float3 geometryNormal = normalize(cross(v1, v0));
+    geometryNormal.y = max(abs(geometryNormal.y), 0.01f);
+    float2 surfaceGradient = SurfaceGradientFromPerturbedNormal(float3(0, 1, 0), geometryNormal).xz;
+
+    float Jxx = 1.f + (p1.x - p0.x) / pixelSize;
+    float Jyy = 1.f + (p2.z - p0.z) / pixelSize;
+    float Jyx = (p1.z - p0.z) / pixelSize;
+    float Jxy = (p2.x - p0.x) / pixelSize;
+    float jacobian = Jxx * Jyy - Jxy * Jyx;
+
+    _WaterAdditionalDataBufferRW[uint3(coord, bandIdx)] = float4(surfaceGradient, jacobian, jacobian);
+}
+
+// height queries: water-space xz in, the surface's height there (the displacement's fixed point) out
+SamplerState s_linear_repeat_sampler;
+uint _PurrWaterBandCount;
+float4 _PurrWaterBandOffset[3];        // xy: offset (current) per band
+uint _PurrWaterQueryCount;
+StructuredBuffer<float4> _PurrWaterQueries;
+RWStructuredBuffer<float4> _PurrWaterQueryResults;
+
+float3 Displacement(float2 xz)
+{
+    float3 result = 0.0;
+    for (uint b = 0; b < _PurrWaterBandCount; b++)
+    {
+        float2 uv = xz * _PurrWaterInvPatchSize[b] - _PurrWaterBandOffset[b].xy;
+        float3 raw = _WaterDisplacementBuffer.SampleLevel(s_linear_repeat_sampler, float3(uv, b), 0).xyz * _PurrWaterAmplitude[b];
+        result += float3(-CHOPPINESS * raw.y, raw.x, -CHOPPINESS * raw.z);
+    }
+    return result;
+}
+
+[numthreads(64, 1, 1)]
+void EvaluateHeights(uint id : SV_DispatchThreadID)
+{
+    if (id >= _PurrWaterQueryCount)
+        return;
+    float2 target = _PurrWaterQueries[id].xy;
+    float2 p = target;
+    float3 d = 0.0;
+    for (int i = 0; i < 6; i++)
+    {
+        d = Displacement(p);
+        p = target - d.xz;
+    }
+    d = Displacement(p);
+    _PurrWaterQueryResults[id] = float4(d.y, length(target - (p + d.xz)), 0.0, 0.0);
+}

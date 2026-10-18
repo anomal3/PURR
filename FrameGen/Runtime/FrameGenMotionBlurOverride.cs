@@ -4,12 +4,12 @@ using UnityEngine.Rendering.Universal;
 
 namespace FrameGen
 {
-    // Motion blur URP на время генерации кадров (FrameGenProfile.motionBlur).
+    // URP motion blur while frame generation is active (FrameGenProfile.motionBlur).
     //
-    // Глобальный Volume с наивысшим приоритетом, в профиле переопределена только интенсивность MotionBlur = 0.
-    // Смешивание Volume линейное: с весом w итог = intensity сцены * (1 - w). Вес 0.5 — половина размытия
-    // сцены (длина размытия под вдвое более частые кадры на экране), вес 1 — выключено, 0 — как в сцене.
-    // Остальные параметры motion blur (качество, max velocity) не трогаются.
+    // A global Volume with the highest priority whose profile overrides only the MotionBlur intensity = 0.
+    // Volume blending is linear: with weight w the result = scene intensity * (1 - w). Weight 0.5 gives half the scene's
+    // blur (blur length suited to twice as many frames on screen), weight 1 disables it, 0 keeps the scene's value.
+    // Other motion blur parameters (quality, max velocity) are left untouched.
     internal sealed class FrameGenMotionBlurOverride
     {
         readonly GameObject    m_go;
@@ -27,7 +27,7 @@ namespace FrameGen
 
             m_volume          = m_go.AddComponent<Volume>();
             m_volume.isGlobal = true;
-            m_volume.priority = 10000f;  // поверх любых Volume сцены
+            m_volume.priority = 10000f;  // above any Volume in the scene
             m_volume.weight   = 0f;
             m_volume.sharedProfile = m_profile;
         }

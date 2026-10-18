@@ -2,33 +2,33 @@ using UnityEngine;
 
 namespace FrameGen
 {
-    // Ровный вывод кадров при генерации на мониторе без VRR (FrameGenBaseRateCap.EvenPacing / HalfRefreshRate).
+    // Even frame pacing for frame generation on a monitor without VRR (FrameGenBaseRateCap.EvenPacing / HalfRefreshRate).
     //
-    // С v-sync каждый кадр на экране держится целое число обновлений монитора. Если база 55 fps, FSR выводит
-    // 110 кадров/с, а монитор 180 Гц: 110 не делит 180, кадры висят то 1, то 2 vblank — движение «дёргается»,
-    // хотя кадров много. Ровно будет, если вывод = частота / k, т. е. база = частота / (2k):
-    //   180 Гц: база 90 -> 180, 45 -> 90, 30 -> 60;  144 Гц: 72 -> 144, 36 -> 72;  120 Гц: 60 -> 120, 30 -> 60.
-    // Контроллер измеряет, какую базу игра держит С генерацией (2.5 с без ограничения), берёт наибольший уровень
-    // с запасом 3%, опускается на уровень ниже, если игра перестала его держать, и раз в 30 с (или после смены
-    // сцены/настроек) пробует уровень выше.
+    // With v-sync every frame stays on screen for a whole number of monitor refreshes. If the base rate is 55 fps, FSR outputs
+    // 110 frames/s, and the monitor runs at 180 Hz: 110 does not divide 180, so frames stay for 1 or 2 vblanks and motion judders
+    // even though there are plenty of frames. Pacing is even when output = refresh / k, i.e. base = refresh / (2k):
+    //   180 Hz: base 90 -> 180, 45 -> 90, 30 -> 60;  144 Hz: 72 -> 144, 36 -> 72;  120 Hz: 60 -> 120, 30 -> 60.
+    // The controller measures which base rate the game sustains WITH generation (2.5 s uncapped), takes the highest level
+    // with 3% headroom, drops one level if the game can no longer sustain it, and every 30 s (or after a scene/settings
+    // change) tries a higher level.
     //
-    // Чем ограничивается база:
-    //   - есть Reflex или Anti-Lag 2: ограничитель драйвера (NvAPI_D3D_SetSleepMode.minimumIntervalUs /
-    //     AntiLag2DX12::Update maxFPS) — сон в начале кадра, наименьшая задержка; v-sync Unity не трогаем
-    //     (прокси и так выводит по vblank);
-    //   - иначе: QualitySettings.vSyncCount = 0 + Application.targetFrameRate, а DLL принудительно выводит
-    //     через прокси с syncInterval 1 (без этого — разрывы изображения). Значения игры восстанавливаются.
+    // How the base rate is capped:
+    //   - with Reflex or Anti-Lag 2: the driver limiter (NvAPI_D3D_SetSleepMode.minimumIntervalUs /
+    //     AntiLag2DX12::Update maxFPS), sleeping at the start of the frame for the lowest latency; Unity's v-sync is left alone
+    //     (the proxy presents on vblank anyway);
+    //   - otherwise: QualitySettings.vSyncCount = 0 + Application.targetFrameRate, and the DLL forces presenting
+    //     through the proxy with syncInterval 1 (without it the image tears). The game's values are restored.
     internal static class FrameGenPacing
     {
         enum Phase { Idle, Measuring, Locked }
 
-        const float MeasureWarmUp   = 1.0f;   // FSR должен генерировать столько подряд до начала замера: создание
-                                              // FG-контекста и компиляция его шейдеров дают провал базы на ~0.5 с
-        const float MaxFrameTime    = 0.1f;   // кадры длиннее (загрузка, alt-tab) в замер не идут
+        const float MeasureWarmUp   = 1.0f;   // FSR must generate this long in a row before measuring starts: creating
+                                              // the FG context and compiling its shaders cause a ~0.5 s base rate dip
+        const float MaxFrameTime    = 0.1f;   // longer frames (loading, alt-tab) are excluded from the measurement
         const float MeasureDuration = 2.5f;
-        const float Headroom        = 0.97f;  // уровень <= измеренной базы * 0.97
-        const float DropRatio       = 0.93f;  // база ниже уровня * 0.93 ...
-        const int   DropWindows     = 3;      // ... три окна по 0.5 с подряд — уровень ниже
+        const float Headroom        = 0.97f;  // level <= measured base * 0.97
+        const float DropRatio       = 0.93f;  // base below level * 0.93 ...
+        const int   DropWindows     = 3;      // ... for three 0.5 s windows in a row drops a level
         const float ProbeInterval   = 30f;
         const float MinLevel        = 20f;
 
@@ -37,19 +37,19 @@ namespace FrameGen
         static int   s_measureFrames;
         static float s_measureTime;
         static float s_measuredBase;
-        static float s_level;        // текущее ограничение базы, 0 — нет
-        static int   s_divider;      // k: вывод = частота / k
+        static float s_level;        // current base rate cap, 0 = none
+        static int   s_divider;      // k: output = refresh / k
         static float s_windowStart;
         static int   s_windowFrames;
         static int   s_lowWindows;
         static float s_nextProbe;
-        static bool  s_fixed;        // HalfRefreshRate — уровень не подбирается
+        static bool  s_fixed;        // HalfRefreshRate: the level is not auto-selected
 
-        // Что сейчас применено
-        static bool  s_unityCap;     // vSyncCount/targetFrameRate изменены нами
+        // What is currently applied
+        static bool  s_unityCap;     // vSyncCount/targetFrameRate were changed by us
         static int   s_savedVSync;
         static int   s_savedTargetFrameRate;
-        static bool  s_useDriver;    // ограничитель Reflex / Anti-Lag 2
+        static bool  s_useDriver;    // Reflex / Anti-Lag 2 limiter
         static FrameGenLatencyTech s_tech;
 
         internal static float  LevelFps       => s_level;
@@ -59,8 +59,8 @@ namespace FrameGen
         internal static int    PresentSyncInterval => s_level > 0f && !s_useDriver ? 1 : 0;
         internal static float  DriverLimitFps => s_level > 0f && s_useDriver ? s_level : 0f;
 
-        // Нижний порог авто-выключения FG: если мы сами держим базу на уровне L, база ≈ L — это не «игра
-        // не тянет». Иначе база 44.9 при уровне 45 и пороге 45 выключала бы генерацию.
+        // Lower FG auto-disable threshold: if we hold the base rate at level L ourselves, base ≈ L does not mean "the game
+        // cannot keep up". Otherwise a base of 44.9 with level 45 and threshold 45 would disable generation.
         internal static float EffectiveMinBaseFps(float minBaseFps) =>
             s_level > 0f && minBaseFps > 0f ? Mathf.Min(minBaseFps, s_level * 0.9f) : minBaseFps;
 
@@ -83,14 +83,14 @@ namespace FrameGen
                    " @" + RefreshRate().ToString("0") + " Hz, limiter " + (s_useDriver ? (s_tech == FrameGenLatencyTech.AntiLag2 ? "Anti-Lag 2" : "Reflex") : "Unity + vsync");
         }
 
-        // Смена настроек / сцены / разрешения — подобрать уровень заново
+        // Settings / scene / resolution changed: select the level again
         internal static void Restart()
         {
             if (s_phase != Phase.Idle)
                 s_phase = Phase.Idle;
         }
 
-        // Каждый кадр (FrameGenCapture.Update)
+        // Every frame (FrameGenCapture.Update)
         internal static void Tick()
         {
             FrameGenProfile p = FrameGeneration.Profile;
@@ -130,8 +130,8 @@ namespace FrameGen
                     break;
 
                 case Phase.Measuring:
-                    // Меряем только базу С генерацией: пока FSR не генерирует (контекст создаётся, первые кадры
-                    // после загрузки сцены) — отсчёт прогрева начинается заново
+                    // Only measure the base rate WITH generation: while FSR is not generating (context being created, first frames
+                    // after a scene load) the warm-up countdown restarts
                     if (st.generating == 0)
                         s_phaseStart = now;
                     if (now - s_phaseStart < MeasureWarmUp)
@@ -162,26 +162,26 @@ namespace FrameGen
                         s_lowWindows   = s_level > 0f && fps < s_level * DropRatio ? s_lowWindows + 1 : 0;
                         if (s_lowWindows >= DropWindows)
                         {
-                            // Игра перестала держать уровень (тяжёлая сцена) — на ступень ниже, без повторного замера
+                            // The game can no longer sustain the level (heavy scene): drop one step, without re-measuring
                             s_lowWindows = 0;
                             float before = s_level;
                             ChooseLevel(refresh, fps * Headroom, p.minBaseFps);
                             s_nextProbe = now + ProbeInterval;
-                            Debug.Log($"[FrameGen] pacing: base {fps:F1} < {before:F1} — " + Describe());
+                            Debug.Log($"[FrameGen] pacing: base {fps:F1} < {before:F1}: " + Describe());
                         }
                     }
-                    // Проба уровня выше: снимаем ограничение и меряем заново (если выше вообще есть куда)
+                    // Probe a higher level: remove the cap and measure again (if there is a higher level at all)
                     if (now >= s_nextProbe && (s_level <= 0f || s_divider > 1))
                         s_phase = Phase.Idle;
                     break;
             }
 
-            // Ограничитель драйвера мог стать доступен позже (или пропасть) — переключаем способ ограничения
+            // The driver limiter may have become available later (or gone away): switch the capping method
             if (s_level > 0f && s_useDriver != (st.lowLatencyTech != 0))
                 SetLevel(s_level, s_divider);
         }
 
-        // Наибольший уровень частота / (2k) <= baseLimit; ниже порога FG (или 20 fps) — без ограничения
+        // Highest level refresh / (2k) <= baseLimit; below the FG threshold (or 20 fps), no cap
         static void ChooseLevel(double refresh, float baseLimit, float minBaseFps)
         {
             float floor = Mathf.Max(MinLevel, minBaseFps > 0f ? minBaseFps * 0.9f : 0f);
@@ -217,7 +217,7 @@ namespace FrameGen
                     s_savedTargetFrameRate = Application.targetFrameRate;
                     s_unityCap             = true;
                 }
-                // С vSyncCount > 0 Unity игнорирует targetFrameRate; v-sync остаётся за прокси (syncInterval 1 в DLL)
+                // With vSyncCount > 0 Unity ignores targetFrameRate; v-sync is left to the proxy (syncInterval 1 in the DLL)
                 QualitySettings.vSyncCount  = 0;
                 Application.targetFrameRate = Mathf.RoundToInt(level);
             }

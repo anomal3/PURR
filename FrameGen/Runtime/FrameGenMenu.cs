@@ -8,14 +8,14 @@ using UnityEngine.InputSystem;
 namespace FrameGen
 {
 #if !(FRAMEGEN_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM)
-    // Проект без Input System (или он выключен в Player Settings): те же имена клавиш через старый Input Manager
+    // Project without the Input System (or it is disabled in Player Settings): the same key names through the legacy Input Manager
     enum Key { F8, F10, UpArrow, DownArrow, LeftArrow, RightArrow }
 #endif
 
-    // Тестовое меню генерации кадров (для QA; управление с клавиатуры — не спорит с мышью/курсором игры):
-    //   F10 — открыть/закрыть, ↑/↓ — пункт, ←/→ — значение, F8 — оверлей статистики.
-    // Включается FrameGenDebugUI.MenuEnabled = true. В настоящей игре те же вызовы FrameGeneration.SetPreset /
-    // SetLowLatency делает её меню графики (пример — Samples~/SettingsMenu).
+    // Frame generation test menu (for QA; keyboard controlled so it does not fight the game's mouse/cursor):
+    //   F10 open/close, ↑/↓ item, ←/→ value, F8 stats overlay.
+    // Enabled with FrameGenDebugUI.MenuEnabled = true. In a real game the same FrameGeneration.SetPreset /
+    // SetLowLatency calls are made by its graphics menu (example: Samples~/SettingsMenu).
     internal sealed class FrameGenMenu : MonoBehaviour
     {
         internal static FrameGenMenu Instance { get; private set; }
@@ -122,7 +122,7 @@ namespace FrameGen
                     FrameGeneration.SetPreset(s_presets[(i + delta + s_presets.Length) % s_presets.Length]);
                     return;
                 }
-                // Любое изменение отдельного параметра переводит в «Своё» на основе текущих значений
+                // Changing any individual parameter switches to Custom based on the current values
                 case 1: p.enabled      = !p.enabled; break;
                 case 2: p.asyncCompute = !p.asyncCompute; break;
                 case 3: p.uiProtection = !p.uiProtection; break;
@@ -134,7 +134,7 @@ namespace FrameGen
                 }
                 case 5: p.baseRateCap = Cycle(p.baseRateCap, delta); break;
                 case 6: p.motionBlur  = Cycle(p.motionBlur, delta); break;
-                case 7: FrameGeneration.LowLatency = Cycle(FrameGeneration.LowLatency, delta); return;  // не часть пресета
+                case 7: FrameGeneration.LowLatency = Cycle(FrameGeneration.LowLatency, delta); return;  // not part of the preset
                 case 8: FrameGeneration.DebugFlags ^= FrameGenDebug.TearLines; return;
                 case 9: FrameGeneration.DebugFlags ^= FrameGenDebug.DebugView; return;
                 case 10: FrameGeneration.DebugFlags ^= FrameGenDebug.OnlyGenerated; return;

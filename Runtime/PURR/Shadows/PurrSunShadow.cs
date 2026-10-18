@@ -95,6 +95,9 @@ namespace UnityEngine.Rendering.Universal
         static PurrLightContactShadowsPass s_LightContactPass;
         static ComputeShader s_SubsurfaceShader;
         static Material s_SubsurfaceMaterial;
+        static PurrWaterPass s_WaterPass;
+        static PurrUnderwaterPass s_UnderwaterPass;
+        static PurrWaterDropsPass s_WaterDropsPass;
 
         internal static void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
         {
@@ -112,6 +115,7 @@ namespace UnityEngine.Rendering.Universal
             AddSubsurfacePass(universal, ref renderingData);
             AddCloudsPass(universal, ref renderingData);
             AddFogPass(universal, ref renderingData);
+            AddWaterPasses(universal, ref renderingData);
             AddGIScreenPass(universal, ref renderingData);
         }
 
@@ -461,6 +465,43 @@ namespace UnityEngine.Rendering.Universal
             s_GIScreenPass = null;
             s_GIScreenShader = null;
             PurrReflectionsSystem.Cleanup();
+            s_WaterPass = null;
+            s_UnderwaterPass = null;
+            s_WaterDropsPass = null;
+            PurrWaterPass.Cleanup();
+            PurrUnderwaterPass.Cleanup();
+            PurrWaterDropsPass.Cleanup();
+        }
+
+        // PURR Water: the water surfaces after PURR Fog (same event, enqueued after it), the underwater view before
+        // post-processing, the drops on the lens after it (Game and Scene view base cameras, not XR)
+        static void AddWaterPasses(UniversalRenderer renderer, ref RenderingData renderingData)
+        {
+            ref var cameraData = ref renderingData.cameraData;
+            var type = cameraData.cameraType;
+            if ((type != CameraType.Game && type != CameraType.SceneView) || cameraData.renderType != CameraRenderType.Base || cameraData.xr.enabled)
+                return;
+            var camera = cameraData.camera;
+            PurrWaterSurface underwater = null;
+            if (PurrRenderFeatures.Current.water && PurrWaterSurface.surfaces.Count > 0)
+            {
+                s_WaterPass ??= new PurrWaterPass();
+                if (s_WaterPass.Setup(ref renderingData))
+                {
+                    renderer.EnqueuePass(s_WaterPass);
+                    underwater = s_WaterPass.underwaterSurface;
+                }
+            }
+            s_UnderwaterPass ??= new PurrUnderwaterPass();
+            if (s_UnderwaterPass.Setup(camera, underwater, out bool cameraUnderwater))
+                renderer.EnqueuePass(s_UnderwaterPass);
+            if (type != CameraType.Game)
+                return;
+            if (PurrUnderwaterPass.Surfaced(camera, cameraUnderwater))
+                PurrWaterDropsPass.Splash(camera);
+            s_WaterDropsPass ??= new PurrWaterDropsPass();
+            if (s_WaterDropsPass.Setup(camera))
+                renderer.EnqueuePass(s_WaterDropsPass);
         }
     }
 

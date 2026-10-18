@@ -2,59 +2,59 @@ using System;
 
 namespace FrameGen
 {
-    // Пресеты генерации кадров для меню настроек игры. У FSR 3.1 FG нет «уровней качества», как у апскейлера:
-    // пресет — это набор компромиссов между задержкой, чистотой UI, нагрузкой на GPU и допустимой базовой частотой.
+    // Frame generation presets for the game's settings menu. FSR 3.1 FG has no "quality levels" like the upscaler:
+    // a preset is a set of trade-offs between latency, UI cleanliness, GPU load and the acceptable base frame rate.
     public enum FrameGenPreset
     {
-        Off,          // генерация выключена (прокси-swapchain остаётся, накладные расходы ~0)
-        Quality,      // FG только при базе ≥ 60, UI защищён, без async compute, ровный вывод
-        Balanced,     // FG при базе ≥ 45, UI защищён, генерация на async compute, ровный вывод
-        Performance,  // FG при базе ≥ 30, максимум кадров без ограничения базы (ровно — только с VRR), async compute
-        Custom,       // значения задаёт игрок/игра (FrameGeneration.SetCustomProfile)
+        Off,          // generation disabled (the proxy swapchain stays, overhead ~0)
+        Quality,      // FG only at base ≥ 60, UI protected, no async compute, even pacing
+        Balanced,     // FG at base ≥ 45, UI protected, generation on async compute, even pacing
+        Performance,  // FG at base ≥ 30, maximum frames without a base rate cap (even only with VRR), async compute
+        Custom,       // values set by the player/game (FrameGeneration.SetCustomProfile)
     }
 
-    // Ограничение базовой частоты игры при включённой FG
+    // Cap on the game's base frame rate while FG is enabled
     public enum FrameGenBaseRateCap
     {
-        None,             // игра сама решает (targetFrameRate / vSync); с v-sync вывод может быть неровным
-        HalfRefreshRate,  // база = половина частоты монитора => вывод = частота монитора (нужен запас мощности)
-        EvenPacing,       // ровный вывод: база = частота / (2k), наибольшая, которую игра держит (180 Гц: 90/45/30),
-                          // каждый кадр на экране одинаковое число vblank. Уровень подбирается сам (FrameGenPacing)
+        None,             // the game decides (targetFrameRate / vSync); with v-sync the output may be uneven
+        HalfRefreshRate,  // base = half the monitor refresh rate => output = monitor refresh rate (needs performance headroom)
+        EvenPacing,       // even pacing: base = refresh / (2k), the highest the game can sustain (180 Hz: 90/45/30),
+                          // every frame stays on screen for the same number of vblanks. The level is selected automatically (FrameGenPacing)
     }
 
-    // Motion blur URP при генерации: размытие рассчитано на время реального кадра, а на экране кадр живёт
-    // вдвое меньше — «правильная» длина размытия для x2 вдвое короче; кроме того, размытие мешает FSR
-    // находить движение и даёт «кашу» при повороте камеры
+    // URP motion blur during generation: the blur is computed for the duration of a real frame, but on screen a frame lasts
+    // half as long, so the "correct" blur length for x2 is half as long; in addition, blur makes it harder for FSR
+    // to find motion and produces mush when the camera turns
     public enum FrameGenMotionBlur
     {
-        Keep,  // как в Volume сцены
-        Half,  // интенсивность x0.5 (глобальный Volume с весом 0.5 и intensity = 0 поверх сцены)
-        Off,   // выключить на время генерации
+        Keep,  // as in the scene's Volume
+        Half,  // intensity x0.5 (a global Volume with weight 0.5 and intensity = 0 on top of the scene)
+        Off,   // disable while generating
     }
 
-    // Снижение задержки (не часть пресета FG: задержку полезно снижать и без генерации).
-    // Технологию выбирает DLL по видеокарте: NVIDIA — Reflex, AMD Radeon RX 5000+ — Anti-Lag 2.
+    // Latency reduction (not part of the FG preset: reducing latency is useful without generation too).
+    // The DLL picks the technology by GPU: NVIDIA uses Reflex, AMD Radeon RX 5000+ uses Anti-Lag 2.
     public enum FrameGenLowLatency
     {
         Off,
         On,     // Reflex low latency mode / Anti-Lag 2
-        Boost,  // Reflex: + максимальные частоты GPU; Anti-Lag 2: то же, что On
+        Boost,  // Reflex: + maximum GPU clocks; Anti-Lag 2: same as On
     }
 
     public enum FrameGenLatencyTech
     {
-        None,      // GPU без поддержки (Intel, старый драйвер, редактор)
+        None,      // GPU without support (Intel, old driver, Editor)
         Reflex,    // NVIDIA Reflex (NVAPI)
-        AntiLag2,  // AMD Anti-Lag 2 (драйвер Adrenalin 24.7.1+)
+        AntiLag2,  // AMD Anti-Lag 2 (Adrenalin driver 24.7.1+)
     }
 
     [Serializable]
     public struct FrameGenProfile
     {
-        public bool  enabled;       // генерация кадров
-        public bool  asyncCompute;  // генерация на async compute (разгружает графическую очередь; на слабых GPU может быть хуже)
-        public bool  uiProtection;  // HUD-less: UI не интерполируется (копия кадра до uGUI), иначе UI «плывёт»
-        public float minBaseFps;    // ниже — FG автоматически выключается (гистерезис 10%); 0 — всегда включена
+        public bool  enabled;       // frame generation
+        public bool  asyncCompute;  // generation on async compute (offloads the graphics queue; may be worse on weak GPUs)
+        public bool  uiProtection;  // HUD-less: the UI is not interpolated (frame copy before uGUI), otherwise the UI smears
+        public float minBaseFps;    // below this FG is disabled automatically (10% hysteresis); 0 = always on
         public FrameGenBaseRateCap baseRateCap;
         public FrameGenMotionBlur  motionBlur;
 
@@ -78,15 +78,15 @@ namespace FrameGen
         }
     }
 
-    // Отладка (не входит в пресеты): рисуют сами FSR
+    // Debugging (not part of the presets): drawn by FSR itself
     [Flags]
     public enum FrameGenDebug
     {
         None          = 0,
-        TearLines     = 1 << 0,  // полосы у края: видно, какие кадры сгенерированы
+        TearLines     = 1 << 0,  // bars at the edge show which frames are generated
         ResetIndicators = 1 << 1,
-        DebugView     = 1 << 2,  // окно отладки FSR: векторы, глубина, маска UI из HUD-less
+        DebugView     = 1 << 2,  // FSR debug view: vectors, depth, UI mask from HUD-less
         PacingLines   = 1 << 4,
-        OnlyGenerated = 1 << 16, // выводить только сгенерированные кадры (onlyPresentGenerated) — анализ артефактов
+        OnlyGenerated = 1 << 16, // present only generated frames (onlyPresentGenerated), for artefact analysis
     }
 }

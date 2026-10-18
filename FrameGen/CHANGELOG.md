@@ -1,26 +1,26 @@
 # Changelog
 
 ## [0.8.0] — 2026-09-24
-Пакет для передачи разработчикам.
-- Отладочный оверлей и тестовое меню больше не появляются сами: `FrameGenDebugUI.OverlayVisible` /
-  `FrameGenDebugUI.MenuEnabled`, настройки проекта или ключи `-fg-overlay` / `-fg-menu`.
-- Project Settings → Frame Generation (FSR 3.1): автозапуск, пресет и снижение задержки по умолчанию, хранение выбора
-  игрока, отладочный UI, разрешение ключей командной строки; проверка проекта с кнопками исправления.
-- Проверка перед сборкой под Windows x64 (HDRP, motion vectors, D3D12 первым, DLL и их импорт).
-- API для меню игры: `FrameGeneration.GetStatus()` (`FrameGenStatus`: доступность и причина, fps игры и на экране,
-  задержка, пейсинг), `FrameGenOptions` (списки и подписи пунктов), `FrameGeneration.SetLowLatency`, `Initialize`.
-- Input System больше не обязателен (тестовое меню работает и со старым Input Manager).
-- Пример `Samples~/SettingsMenu` — панель настроек на uGUI.
-- Документация `Documentation~/FrameGen.md`, `Third Party Notices.md`.
-- Внутренние классы (`FrameGenNative`, оверлей, меню, диагностика) закрыты от кода игры.
-- Удалены `FrameGenBootstrap.AutoCreate / ShowOverlay / CreateMenu` и `FrameGeneration.DefaultPreset /
-  DefaultLowLatency` — заменены настройками проекта.
+Package for handing over to developers.
+- The debug overlay and test menu no longer appear on their own: use `FrameGenDebugUI.OverlayVisible` /
+  `FrameGenDebugUI.MenuEnabled`, the project settings, or the `-fg-overlay` / `-fg-menu` arguments.
+- Project Settings > Frame Generation (FSR 3.1): auto start, default preset and latency reduction, saving the player's
+  choice, debug UI, allowing command-line arguments; project validation with fix buttons.
+- Pre-build check for Windows x64 (HDRP, motion vectors, D3D12 first, DLLs and their import settings).
+- API for game menus: `FrameGeneration.GetStatus()` (`FrameGenStatus`: availability and reason, game and display fps,
+  latency, pacing), `FrameGenOptions` (lists and item labels), `FrameGeneration.SetLowLatency`, `Initialize`.
+- The Input System is no longer required (the test menu also works with the legacy Input Manager).
+- `Samples~/SettingsMenu` sample: a uGUI settings panel.
+- Documentation `Documentation~/FrameGen.md`, `Third Party Notices.md`.
+- Internal classes (`FrameGenNative`, overlay, menu, diagnostics) are hidden from game code.
+- Removed `FrameGenBootstrap.AutoCreate / ShowOverlay / CreateMenu` and `FrameGeneration.DefaultPreset /
+  DefaultLowLatency`; replaced by the project settings.
 
 ## [0.7.0] — 2026-09-23
-- AMD Anti-Lag 2; одна настройка `LowLatency` для Reflex и Anti-Lag 2 (API DLL v4).
+- AMD Anti-Lag 2; a single `LowLatency` setting for Reflex and Anti-Lag 2 (DLL API v4).
 
 ## [0.6.0] — 2026-09-23
-- NVIDIA Reflex (Sleep, маркеры, отчёт задержки, ограничитель), ровный вывод, motion blur при FG.
+- NVIDIA Reflex (Sleep, markers, latency report, limiter), even frame pacing, motion blur under FG.
 
 ## [0.5.0] — 2026-09-23
-- Первая версия: входы HDRP, HUD-less, пресеты, меню F10, оверлей F8, A/B-замер.
+- First version: HDRP inputs, HUD-less, presets, F10 menu, F8 overlay, A/B measurement.

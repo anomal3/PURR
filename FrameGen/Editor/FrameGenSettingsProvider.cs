@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace FrameGen.Editor
 {
-    // Project Settings → Frame Generation (FSR 3.1): настройки пакета + проверка проекта.
+    // Project Settings > Frame Generation (FSR 3.1): package settings + project validation.
     sealed class FrameGenSettingsProvider : SettingsProvider
     {
         const string DefaultAssetPath = "Assets/Settings/FrameGen/Resources/FrameGenSettings.asset";
@@ -32,22 +32,22 @@ namespace FrameGen.Editor
             var settings = Resources.Load<FrameGenSettings>(FrameGenSettings.ResourceName);
             if (settings == null)
             {
-                EditorGUILayout.HelpBox("Ассета настроек нет — действуют значения по умолчанию: автозапуск, пресет Balanced, " +
-                                        "Reflex / Anti-Lag 2 включены, отладочный UI выключен.", MessageType.Info);
-                if (GUILayout.Button("Создать ассет настроек (" + DefaultAssetPath + ")"))
+                EditorGUILayout.HelpBox("No settings asset; defaults apply: auto start, Balanced preset, " +
+                                        "Reflex / Anti-Lag 2 enabled, debug UI disabled.", MessageType.Info);
+                if (GUILayout.Button("Create settings asset (" + DefaultAssetPath + ")"))
                     settings = CreateAsset();
             }
             if (settings != null)
             {
                 if (m_editor == null || m_editor.target != settings)
                     m_editor = UnityEditor.Editor.CreateEditor(settings);
-                EditorGUILayout.LabelField("Ассет: " + AssetDatabase.GetAssetPath(settings), EditorStyles.miniLabel);
+                EditorGUILayout.LabelField("Asset: " + AssetDatabase.GetAssetPath(settings), EditorStyles.miniLabel);
                 m_editor.OnInspectorGUI();
             }
 
             EditorGUILayout.Space(12);
-            EditorGUILayout.LabelField("Проверка проекта", EditorStyles.boldLabel);
-            if (m_issues == null || GUILayout.Button("Проверить снова", GUILayout.Width(160)))
+            EditorGUILayout.LabelField("Project Validation", EditorStyles.boldLabel);
+            if (m_issues == null || GUILayout.Button("Check Again", GUILayout.Width(160)))
                 m_issues = FrameGenProjectValidator.Validate();
             foreach (var issue in m_issues)
             {
@@ -67,8 +67,8 @@ namespace FrameGen.Editor
             }
 
             EditorGUILayout.Space(12);
-            EditorGUILayout.HelpBox("Генерация кадров работает только в собранной игре (Windows x64, Direct3D 12). " +
-                                    "В редакторе API безопасно и ничего не делает. Документация — Documentation~/FrameGen.md в пакете.",
+            EditorGUILayout.HelpBox("Frame generation only works in a built player (Windows x64, Direct3D 12). " +
+                                    "In the Editor the API is safe to call and does nothing. Documentation: Documentation~/FrameGen.md in the package.",
                                     MessageType.None);
         }
 

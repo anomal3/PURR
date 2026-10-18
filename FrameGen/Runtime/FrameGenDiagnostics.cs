@@ -6,20 +6,20 @@ using UnityEngine.Rendering;
 
 namespace FrameGen
 {
-    // Диагностика входов FSR (для отладки качества генерации):
-    //   -fg-pan <град/с>  детерминированный поворот главной камеры по рысканью поверх Cinemachine —
-    //                     одинаковое движение в каждом прогоне, удобно сравнивать скриншоты и A/B;
-    //   -fg-orbit <град/с> орбита камеры вокруг персонажа (объект с тегом Player) — как игрок крутит камеру мышью:
-    //                     персонаж почти неподвижен на экране, фон едет; проверяет объектные векторы движения;
-    //   -fg-diag-fps N    ограничить игру N кадрами/с (vSyncCount 0 + targetFrameRate) — как в медленном редакторе:
-    //                     при низкой частоте камера за кадр уходит дальше, эффекты «вдоль движения» заметнее
-    //   -fg-teleport x,y,z  поставить персонажа (тег Player) в точку при старте — проверки в нужной комнате
-    //   -fg-diag-off blur,fog,ssr,ao,taa  выключить эффекты URP / PURR (Volume с наивысшим приоритетом / настройки камеры) —
-    //                     поиск источника артефактов картинки (например, кромки по краям экрана)
-    //   -fg-diag          раз в секунду читает с GPU копии глубины и векторов движения (то, что уходит в FSR)
-    //                     и пишет в Player.log: сколько пикселей движется, медианный сдвиг в пикселях рендера
-    //                     и ожидаемый сдвиг от поворота камеры. Нулевые или не того масштаба векторы видны сразу.
-    [DefaultExecutionOrder(int.MaxValue)]  // после CinemachineBrain (он выставляет камеру в LateUpdate)
+    // FSR input diagnostics (for debugging generation quality):
+    //   -fg-pan <deg/s>   deterministic yaw rotation of the main camera on top of Cinemachine:
+    //                     identical motion in every run, handy for comparing screenshots and A/B;
+    //   -fg-orbit <deg/s> camera orbit around the character (object tagged Player), like a player turning the camera with the mouse:
+    //                     the character is almost still on screen while the background moves; checks per-object motion vectors;
+    //   -fg-diag-fps N    cap the game at N frames/s (vSyncCount 0 + targetFrameRate), like a slow Editor:
+    //                     at a low rate the camera moves further per frame, so "along the motion" artefacts are more visible
+    //   -fg-teleport x,y,z  place the character (tag Player) at a point on start, for checks in a specific room
+    //   -fg-diag-off blur,fog,ssr,ao,taa  disable URP / PURR effects (highest-priority Volume / camera settings),
+    //                     to find the source of image artefacts (for example, fringes at the screen edges)
+    //   -fg-diag          once a second reads back from the GPU the depth and motion vector copies (what goes to FSR)
+    //                     and writes to Player.log: how many pixels move, the median shift in render pixels
+    //                     and the expected shift from the camera rotation. Zero or wrongly scaled vectors show up at once.
+    [DefaultExecutionOrder(int.MaxValue)]  // after CinemachineBrain (it positions the camera in LateUpdate)
     internal sealed class FrameGenDiagnostics : MonoBehaviour
     {
         float m_panDegPerSec;
@@ -33,7 +33,7 @@ namespace FrameGen
         float m_nextDiag = 3f;
         bool  m_pending;
         float m_lastPitchAngle;
-        static float m_lastPitchRate;  // град/с, > 0 — камера поворачивается вверх
+        static float m_lastPitchRate;  // deg/s, > 0 means the camera is turning up
 
         internal static bool Requested(out float pan, out bool diag) => Requested(out pan, out _, out diag);
 
@@ -50,7 +50,7 @@ namespace FrameGen
                 else if (args[i].Equals("-fg-pan", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                     float.TryParse(args[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out pan);
                 else if (args[i].Equals("-fg-pitch", StringComparison.OrdinalIgnoreCase))
-                    diag = true;  // наклон разбирается в Start (тот же ключ), здесь достаточно включить компонент
+                    diag = true;  // the pitch is parsed in Start (same argument); here it is enough to enable the component
                 else if (args[i].Equals("-fg-orbit", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                     float.TryParse(args[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out orbit);
             }
@@ -95,7 +95,7 @@ namespace FrameGen
 
         int m_teleportFrames = -1;
 
-        // CharacterController перезаписывает позицию — выключаем его на время переноса
+        // CharacterController overwrites the position, so it is disabled while teleporting
         void Teleport()
         {
             Vector3? target = TeleportTarget();
@@ -111,7 +111,7 @@ namespace FrameGen
             if (cc != null)
                 cc.enabled = true;
             if (--m_teleportFrames < 0)
-                Debug.Log($"[FrameGen diag] персонаж перенесён в {target.Value}");
+                Debug.Log($"[FrameGen diag] character teleported to {target.Value}");
         }
 
         string[] m_off = Array.Empty<string>();
@@ -135,12 +135,12 @@ namespace FrameGen
             go.transform.SetParent(transform, false);
             var volume = go.AddComponent<Volume>();
             volume.isGlobal      = true;
-            volume.priority      = 20000f;  // поверх всего, включая переопределение motion blur пакета
+            volume.priority      = 20000f;  // above everything, including the package's motion blur override
             volume.sharedProfile = profile;
-            Debug.Log("[FrameGen diag] выключено: " + string.Join(",", m_off));
+            Debug.Log("[FrameGen diag] disabled: " + string.Join(",", m_off));
         }
 
-        // TAA — настройка камеры, не Volume
+        // TAA is a camera setting, not a Volume
         void ApplyCameraOff(Camera cam)
         {
             if (m_cameraOffApplied || m_off.Length == 0 || cam == null)
@@ -163,9 +163,9 @@ namespace FrameGen
             {
                 QualitySettings.vSyncCount  = 0;
                 Application.targetFrameRate = diagFps;
-            }  // несколько кадров подряд: контроллер персонажа может вернуть позицию
+            }  // several frames in a row: the character controller may restore the position
             Requested(out m_panDegPerSec, out m_orbitDegPerSec, out m_diag);
-            // -fg-pitch <град/с>: камера плавно смотрит вверх (проверка знака вертикальной компоненты векторов)
+            // -fg-pitch <deg/s>: the camera smoothly looks up (checks the sign of the vertical vector component)
             string[] args = FrameGenSettings.CommandLineArgs();
             for (int i = 0; i + 1 < args.Length; ++i)
                 if (args[i].Equals("-fg-pitch", StringComparison.OrdinalIgnoreCase))
@@ -179,13 +179,13 @@ namespace FrameGen
             Teleport();
             if (cam != null && m_panDegPerSec != 0f)
             {
-                // Cinemachine каждый кадр ставит камеру заново — добавляем накопленный угол поверх
+                // Cinemachine repositions the camera every frame, so the accumulated angle is applied on top
                 m_yaw += m_panDegPerSec * Time.deltaTime;
                 cam.transform.rotation = Quaternion.AngleAxis(m_yaw, Vector3.up) * cam.transform.rotation;
             }
             if (cam != null && m_pitchDegPerSec != 0f)
             {
-                // Качание вверх-вниз (синус), чтобы камера не ушла в небо; знак скорости виден в логе
+                // Up-and-down swing (sine) so the camera does not end up pointing at the sky; the rate sign is shown in the log
                 m_pitch += Time.deltaTime;
                 float angle = Mathf.Sin(m_pitch * m_pitchDegPerSec / 20f) * 20f;
                 cam.transform.rotation = cam.transform.rotation * Quaternion.AngleAxis(-angle, Vector3.right);
@@ -201,7 +201,7 @@ namespace FrameGen
                 }
                 if (m_player != null)
                 {
-                    // Поверх позиции Cinemachine: поворот вокруг вертикали через персонажа (накопленный угол)
+                    // On top of the Cinemachine position: rotation around the vertical axis through the character (accumulated angle)
                     m_orbit += m_orbitDegPerSec * Time.deltaTime;
                     cam.transform.RotateAround(m_player.position + Vector3.up * 1.4f, Vector3.up, m_orbit);
                 }
@@ -217,11 +217,11 @@ namespace FrameGen
             m_pending  = true;
             float fps  = 1f / Mathf.Max(Time.unscaledDeltaTime, 1e-4f);
             float hfov = Camera.VerticalToHorizontalFieldOfView(cam.fieldOfView, cam.aspect);
-            // Ожидаемый горизонтальный сдвиг от чистого поворота (пиксели рендера за кадр), в центре экрана
+            // Expected horizontal shift from pure rotation (render pixels per frame), at the screen centre
             float expected = m_panDegPerSec != 0f ? Mathf.Abs(m_panDegPerSec / fps) / hfov * c.width : 0f;
             int   w = c.width, h = c.height;
 
-            // Чтение запрашивает сам custom pass в своём command buffer (надёжнее, чем вне потока команд)
+            // The readback is requested by the pass itself in its command buffer (more reliable than outside the command stream)
             NativeArray<ushort> mvData = default;
             bool mvOk = false;
             FrameGenInputsPass.DiagMotionCallback = r =>
@@ -248,19 +248,19 @@ namespace FrameGen
 
         static void Report(NativeArray<ushort> mv, NativeArray<float> depth, int w, int h, float expected, float fps)
         {
-            // Выборка по сетке 64x36 — хватает для медиан и не грузит главный поток
+            // Sampling on a 64x36 grid: enough for medians without loading the main thread
             const int gx = 64, gy = 36;
             var absX = new float[gx * gy];
             var absY = new float[gx * gy];
             int moving = 0, n = 0, sky = 0;
-            var centre = new System.Collections.Generic.List<float>();  // персонаж: центр экрана по X, 35–85% по Y
+            var centre = new System.Collections.Generic.List<float>();  // character: screen centre on X, 35–85% on Y
             float dMin = float.MaxValue, dMax = float.MinValue, sumX = 0f, sumY = 0f;
             for (int j = 0; j < gy; ++j)
             for (int i = 0; i < gx; ++i)
             {
                 int x = (i * 2 + 1) * w / (gx * 2), y = (j * 2 + 1) * h / (gy * 2);
                 int idx = y * w + x;
-                float mx = Mathf.HalfToFloat(mv[idx * 2]) * w;      // UV -> пиксели рендера
+                float mx = Mathf.HalfToFloat(mv[idx * 2]) * w;      // UV -> render pixels
                 float my = Mathf.HalfToFloat(mv[idx * 2 + 1]) * h;
                 float d  = depth[idx];
                 absX[n] = Mathf.Abs(mx);

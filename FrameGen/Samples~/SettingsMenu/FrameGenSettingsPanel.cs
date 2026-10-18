@@ -3,24 +3,24 @@ using UnityEngine.UI;
 
 namespace FrameGen.Samples
 {
-    // Пример привязки генерации кадров к меню графики игры (uGUI).
+    // Example of hooking frame generation up to a game's graphics menu (uGUI).
     //
-    // Два варианта:
-    //  1. Своя разметка: укажите в инспекторе Dropdown пресета, Dropdown задержки, Text для описаний и статуса,
-    //     Toggle оверлея — компонент заполнит списки и будет применять выбор через API.
-    //  2. Пусто: повесьте компонент на любой объект сцены — он построит простую панель сам (для быстрой проверки).
+    // Two options:
+    //  1. Your own layout: assign the preset Dropdown, the latency Dropdown, Text for descriptions and status,
+    //     and the overlay Toggle in the Inspector; the component fills the lists and applies the choice through the API.
+    //  2. Nothing assigned: add the component to any object in the scene and it builds a simple panel itself (for a quick test).
     //
-    // Всё, что делает панель, — это вызовы публичного API:
-    //   FrameGenOptions.Presets / PresetName / PresetDescription      — пункты списка
-    //   FrameGeneration.SetPreset(preset)                             — применить и сохранить выбор игрока
-    //   FrameGenOptions.LowLatencyModes(tech) / LowLatencyFeatureName  — список и подпись для текущей видеокарты
+    // All the panel does is call the public API:
+    //   FrameGenOptions.Presets / PresetName / PresetDescription      - list items
+    //   FrameGeneration.SetPreset(preset)                             - apply and save the player's choice
+    //   FrameGenOptions.LowLatencyModes(tech) / LowLatencyFeatureName  - list and label for the current GPU
     //   FrameGeneration.SetLowLatency(mode)
-    //   FrameGeneration.GetStatus()                                   — доступность, fps, задержка
-    //   FrameGenDebugUI.OverlayVisible                                — отладочный оверлей пакета
-    // Подписи английские — замените своей локализацией (ключи — имена enum).
+    //   FrameGeneration.GetStatus()                                   - availability, fps, latency
+    //   FrameGenDebugUI.OverlayVisible                                - the package's debug overlay
+    // The labels are in English; replace them with your own localisation (use the enum names as keys).
     public sealed class FrameGenSettingsPanel : MonoBehaviour
     {
-        [Header("Своя разметка (необязательно)")]
+        [Header("Custom Layout (Optional)")]
         [SerializeField] Dropdown m_presetDropdown;
         [SerializeField] Text     m_presetDescription;
         [SerializeField] Text     m_lowLatencyLabel;
@@ -28,10 +28,10 @@ namespace FrameGen.Samples
         [SerializeField] Toggle   m_overlayToggle;
         [SerializeField] Text     m_statusText;
 
-        [Header("Панель по умолчанию")]
+        [Header("Default Panel")]
         [SerializeField] bool    m_buildDefaultUi = true;
-#pragma warning disable CS0414  // без старого Input Manager поле не читается, но остаётся в инспекторе
-        [SerializeField] KeyCode m_toggleKey = KeyCode.None;  // показать/скрыть панель (только старый Input Manager)
+#pragma warning disable CS0414  // without the legacy Input Manager the field is never read, but it stays in the Inspector
+        [SerializeField] KeyCode m_toggleKey = KeyCode.None;  // show/hide the panel (legacy Input Manager only)
 #pragma warning restore CS0414
 
         GameObject          m_panel;
@@ -76,16 +76,16 @@ namespace FrameGen.Samples
             if (Time.unscaledTime < m_nextStatus)
                 return;
             m_nextStatus = Time.unscaledTime + 0.5f;
-            // Видеокарта (Reflex / Anti-Lag 2) становится известна после создания swapchain — список задержки обновляем
+            // The GPU (Reflex / Anti-Lag 2) becomes known after the swapchain is created, so the latency list is refreshed
             if (FrameGeneration.LatencyTech != m_shownTech)
                 Refresh();
-            // Оверлей переключается и в обход панели (F8, код игры, ключ -fg-overlay)
+            // The overlay can also be toggled bypassing the panel (F8, game code, the -fg-overlay argument)
             if (m_overlayToggle != null && m_overlayToggle.isOn != FrameGenDebugUI.OverlayVisible)
                 m_overlayToggle.SetIsOnWithoutNotify(FrameGenDebugUI.OverlayVisible);
             UpdateStatus();
         }
 
-        // Синхронизировать элементы с текущими настройками (при старте и после любого изменения)
+        // Sync the controls with the current settings (at startup and after any change)
         void Refresh()
         {
             m_updating = true;
@@ -94,7 +94,7 @@ namespace FrameGen.Samples
             if (m_presetDropdown != null)
             {
                 int index = System.Array.IndexOf(FrameGenOptions.Presets, FrameGeneration.Preset);
-                // Custom (из отладочного меню или кода) в списке нет — показываем ближайшее «Balanced» без применения
+                // Custom (from the debug menu or code) is not in the list, so show the closest, "Balanced", without applying it
                 m_presetDropdown.SetValueWithoutNotify(index >= 0 ? index : 2);
                 m_presetDropdown.interactable = status.Available;
                 m_presetDropdown.RefreshShownValue();
@@ -144,7 +144,7 @@ namespace FrameGen.Samples
             m_statusText.text = FrameGenOptions.FeatureName + " " + fg + latency;
         }
 
-        // --- Простая панель по умолчанию (DefaultControls — те же элементы, что GameObject → UI в редакторе) ---
+        // --- Simple default panel (DefaultControls: the same controls as GameObject > UI in the Editor) ---
         void BuildDefaultUi()
         {
             var canvasGo = new GameObject("FrameGen Settings Canvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
@@ -155,9 +155,9 @@ namespace FrameGen.Samples
             var scaler = canvasGo.GetComponent<CanvasScaler>();
             scaler.uiScaleMode         = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1920, 1080);
-            // Для кликов по панели нужен EventSystem. В сцене игры он обычно уже есть; иначе создаём сами:
-            // с модулем Input System, если пакет установлен (через reflection — пример не зависит от него),
-            // иначе с модулем старого Input Manager
+            // Clicking the panel needs an EventSystem. A game scene usually has one already; otherwise create it here:
+            // with the Input System module if that package is installed (via reflection, so the sample does not depend on it),
+            // otherwise with the legacy Input Manager module
             if (FindAnyObjectByType<UnityEngine.EventSystems.EventSystem>() == null)
             {
                 var es = new GameObject("EventSystem", typeof(UnityEngine.EventSystems.EventSystem));
@@ -221,7 +221,7 @@ namespace FrameGen.Samples
             label.color = new Color(0.92f, 0.95f, 1f);
             Place(go, ref y, 28f);
             var toggle = go.GetComponent<Toggle>();
-            // Без спрайтов DefaultControls рисует и фон, и галочку белыми квадратами — галочку красим, чтобы её было видно
+            // Without sprites DefaultControls draws both the background and the checkmark as white squares, so tint the checkmark to make it visible
             if (toggle.graphic != null)
                 toggle.graphic.color = new Color(0.2f, 0.75f, 0.35f);
             return toggle;

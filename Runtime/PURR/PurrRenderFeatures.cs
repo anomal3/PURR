@@ -17,6 +17,17 @@ namespace UnityEngine.Rendering.Universal
         Cinematic,
     }
 
+    /// <summary>PURR: the quality of PURR Water surfaces.</summary>
+    public enum PurrWaterQuality
+    {
+        /// <summary>The project's setting (surfaces), or Mobile on mobile platforms and High elsewhere (the project setting).</summary>
+        Auto,
+        /// <summary>Cheap: a few Gerstner waves and scrolling normal maps in one forward pass, no compute shaders, no colour copy - mobile and VR.</summary>
+        Mobile,
+        /// <summary>HDRP's water: an FFT ocean spectrum simulated on the GPU (up to three bands), foam from the waves' folding, caustics, refraction with absorption, screen-space reflections and the scattering of light in the waves.</summary>
+        High,
+    }
+
     /// <summary>
     /// PURR: the render features of the project (Project Settings > Graphics > URP, category PURR) - which of PURR's own
     /// passes run and their project-wide settings, as the HDRP fork's PHRR render features. Volume components (PURR
@@ -45,6 +56,10 @@ namespace UnityEngine.Rendering.Universal
         bool IRenderPipelineGraphicsSettings.isAvailableInPlayerBuild => true;
 
         #region SerializeFields
+
+        [SerializeField, InspectorName("PURR Ray Tracing")]
+        [Tooltip("PURR's inline ray tracing scene (DXR 1.1) for PURR GI, PURR Reflections' off-screen part, Ray-Traced Shadows and Ray-Traced Ambient Occlusion. Needs Direct3D 12 (Player Settings > Graphics APIs: Direct3D12 first, then restart the editor) or Vulkan and a GPU with ray tracing (NVIDIA RTX, AMD RX 6000+, Intel Arc). Each effect is then enabled per scene by its volume component (PURR/Global Illumination, PURR/Reflections, PURR/Ray-Traced Shadows, PURR/Ray-Traced Ambient Occlusion). Off: no acceleration structure is built and every ray-traced effect is off, whatever the volumes say.")]
+        bool m_RayTracing = true;
 
         [SerializeField, InspectorName("PURR Sun Shadows")]
         [Tooltip("The main light's shadow resolved per pixel into URP's screen-space shadow texture before the opaque lighting (forward, Forward+, deferred): the sun shadow provider's (VGeo's clipmap) and URP's cascades together, with PURR Contact Shadows where a volume enables them. Off: URP's cascades as they are, no contact shadows.")]
@@ -153,9 +168,40 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("AMD FSR 3.1 frame generation in Windows x64 / Direct3D 12 players (PURR's FrameGen folder: FrameGenPlugin.dll hooks the player's swap chain, the main camera's depth, motion vectors and HUD-less frame go to FSR, presets, even pacing, NVIDIA Reflex / AMD Anti-Lag 2; settings: Project Settings > Frame Generation). Needs com.unity.ugui. Off: the plugin DLLs stay out of builds and nothing starts. Editor: no-op.")]
         bool m_FrameGeneration = false;
 
+        [SerializeField, InspectorName("PURR Water")]
+        [Tooltip("HDRP's water surfaces: PURR Water Surface components (GameObject > Rendering > PURR Water Surface: ocean, river, pool) are simulated and drawn after the opaque objects, before the transparent ones. Off: the surfaces are not drawn.")]
+        bool m_Water = true;
+
+        [SerializeField, InspectorName("Water Quality")]
+        [Tooltip("The quality of water surfaces whose Quality is Auto. Auto: Mobile on Android, iOS and Quest (and where compute shaders are missing), High elsewhere. Mobile: Gerstner waves and scrolling normal maps in one pass, no colour copy (~0.2 ms on a Quest 3 for a full-screen ocean). High: HDRP's FFT simulation, foam, caustics, refraction, screen-space reflections (~0.6-1 ms at 1080p on an RTX 3060).")]
+        PurrWaterQuality m_WaterQuality = PurrWaterQuality.Auto;
+
+        [SerializeField, InspectorName("PURR Underwater")]
+        [Tooltip("The view from below the surface of a PURR Water Surface: the water's absorption and scattering along the view, caustics on what is underwater, the surface seen from below with its window of refraction, light shafts and a wobble (PURR/Underwater volume component for the look). Per pixel, so the water line cuts through the picture when the camera is half submerged. Off: no underwater effect.")]
+        bool m_Underwater = true;
+
+        [SerializeField, InspectorName("PURR Water Drops")]
+        [Tooltip("Drops of water running down the lens: after the camera comes out of a PURR Water Surface, or where a PURR/Water Drops volume component (or PurrWaterDrops.intensity from a script) asks for them (rain, spray). Off: no drops.")]
+        bool m_WaterDrops = true;
+
         #endregion
 
         #region Data Accessors
+
+        /// <summary>PURR's inline ray tracing scene (GI, reflections, RT shadows, RTAO) where the GPU supports it.</summary>
+        public bool rayTracing { get => m_RayTracing; set => this.SetValueAndNotify(ref m_RayTracing, value); }
+
+        /// <summary>PURR Water Surfaces are simulated and drawn.</summary>
+        public bool water { get => m_Water; set => this.SetValueAndNotify(ref m_Water, value); }
+
+        /// <summary>The quality of water surfaces whose Quality is Auto.</summary>
+        public PurrWaterQuality waterQuality { get => m_WaterQuality; set => this.SetValueAndNotify(ref m_WaterQuality, value); }
+
+        /// <summary>The underwater view of PURR Water Surfaces.</summary>
+        public bool underwater { get => m_Underwater; set => this.SetValueAndNotify(ref m_Underwater, value); }
+
+        /// <summary>Water drops on the lens.</summary>
+        public bool waterDrops { get => m_WaterDrops; set => this.SetValueAndNotify(ref m_WaterDrops, value); }
 
         /// <summary>The main light's shadow resolved per pixel (provider + cascades + contact shadows).</summary>
         public bool sunShadows { get => m_SunShadows; set => this.SetValueAndNotify(ref m_SunShadows, value); }
@@ -272,6 +318,7 @@ namespace UnityEngine.Rendering.Universal
             m_SunShadows = false, m_Hbao = false, m_Reflections = false, m_AntiFlicker = false, m_Sky = false, m_ShadowCache = false,
             m_TemporalAA = false, m_TaaBeforeDepthOfField = false, m_Fog = false, m_VolumetricClouds = false, m_SubsurfaceScattering = false, m_PlanarReflections = false, m_LightRadiusSpecular = false, m_HorizonOcclusion = 0f,
             m_BackFaceShadowing = 0f, m_MultiBounceAO = false, m_Skinning = false, m_GIHalfResolution = false, m_SunAngularDiameter = 0f,
+            m_RayTracing = false, m_Water = false, m_Underwater = false, m_WaterDrops = false,
         };
 
         /// <summary>

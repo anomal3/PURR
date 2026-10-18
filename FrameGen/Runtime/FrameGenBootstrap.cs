@@ -3,9 +3,9 @@ using UnityEngine.Scripting;
 
 namespace FrameGen
 {
-    // Запуск рантайма: объект "FrameGen" (DontDestroyOnLoad) со сбором входов URP, ровным выводом и снижением
-    // задержки. По умолчанию — сам после загрузки первой сцены (Project Settings → Frame Generation → Auto Initialize),
-    // иначе FrameGeneration.Initialize(). Отладочный UI сам не создаётся — только FrameGenDebugUI / настройки / ключи.
+    // Runtime startup: a "FrameGen" object (DontDestroyOnLoad) with URP input capture, even pacing and latency
+    // reduction. By default it starts itself after the first scene loads (Project Settings > Frame Generation > Auto Initialize),
+    // otherwise call FrameGeneration.Initialize(). The debug UI is never created on its own: only via FrameGenDebugUI / settings / command-line arguments.
     internal static class FrameGenBootstrap
     {
         static GameObject s_root;
@@ -28,7 +28,7 @@ namespace FrameGen
             var existing = Object.FindAnyObjectByType<FrameGenCapture>();
             if (existing != null)
             {
-                s_root = existing.gameObject;  // игра добавила FrameGenCapture сама
+                s_root = existing.gameObject;  // the game added FrameGenCapture itself
                 return;
             }
 
@@ -37,20 +37,20 @@ namespace FrameGen
             FrameGeneration.EnsureLoaded();
             s_root.AddComponent<FrameGenCapture>();
 
-            // Отладочный UI: из настроек проекта или ключами -fg-overlay / -fg-menu (для QA-сборок)
+            // Debug UI: from the project settings or the -fg-overlay / -fg-menu arguments (for QA builds)
             FrameGenSettings settings = FrameGenSettings.Instance;
             if (settings.showOverlayOnStart || FrameGenSettings.HasArg("-fg-overlay"))
                 FrameGenDebugUI.OverlayVisible = true;
             if (settings.enableDebugMenu || FrameGenSettings.HasArg("-fg-menu"))
                 FrameGenDebugUI.MenuEnabled = true;
 
-            // Диагностика и A/B-замер — только по ключам командной строки
+            // Diagnostics and A/B measurement: command-line arguments only
             if (FrameGenDiagnostics.Requested(out _, out _))
                 AddChild<FrameGenDiagnostics>("Diagnostics");
             if (FrameGenABTest.ParsePeriod() > 0f)
             {
                 AddChild<FrameGenABTest>("ABTest");
-                FrameGenDebugUI.OverlayVisible = true;  // замер удобно видеть глазами
+                FrameGenDebugUI.OverlayVisible = true;  // handy to watch the measurement on screen
             }
         }
 
@@ -63,11 +63,11 @@ namespace FrameGen
         }
     }
 
-    // Отладочный UI пакета. Сам не появляется: включается кодом игры (например, из консоли разработчика или
-    // скрытой настройки), в Project Settings или ключами -fg-overlay / -fg-menu.
-    //   FrameGenDebugUI.OverlayVisible = true;   // оверлей: fps игры и на экране, состояние FSR, задержка, пейсинг
-    //   FrameGenDebugUI.MenuEnabled    = true;   // тестовое меню: F10 — пресеты и отладка FSR, F8 — оверлей
-    // Если в Project Settings включено «Debug UI In Development Builds Only», в релизной сборке вызовы игнорируются.
+    // The package's debug UI. It never appears on its own: it is enabled from game code (for example from a developer
+    // console or a hidden setting), in Project Settings, or with the -fg-overlay / -fg-menu arguments.
+    //   FrameGenDebugUI.OverlayVisible = true;   // overlay: game and display fps, FSR state, latency, pacing
+    //   FrameGenDebugUI.MenuEnabled    = true;   // test menu: F10 for presets and FSR debugging, F8 for the overlay
+    // If "Debug UI In Development Builds Only" is enabled in Project Settings, these calls are ignored in release builds.
     public static class FrameGenDebugUI
     {
         public static bool OverlayVisible

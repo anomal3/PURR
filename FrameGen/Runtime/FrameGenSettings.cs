@@ -2,49 +2,49 @@ using UnityEngine;
 
 namespace FrameGen
 {
-    // Когда разрешены ключи командной строки -fg-* (пресет, отладка, диагностика)
+    // When the -fg-* command-line arguments are allowed (preset, debugging, diagnostics)
     public enum FrameGenCommandLine
     {
-        Always,                  // удобно для QA и игроков-энтузиастов
-        DevelopmentBuildsOnly,   // только Development Build (и редактор)
+        Always,                  // handy for QA and enthusiast players
+        DevelopmentBuildsOnly,   // Development Builds only (and the Editor)
         Never,
     }
 
-    // Настройки проекта: Project Settings → Frame Generation (FSR 3.1). Хранятся в ассете
-    // Resources/FrameGenSettings.asset (его создаёт страница настроек). Ассета нет — действуют значения по умолчанию.
-    // Выбор игрока (пресет, снижение задержки) хранится отдельно, в PlayerPrefs, — эти значения только стартовые.
+    // Project settings: Project Settings > Frame Generation (FSR 3.1). Stored in the
+    // Resources/FrameGenSettings.asset asset (created by the settings page). Without the asset, defaults apply.
+    // The player's choice (preset, latency reduction) is stored separately in PlayerPrefs; these values are only the initial ones.
     public sealed class FrameGenSettings : ScriptableObject
     {
         public const string ResourceName = "FrameGenSettings";
 
-        [Tooltip("Поднять генерацию кадров автоматически после загрузки первой сцены. Выключите, если игра сама " +
-                 "вызывает FrameGeneration.Initialize() (например, после экрана настроек или только в нужных сценах).")]
+        [Tooltip("Start frame generation automatically after the first scene loads. Disable this if the game " +
+                 "calls FrameGeneration.Initialize() itself (for example after a settings screen, or only in specific scenes).")]
         public bool autoInitialize = true;
 
-        [Tooltip("Пресет, пока игрок ничего не выбрал.")]
+        [Tooltip("Preset used until the player chooses one.")]
         public FrameGenPreset defaultPreset = FrameGenPreset.Balanced;
 
-        [Tooltip("NVIDIA Reflex / AMD Anti-Lag 2, пока игрок ничего не выбрал. Полезно и без генерации кадров.")]
+        [Tooltip("NVIDIA Reflex / AMD Anti-Lag 2 until the player chooses. Useful even without frame generation.")]
         public FrameGenLowLatency defaultLowLatency = FrameGenLowLatency.On;
 
-        [Tooltip("Сохранять выбор игрока в PlayerPrefs. Выключите, если игра хранит настройки сама — тогда " +
-                 "применяйте их вызовами FrameGeneration.SetPreset(..., save: false) при старте.")]
+        [Tooltip("Save the player's choice to PlayerPrefs. Disable this if the game stores settings itself; in that case " +
+                 "apply them at startup by calling FrameGeneration.SetPreset(..., save: false).")]
         public bool savePlayerChoice = true;
 
-        [Tooltip("Префикс ключей PlayerPrefs.")]
+        [Tooltip("Prefix for PlayerPrefs keys.")]
         public string playerPrefsPrefix = "FrameGen.";
 
-        [Tooltip("Показывать отладочный оверлей (fps, состояние FSR, задержка) сразу при старте. " +
-                 "Обычно выключено: оверлей включают вызовом FrameGenDebugUI.OverlayVisible = true.")]
+        [Tooltip("Show the debug overlay (fps, FSR state, latency) right at startup. " +
+                 "Usually off: the overlay is enabled by calling FrameGenDebugUI.OverlayVisible = true.")]
         public bool showOverlayOnStart;
 
-        [Tooltip("Тестовое меню F10 (пресеты, отладка FSR) и F8 — оверлей. Для QA; в игре своё меню настроек.")]
+        [Tooltip("F10 test menu (presets, FSR debugging) and F8 for the overlay. For QA; the game has its own settings menu.")]
         public bool enableDebugMenu;
 
-        [Tooltip("Оверлей и меню только в Development Build (в релизной сборке вызовы FrameGenDebugUI игнорируются).")]
+        [Tooltip("Overlay and menu in Development Builds only (in release builds FrameGenDebugUI calls are ignored).")]
         public bool debugUiInDevelopmentBuildsOnly;
 
-        [Tooltip("Ключи командной строки -fg-preset, -fg-overlay, -fg-debug, -fg-abtest ...")]
+        [Tooltip("Command-line arguments -fg-preset, -fg-overlay, -fg-debug, -fg-abtest ...")]
         public FrameGenCommandLine commandLine = FrameGenCommandLine.Always;
 
         static FrameGenSettings s_instance;
@@ -57,7 +57,7 @@ namespace FrameGen
                 {
                     s_instance = Resources.Load<FrameGenSettings>(ResourceName);
                     if (s_instance == null)
-                        s_instance = CreateInstance<FrameGenSettings>();  // значения по умолчанию
+                        s_instance = CreateInstance<FrameGenSettings>();  // default values
                 }
                 return s_instance;
             }
@@ -78,7 +78,7 @@ namespace FrameGen
 
         internal static bool DebugUiAllowed => !Instance.debugUiInDevelopmentBuildsOnly || Debug.isDebugBuild;
 
-        // Аргументы командной строки с учётом настройки commandLine (пустой массив, если ключи запрещены)
+        // Command-line arguments, respecting the commandLine setting (empty array if arguments are not allowed)
         internal static string[] CommandLineArgs() =>
             CommandLineAllowed ? System.Environment.GetCommandLineArgs() : System.Array.Empty<string>();
 

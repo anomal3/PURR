@@ -1,131 +1,131 @@
-# FrameGen — AMD FSR 3.1 Frame Generation для Unity HDRP
+# FrameGen: AMD FSR 3.1 Frame Generation for Unity HDRP
 
-Пакет удваивает число кадров на экране генерацией промежуточных кадров AMD FSR 3.1 (аналитическая FG, работает
-на видеокартах NVIDIA, AMD и Intel с DirectX 12). В комплекте:
-- защита UI: интерфейс не двоится;
-- пресеты для меню настроек;
-- ровный вывод на мониторах без G-SYNC/FreeSync;
-- снижение задержки через NVIDIA Reflex или AMD Anti-Lag 2.
+The package doubles the number of frames on screen by generating intermediate frames with AMD FSR 3.1 (analytical FG, works
+on NVIDIA, AMD and Intel GPUs with DirectX 12). Included:
+- UI protection: the interface does not ghost;
+- presets for the settings menu;
+- even frame pacing on monitors without G-SYNC/FreeSync;
+- latency reduction through NVIDIA Reflex or AMD Anti-Lag 2.
 
-## Требования
+## Requirements
 
-| Что | Требование |
+| What | Requirement |
 |---|---|
 | Unity | 6000.4, HDRP 17.4 |
-| Платформа | Windows 10/11 x64, **Direct3D 12**, сборка игры (IL2CPP или Mono) |
-| Редактор | API безопасно, но генерация не работает — проверять в собранной игре |
-| Видеокарта игрока | любая с DX12 и Shader Model 6.2 (FSR 3.1); Reflex — NVIDIA с драйвером R455+; Anti-Lag 2 — Radeon RX 5000+ с Adrenalin 24.7.1+ |
-| Камера | одна основная камера, рисующая в экран (`Camera.main` или `FrameGenCapture.TargetCamera`) |
+| Platform | Windows 10/11 x64, **Direct3D 12**, built game (IL2CPP or Mono) |
+| Editor | The API is safe to call, but generation does not run; test in a built game |
+| Player's GPU | any with DX12 and Shader Model 6.2 (FSR 3.1); Reflex: NVIDIA with driver R455+; Anti-Lag 2: Radeon RX 5000+ with Adrenalin 24.7.1+ |
+| Camera | a single main camera rendering to the screen (`Camera.main` or `FrameGenCapture.TargetCamera`) |
 
-Игроку ничего устанавливать не нужно: DLL плагина и FSR входят в пакет и копируются в сборку автоматически,
-а Reflex и Anti-Lag 2 — часть драйверов видеокарты.
+The player does not need to install anything: the plugin and FSR DLLs are part of the package and are copied into the build automatically,
+and Reflex and Anti-Lag 2 are part of the GPU drivers.
 
-## 1. Установка
+## 1. Installation
 
-Package Manager → **+** → **Add package from tarball…** → `com.framegen.fsr3-<версия>.tgz`.
-Или, если пакет лежит папкой: **Add package from disk…** → `package.json`.
+Package Manager > **+** > **Add package from tarball…** > `com.framegen.fsr3-<version>.tgz`.
+Or, if the package is a folder: **Add package from disk…** > `package.json`.
 
-Зависимости (ставятся сами): HDRP 17.4, uGUI 2.0. Input System не обязателен.
+Dependencies (installed automatically): HDRP 17.4, uGUI 2.0. The Input System is optional.
 
-Unity 6 пишет в консоль «Package 'com.framegen.fsr3' has been installed without a signature»: так Unity помечает
-любой пакет не из реестра Unity. На работу это не влияет.
+Unity 6 logs "Package 'com.framegen.fsr3' has been installed without a signature" to the console: this is how Unity marks
+any package that does not come from the Unity registry. It does not affect anything.
 
-## 2. Проверка проекта
+## 2. Project validation
 
-**Edit → Project Settings → Frame Generation (FSR 3.1)** → раздел «Проверка проекта». Нужно:
-- HDRP — активный render pipeline;
-- motion vectors включены во всех HDRP-ассетах уровней качества;
-- **Direct3D 12 первым** в Player Settings → Windows → Graphics APIs (кнопка «Поставить D3D12 первым»);
-- DLL плагина на месте, импорт «только Windows x64».
+**Edit > Project Settings > Frame Generation (FSR 3.1)** > "Project Validation" section. Required:
+- HDRP is the active render pipeline;
+- motion vectors are enabled in the HDRP assets of all quality levels;
+- **Direct3D 12 first** in Player Settings > Windows > Graphics APIs (the "Move D3D12 to the top" button);
+- the plugin DLLs are present, with import set to "Windows x64 only".
 
-Те же проверки выводятся предупреждениями в консоль перед каждой сборкой под Windows x64.
+The same checks are logged to the console as warnings before every Windows x64 build.
 
-## 3. Всё работает сразу
+## 3. Works out of the box
 
-После установки ничего вызывать не обязательно. В собранной игре после загрузки первой сцены пакет сам:
-- перехватывает swapchain Unity;
-- собирает глубину и векторы движения HDRP;
-- включает пресет **Balanced** и снижение задержки.
+After installation you do not have to call anything. In a built game, after the first scene loads, the package:
+- intercepts Unity's swapchain;
+- gathers HDRP depth and motion vectors;
+- enables the **Balanced** preset and latency reduction.
 
-На экране ничего своего не появляется.
+Nothing of its own appears on screen.
 
-Проверить: запустить сборку с `-fg-overlay` — в углу появится оверлей `N fps on screen (game M)`.
+To check: run the build with `-fg-overlay`, and an `N fps on screen (game M)` overlay appears in the corner.
 
-## 4. Меню настроек игры
+## 4. Game settings menu
 
 ```csharp
 using FrameGen;
 
-// Пункт «Генерация кадров»: Off / Quality / Balanced / Performance
+// "Frame Generation" item: Off / Quality / Balanced / Performance
 foreach (FrameGenPreset p in FrameGenOptions.Presets)
-    dropdown.options.Add(new Dropdown.OptionData(FrameGenOptions.PresetName(p)));   // подписи — через свою локализацию
+    dropdown.options.Add(new Dropdown.OptionData(FrameGenOptions.PresetName(p)));   // labels go through your localisation
 dropdown.value = System.Array.IndexOf(FrameGenOptions.Presets, FrameGeneration.Preset);
-dropdown.onValueChanged.AddListener(i => FrameGeneration.SetPreset(FrameGenOptions.Presets[i]));  // сохраняется само
+dropdown.onValueChanged.AddListener(i => FrameGeneration.SetPreset(FrameGenOptions.Presets[i]));  // saved automatically
 
-// Пункт «Снижение задержки»: подпись и варианты зависят от видеокарты
+// "Latency reduction" item: the label and options depend on the GPU
 FrameGenLatencyTech tech = FrameGeneration.LatencyTech;           // Reflex / AntiLag2 / None
 label.text = FrameGenOptions.LowLatencyFeatureName(tech);         // "NVIDIA Reflex Low Latency" / "AMD Radeon Anti-Lag 2"
-FrameGenLowLatency[] modes = FrameGenOptions.LowLatencyModes(tech);   // Boost — только у Reflex
+FrameGenLowLatency[] modes = FrameGenOptions.LowLatencyModes(tech);   // only Reflex has Boost
 latencyDropdown.onValueChanged.AddListener(i => FrameGeneration.SetLowLatency(modes[i]));
 
-// Недоступно (редактор, не DX12, ...) — серый пункт с подсказкой
+// Unavailable (Editor, not DX12, ...): greyed-out item with a hint
 FrameGenStatus status = FrameGeneration.GetStatus();
 dropdown.interactable = status.Available;
 hint.text = FrameGenOptions.UnavailableText(status.UnavailableReason);
 
-// Обновлять UI при любом изменении (в т.ч. из отладочного меню)
+// Refresh the UI on any change (including from the debug menu)
 FrameGeneration.Changed += RefreshMenu;
 ```
 
-Готовый пример — **Samples → Settings Menu** в Package Manager: компонент `FrameGenSettingsPanel`. Его можно
-повесить на объект сцены, и он построит панель сам, или привязать к своим Dropdown/Toggle.
+A ready-made example is **Samples > Settings Menu** in the Package Manager: the `FrameGenSettingsPanel` component. You can
+add it to a GameObject in the scene and it builds the panel itself, or bind it to your own Dropdown/Toggle controls.
 
-**Совет:** `LatencyTech` становится известен после создания swapchain (первый кадр игры). Если меню строится
-раньше, обновите список задержки по `Changed` или при открытии меню.
+**Tip:** `LatencyTech` becomes known after the swapchain is created (the game's first frame). If the menu is built
+earlier, refresh the latency list on `Changed` or when the menu opens.
 
-## 5. События игры
+## 5. Game events
 
-| Ситуация | Вызов |
+| Situation | Call |
 |---|---|
-| Телепорт, смена камеры, катсцена, загрузка уровня без смены сцены | `FrameGeneration.ResetHistory()` — иначе один «размазанный» кадр (смена сцены обрабатывается сама) |
-| Временно выключить генерацию (катсцена, видео) | `FrameGeneration.SetPreset(FrameGenPreset.Off, save: false)`, после — `SetPreset(выбор игрока, save: false)` |
-| Игра хранит настройки сама | Project Settings → Save Player Choice = off; при старте `SetPreset(..., save: false)` и `SetLowLatency(..., save: false)` |
-| Несколько камер | `FrameGenCapture.TargetCamera = mainCamera;` |
-| Запуск не в первой сцене (например, после экрана лаунчера) | Project Settings → Auto Initialize = off; `FrameGeneration.Initialize()` в нужный момент |
+| Teleport, camera switch, cutscene, level load without a scene change | `FrameGeneration.ResetHistory()`, otherwise there is one smeared frame (scene changes are handled automatically) |
+| Temporarily disable generation (cutscene, video) | `FrameGeneration.SetPreset(FrameGenPreset.Off, save: false)`, afterwards `SetPreset(player's choice, save: false)` |
+| The game stores settings itself | Project Settings > Save Player Choice = off; at startup call `SetPreset(..., save: false)` and `SetLowLatency(..., save: false)` |
+| Multiple cameras | `FrameGenCapture.TargetCamera = mainCamera;` |
+| Starting outside the first scene (for example after a launcher screen) | Project Settings > Auto Initialize = off; call `FrameGeneration.Initialize()` when needed |
 
-## 6. Пресеты
+## 6. Presets
 
-| Пресет | Генерация | Мин. база (с FG) | Ровный вывод | Motion blur при FG |
+| Preset | Generation | Min. base (with FG) | Even pacing | Motion blur under FG |
 |---|---|---|---|---|
-| Off | — | — | — | как в сцене |
-| Quality | вкл, без async compute | 60 | да | ×0,5 |
-| Balanced (по умолчанию) | вкл, async compute | 45 | да | ×0,5 |
-| Performance | вкл, async compute | 30 | нет (максимум кадров; ровно только с VRR) | ×0,5 |
+| Off | — | — | — | as in the scene |
+| Quality | on, no async compute | 60 | yes | ×0.5 |
+| Balanced (default) | on, async compute | 45 | yes | ×0.5 |
+| Performance | on, async compute | 30 | no (maximum frames; even only with VRR) | ×0.5 |
 | Custom | `FrameGeneration.SetCustomProfile(profile)` | | | |
 
-- **«Мин. база»:** если игра с FG не держит минимум, генерация приостанавливается сама (`FrameGenStatus.AutoDisabled`)
-  и возвращается, когда запас появится.
-- **Ровный вывод:** база ограничивается долей частоты монитора (на 180 Гц — 45 → 90 на экране), чтобы каждый кадр
-  держался на экране одинаково. На мониторе с G-SYNC/FreeSync можно выключить (`FrameGenProfile.baseRateCap = None`).
-- **Motion blur ×0,5:** рекомендация для x2; для быстрой камеры лучше `Off` (`FrameGenProfile.motionBlur`).
+- **Min. base:** if the game cannot sustain the minimum with FG, generation pauses automatically (`FrameGenStatus.AutoDisabled`)
+  and resumes when there is headroom again.
+- **Even pacing:** the base rate is capped to a fraction of the monitor refresh rate (at 180 Hz: 45 -> 90 on screen) so that every frame
+  stays on screen for the same time. On a G-SYNC/FreeSync monitor it can be disabled (`FrameGenProfile.baseRateCap = None`).
+- **Motion blur ×0.5:** recommended for x2; for a fast camera `Off` is better (`FrameGenProfile.motionBlur`).
 
 ## 7. UI
 
-Не двоится только UI, который рисуется **после** кадра: uGUI **Screen Space — Overlay** (так делает большинство игр).
-- **Screen Space — Camera и World Space** — часть сцены: FSR их интерполирует, при движении возможны двоения.
-- **HDR-вывод** (HDRP HDR Output): HDRP сам смешивает UI с кадром, защита UI автоматически выключается.
+Only UI drawn **after** the frame avoids ghosting: uGUI **Screen Space - Overlay** (which most games use).
+- **Screen Space - Camera and World Space** are part of the scene: FSR interpolates them, so ghosting is possible during motion.
+- **HDR output** (HDRP HDR Output): HDRP blends the UI into the frame itself, so UI protection is disabled automatically.
 
-## 8. Отладка
+## 8. Debugging
 
-| Что | Как |
+| What | How |
 |---|---|
-| Оверлей: fps игры и на экране, состояние FSR, задержка, пейсинг | `FrameGenDebugUI.OverlayVisible = true` или `-fg-overlay` |
-| Тестовое меню (F10 — пресеты и отладка FSR, F8 — оверлей) | `FrameGenDebugUI.MenuEnabled = true` или `-fg-menu` |
-| Только в Development Build | Project Settings → Debug UI In Development Builds Only |
-| Лог плагина | `<Игра>_Data/Plugins/x86_64/FrameGenPlugin.log` |
+| Overlay: game and display fps, FSR state, latency, pacing | `FrameGenDebugUI.OverlayVisible = true` or `-fg-overlay` |
+| Test menu (F10 for presets and FSR debugging, F8 for the overlay) | `FrameGenDebugUI.MenuEnabled = true` or `-fg-menu` |
+| Development Builds only | Project Settings > Debug UI In Development Builds Only |
+| Plugin log | `<Game>_Data/Plugins/x86_64/FrameGenPlugin.log` |
 
-Ключи командной строки (Project Settings → Command Line: Always / DevelopmentBuildsOnly / Never):
-- **Выбор режима:**
+Command-line arguments (Project Settings > Command Line: Always / DevelopmentBuildsOnly / Never):
+- **Mode selection:**
   - `-fg-preset Off|Quality|Balanced|Performance`
   - `-fg-latency off|on|boost`
   - `-fg-pacing none|half|even`
@@ -133,36 +133,36 @@ FrameGeneration.Changed += RefreshMenu;
   - `-fg-min <fps>`
   - `-fg-ui on|off`
   - `-fg-async on|off`
-- **Отладка FSR:**
+- **FSR debugging:**
   - `-fg-debug TearLines,DebugView,OnlyGenerated`
-- **Замер A/B:**
-  - `-fg-abtest <сек> [-fg-abmode latency|pacing]` — пишет в Player.log
-- **Диагностика:**
-  - `-fg-orbit` / `-fg-pan <град/с>`
+- **A/B measurement:**
+  - `-fg-abtest <sec> [-fg-abmode latency|pacing]`, writes to Player.log
+- **Diagnostics:**
+  - `-fg-orbit` / `-fg-pan <deg/s>`
   - `-fg-teleport x,y,z`
   - `-fg-diag-fps N`
   - `-fg-diag-off blur,fog,ssr,ao,dlss,taa`
   - `-fg-diag`
 
-## 9. Ограничения и риски
+## 9. Limitations and risks
 
-- **Работает только в сборке Windows x64 на DirectX 12.** На D3D11/Vulkan и в редакторе генерации нет: API сообщает
-  причину (`FrameGenStatus.UnavailableReason`).
-- **Перехват swapchain.** Unity не даёт подставить свой swapchain, поэтому плагин перехватывает его создание
-  (`UnityPluginLoad`, хук `IDXGIFactory`). Проверено на Unity 6000.4.4f1. После обновления Unity проверьте оверлей:
-  там должно быть `swapchain INTERCEPTED`, `Unity==wrapper YES`.
-- **Оверлеи сторонних программ** (Steam, Discord, RTSS, OBS) тоже перехватывают вывод — проверяйте с ними.
-- **Античит:** перехват DXGI похож на работу оверлеев и читов. Для онлайн-игр с EAC/BattlEye согласуйте с поставщиком античита.
-- **Одна камера**, рисующая в экран. Split-screen и несколько окон не поддерживаются.
-- **HDR-мониторы:** передача HDR в FSR реализована, но на HDR-мониторе не проверялась.
-- **AMD Anti-Lag 2:** проверена только последовательность вызовов (без видеокарты AMD). Задержку проверьте
-  на Radeon: оверлей драйвера Alt+Shift+L.
-- **Reflex с FSR FG** почти не снижает задержку: прокси FSR сам держит очередь кадров короткой. Без генерации Reflex
-  снижает задержку примерно вдвое.
+- **Only works in a Windows x64 build on DirectX 12.** There is no generation on D3D11/Vulkan or in the Editor: the API reports
+  the reason (`FrameGenStatus.UnavailableReason`).
+- **Swapchain interception.** Unity does not let you substitute your own swapchain, so the plugin intercepts its creation
+  (`UnityPluginLoad`, an `IDXGIFactory` hook). Tested on Unity 6000.4.4f1. After a Unity upgrade, check the overlay:
+  it should show `swapchain INTERCEPTED`, `Unity==wrapper YES`.
+- **Third-party overlays** (Steam, Discord, RTSS, OBS) also intercept presentation; test with them.
+- **Anti-cheat:** DXGI interception looks similar to what overlays and cheats do. For online games with EAC/BattlEye, clear it with the anti-cheat vendor.
+- **A single camera** rendering to the screen. Split-screen and multiple windows are not supported.
+- **HDR monitors:** passing HDR to FSR is implemented but has not been tested on an HDR monitor.
+- **AMD Anti-Lag 2:** only the call sequence has been verified (without an AMD GPU). Check the latency
+  on a Radeon: driver overlay Alt+Shift+L.
+- **Reflex with FSR FG** barely reduces latency: the FSR proxy keeps the frame queue short by itself. Without generation Reflex
+  cuts latency roughly in half.
 
-## 10. Лицензии и названия
+## 10. Licences and names
 
-Сторонние компоненты — `Third Party Notices.md` в пакете (AMD FSR, NVIDIA NVAPI, AMD Anti-Lag 2 — MIT). Сохраните эти
-уведомления в разделе лицензий игры. Названия в меню — по рекомендациям правообладателей:
-- «AMD FSR 3 Frame Generation» — [AMD FidelityFX naming guidelines](https://gpuopen.com/fidelityfx-naming-guidelines/);
-- «NVIDIA Reflex Low Latency» — рекомендации NVIDIA.
+Third-party components: `Third Party Notices.md` in the package (AMD FSR, NVIDIA NVAPI, AMD Anti-Lag 2, all MIT). Keep these
+notices in the game's licences section. Menu names follow the rights holders' guidelines:
+- "AMD FSR 3 Frame Generation": [AMD FidelityFX naming guidelines](https://gpuopen.com/fidelityfx-naming-guidelines/);
+- "NVIDIA Reflex Low Latency": NVIDIA's guidelines.

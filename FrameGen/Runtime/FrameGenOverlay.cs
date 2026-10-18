@@ -4,11 +4,11 @@ using UnityEngine.UI;
 
 namespace FrameGen
 {
-    // Тестовый оверлей поверх всего UI (uGUI Screen Space - Overlay, самый высокий sortingOrder).
-    // Сам является «типичным HUD» для проверки FG: статичный текст, счётчик кадров, который меняется
-    // каждый реальный кадр, бегунок с постоянной скоростью (на сгенерированных кадрах должен двигаться
-    // плавно) и квадрат, меняющий цвет каждый реальный кадр (при UI в интерполяции — смесь цветов).
-    // Включается FrameGenDebugUI.OverlayVisible = true (или F8 при включённом тестовом меню).
+    // Test overlay on top of all UI (uGUI Screen Space - Overlay, highest sortingOrder).
+    // It doubles as a "typical HUD" for testing FG: static text, a frame counter that changes
+    // every real frame, a slider moving at constant speed (it should move smoothly on generated
+    // frames) and a square that changes colour every real frame (if the UI is interpolated, the colours blend).
+    // Enabled with FrameGenDebugUI.OverlayVisible = true (or F8 when the test menu is enabled).
     internal sealed class FrameGenOverlay : MonoBehaviour
     {
         public static FrameGenOverlay Instance { get; private set; }
@@ -46,7 +46,7 @@ namespace FrameGen
             Instance = this;
             var canvas = m_canvas = gameObject.AddComponent<Canvas>();
             canvas.renderMode   = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = short.MaxValue;  // поверх любого UI игры
+            canvas.sortingOrder = short.MaxValue;  // above any game UI
             gameObject.AddComponent<CanvasScaler>().uiScaleMode = CanvasScaler.ScaleMode.ConstantPixelSize;
 
             var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
@@ -69,9 +69,9 @@ namespace FrameGen
 
         float m_diagnosticsAt = 3f;
 
-        // Разовая диагностика в Player.log: какие камеры рендерят кадр и кто рисует Screen Space Overlay.
-        // URP рисует overlay-UI сам, в render graph последней камеры, выводящей на экран, — если защита UI
-        // не отдала его движку (rendersUIOverlay = false: тогда UI рисуется после HUD-less копии).
+        // One-off diagnostics in Player.log: which cameras render the frame and who draws Screen Space Overlay.
+        // URP draws the overlay UI itself, in the render graph of the last camera that outputs to the screen, unless UI protection
+        // has handed it to the engine (rendersUIOverlay = false: then the UI is drawn after the HUD-less copy).
         void LogDiagnostics()
         {
             var sb = new System.Text.StringBuilder("[FrameGen] overlay diagnostics: ");
@@ -95,7 +95,7 @@ namespace FrameGen
                 LogDiagnostics();
             }
 
-            // Базовая частота — реальные кадры Unity (сгенерированные кадры Unity не видит)
+            // Base rate = Unity's real frames (Unity does not see generated frames)
             m_windowTime += Time.unscaledDeltaTime;
             m_windowFrames++;
             if (m_windowTime >= 0.5f)
@@ -106,8 +106,8 @@ namespace FrameGen
                 m_windowFrames = 0;
             }
 
-            // Крупно — кадры НА ЭКРАНЕ (реальные + сгенерированные, по статистике swapchain):
-            // Unity сама видит только реальные кадры игры, их частота — вторым числом
+            // In large type: frames ON SCREEN (real + generated, from the swapchain stats):
+            // Unity itself only sees the game's real frames; their rate is the second number
             float display = FrameGenNative.TryGetStats(out var fs) && fs.presentedFps > 0f ? fs.presentedFps : m_baseFps;
             m_frameText.text = display.ToString("0") + " fps on screen   (game " + m_baseFps.ToString("0") +
                                ")   #" + Time.frameCount;
@@ -131,7 +131,7 @@ namespace FrameGen
               .Append(Screen.width).Append('x').Append(Screen.height).Append(' ').Append(Screen.fullScreenMode)
               .Append("   vSync ").Append(QualitySettings.vSyncCount).Append('\n');
 
-            // Разрешение рендера: URP Render Scale (входы FSR — в нём)
+            // Render resolution: URP Render Scale (the FSR inputs are at this resolution)
             var cam = Camera.main;
             if (cam != null)
             {
@@ -171,7 +171,7 @@ namespace FrameGen
               .Append(FrameGenCapture.Instance != null ? FrameGenCapture.Instance.MotionBlurWeight.ToString("0.#") : "-").Append('\n');
             if (s.lowLatencyTech == (int)FrameGenLatencyTech.AntiLag2)
             {
-                // У Anti-Lag 2 нет отчёта задержки в SDK — её показывает оверлей драйвера Radeon
+                // Anti-Lag 2 has no latency report in the SDK; the Radeon driver overlay shows it
                 sb.Append("AMD Anti-Lag 2 ").Append(FrameGeneration.LowLatency)
                   .Append(s.antiLagActive != 0 ? " (active)" : " (off)").Append("   latency: Radeon overlay Alt+Shift+L");
             }

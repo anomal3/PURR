@@ -3,11 +3,11 @@ using UnityEngine;
 
 namespace FrameGen
 {
-    // A/B-замер в одном запуске: каждые N секунд переключается одна настройка, в Player.log пишутся средние
-    // за период (первые секунды после переключения отбрасываются — история FSR, пейсинг, подбор уровня).
-    //   -fg-abtest N                    Off <-> пресет (-fg-preset)
-    //   -fg-abtest N -fg-abmode latency пресет со снижением задержки Off <-> On (Reflex / Anti-Lag 2; = reflex)
-    //   -fg-abtest N -fg-abmode pacing  пресет без ограничения базы <-> ровный вывод
+    // A/B measurement in a single run: one setting is toggled every N seconds and the per-period averages are
+    // written to Player.log (the first seconds after a toggle are discarded: FSR history, pacing, level selection).
+    //   -fg-abtest N                    Off <-> preset (-fg-preset)
+    //   -fg-abtest N -fg-abmode latency preset with latency reduction Off <-> On (Reflex / Anti-Lag 2; = reflex)
+    //   -fg-abtest N -fg-abmode pacing  preset with uncapped base rate <-> even pacing
     //   FrameGen2.exe -screen-fullscreen 1 -fg-preset Balanced -fg-abtest 8 -fg-abmode latency
     internal sealed class FrameGenABTest : MonoBehaviour
     {
@@ -59,7 +59,7 @@ namespace FrameGen
             if (!m_baseProfile.enabled)
                 m_baseProfile = FrameGenProfile.ForPreset(m_testPreset);
             m_latencyOn = FrameGeneration.LowLatency == FrameGenLowLatency.Off ? FrameGenLowLatency.On : FrameGeneration.LowLatency;
-            // Ровный вывод сначала 2.5 с меряет базу без ограничения — период замера начинается позже
+            // Even pacing first measures the uncapped base rate for 2.5 s, so the measurement period starts later
             m_warmUp = m_mode == Mode.Pacing || m_baseProfile.baseRateCap == FrameGenBaseRateCap.EvenPacing ? 4.5f : 1.5f;
             if (m_period < m_warmUp + 2f)
                 m_period = m_warmUp + 2f;

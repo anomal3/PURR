@@ -1,6 +1,6 @@
 using UnityEngine.Scripting;
 
-// UnityLinker (IL2CPP, managed stripping) обрабатывает только сборки, на которые ссылается что-то из сборки
-// игры. На FrameGen.Runtime не ссылается никто — оверлей и хуки поднимаются сами через
-// [RuntimeInitializeOnLoadMethod], — и без этого атрибута сборка молча выкидывается из плеера целиком.
+// UnityLinker (IL2CPP, managed stripping) only processes assemblies that something in the game's assemblies
+// references. Nothing references FrameGen.Runtime (the overlay and hooks start themselves through
+// [RuntimeInitializeOnLoadMethod]), so without this attribute the whole assembly is silently stripped from the player.
 [assembly: AlwaysLinkAssembly]

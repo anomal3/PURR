@@ -1,9 +1,9 @@
-// Копия входов FSR Frame Generation из буферов URP (FrameGenInputsPass, BeforeRenderingPostProcessing, render resolution):
-//   глубина: сырая глубина устройства (reversed-Z) из _CameraDepthTexture -> R32_SFloat;
-//   векторы движения: URP хранит (текущая - предыдущая) позиция в UV, RG16F, без кодирования -> RG16F.
-// Ориентация: промежуточные буферы на D3D лежат в памяти «снизу вверх» (Unity переворачивает кадр только при выводе в
-// backbuffer), а FSR сравнивает глубину/векторы с backbuffer, где строки идут сверху вниз. Поэтому строки при
-// копировании переворачиваются (как в HDRP-версии пакета: без этого FSR тащит пиксели по векторам фона).
+// Copies the FSR Frame Generation inputs from URP buffers (FrameGenInputsPass, BeforeRenderingPostProcessing, render resolution):
+//   depth: raw device depth (reversed-Z) from _CameraDepthTexture -> R32_SFloat;
+//   motion vectors: URP stores (current - previous) position in UV, RG16F, unencoded -> RG16F.
+// Orientation: on D3D the intermediate buffers are stored bottom-up in memory (Unity only flips the frame when outputting to
+// the backbuffer), while FSR compares depth/vectors against the backbuffer, whose rows go top-down. So the rows are
+// flipped while copying (as in the HDRP version of the package: without it FSR drags pixels along the background vectors).
 #pragma kernel CopyInputs
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl" // UNITY_UV_STARTS_AT_TOP

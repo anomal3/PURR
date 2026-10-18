@@ -2,44 +2,44 @@ using UnityEngine;
 
 namespace FrameGen
 {
-    // Почему генерация кадров недоступна (для серого пункта меню и подсказки игроку)
+    // Why frame generation is unavailable (for a greyed-out menu item and a hint to the player)
     public enum FrameGenUnavailableReason
     {
-        None,                    // доступна
-        Editor,                  // в редакторе не работает — только в собранной игре
-        UnsupportedPlatform,     // не Windows x64
-        NotDirect3D12,           // графический API не D3D12 (Player Settings → Graphics APIs: D3D12 первым)
-        PluginNotLoaded,         // FrameGenPlugin.dll не найдена или другой версии
-        SwapChainNotIntercepted, // DLL есть, но swapchain Unity не перехвачен (см. FrameGenPlugin.log)
+        None,                    // available
+        Editor,                  // does not work in the Editor, only in a built game
+        UnsupportedPlatform,     // not Windows x64
+        NotDirect3D12,           // the graphics API is not D3D12 (Player Settings > Graphics APIs: D3D12 first)
+        PluginNotLoaded,         // FrameGenPlugin.dll not found or a different version
+        SwapChainNotIntercepted, // the DLL is present, but Unity's swapchain was not intercepted (see FrameGenPlugin.log)
     }
 
-    // Снимок состояния для UI игры: FrameGeneration.GetStatus(). Дешёвый, можно звать каждый кадр.
+    // State snapshot for the game UI: FrameGeneration.GetStatus(). Cheap, can be called every frame.
     public struct FrameGenStatus
     {
         public bool Available;
         public FrameGenUnavailableReason UnavailableReason;
-        public bool Generating;          // FSR генерирует кадры прямо сейчас
-        public bool AutoDisabled;        // выбран пресет с FG, но база ниже минимума пресета — генерация приостановлена
-        public bool UiProtected;         // UI не интерполируется (HUD-less)
-        public float GameFps;            // реальные кадры игры
-        public float DisplayFps;         // кадры на экране (реальные + сгенерированные); 0 — нет данных
-        public Vector2Int RenderSize;    // разрешение рендера (до апскейла)
+        public bool Generating;          // FSR is generating frames right now
+        public bool AutoDisabled;        // a preset with FG is selected, but the base rate is below the preset minimum, so generation is paused
+        public bool UiProtected;         // the UI is not interpolated (HUD-less)
+        public float GameFps;            // the game's real frames
+        public float DisplayFps;         // frames on screen (real + generated); 0 = no data
+        public Vector2Int RenderSize;    // render resolution (before upscaling)
         public Vector2Int DisplaySize;
-        public string FsrVersion;        // провайдер FSR FG, например "3.1.6"
+        public string FsrVersion;        // FSR FG provider, for example "3.1.6"
 
-        public FrameGenLatencyTech LatencyTech;  // чем снижается задержка на этой видеокарте
-        public bool  LatencyActive;              // драйвер подтвердил включение
-        public float LatencyMs;                  // только Reflex: начало кадра -> конец рендера на GPU; 0 — нет данных
+        public FrameGenLatencyTech LatencyTech;  // which latency reduction technology this GPU uses
+        public bool  LatencyActive;              // the driver confirmed it is enabled
+        public float LatencyMs;                  // Reflex only: frame start -> end of GPU rendering; 0 = no data
 
-        public float  PacingLevelFps;            // ровный вывод: ограничение базы (0 — нет)
+        public float  PacingLevelFps;            // even pacing: base rate cap (0 = none)
         public string PacingDescription;
     }
 
-    // Подписи для меню настроек игры (английские — как в рекомендациях AMD/NVIDIA по названиям; переведите в своей
-    // системе локализации). Ключи для локализации — имена значений enum.
+    // Labels for the game's settings menu (in English, following AMD/NVIDIA naming guidelines; translate them in your
+    // localisation system). Use the enum value names as localisation keys.
     public static class FrameGenOptions
     {
-        // Пресеты для выпадающего списка (Custom — «своё» из отдельных галочек — не показываем)
+        // Presets for a dropdown (Custom, made of individual toggles, is not shown)
         public static readonly FrameGenPreset[] Presets =
             { FrameGenPreset.Off, FrameGenPreset.Quality, FrameGenPreset.Balanced, FrameGenPreset.Performance };
 
@@ -74,13 +74,13 @@ namespace FrameGen
             }
         }
 
-        // Режимы снижения задержки для текущей видеокарты (Boost есть только у Reflex)
+        // Latency reduction modes for the current GPU (only Reflex has Boost)
         public static FrameGenLowLatency[] LowLatencyModes(FrameGenLatencyTech tech) =>
             tech == FrameGenLatencyTech.Reflex
                 ? new[] { FrameGenLowLatency.Off, FrameGenLowLatency.On, FrameGenLowLatency.Boost }
                 : new[] { FrameGenLowLatency.Off, FrameGenLowLatency.On };
 
-        // Название пункта меню по видеокарте: «NVIDIA Reflex Low Latency» / «AMD Radeon Anti-Lag 2»
+        // Menu item name depending on the GPU: "NVIDIA Reflex Low Latency" / "AMD Radeon Anti-Lag 2"
         public static string LowLatencyFeatureName(FrameGenLatencyTech tech)
         {
             switch (tech)
