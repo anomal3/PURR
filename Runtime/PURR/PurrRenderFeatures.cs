@@ -141,6 +141,10 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("Experimental: PURR GI's probe lookup for the opaque lighting (diffuse and rough reflections) once per 2 x 2 pixels after the depth normals prepass, interpolated by depth and normal (the HDRP fork's half-resolution resolve); edges look the probes up per pixel. Forward rendering, Game and Scene view cameras. With depth priming the per-pixel lookup costs ~0.1 ms at 1080p in the Bistro (RTX 3060) - off by default, as in the HDRP fork. Without depth priming every overdrawn fragment looks the probes up (7 ms in the café's opaque pass): use Depth Priming Mode Forced on the renderer.")]
         bool m_GIHalfResolution = true;
 
+        [SerializeField, InspectorName("Frame Generation (FSR 3.1)")]
+        [Tooltip("AMD FSR 3.1 frame generation in Windows x64 / Direct3D 12 players (PURR's FrameGen folder: FrameGenPlugin.dll hooks the player's swap chain, the main camera's depth, motion vectors and HUD-less frame go to FSR, presets, even pacing, NVIDIA Reflex / AMD Anti-Lag 2; settings: Project Settings > Frame Generation). Needs com.unity.ugui. Off: the plugin DLLs stay out of builds and nothing starts. Editor: no-op.")]
+        bool m_FrameGeneration = false;
+
         #endregion
 
         #region Data Accessors
@@ -204,6 +208,9 @@ namespace UnityEngine.Rendering.Universal
 
         /// <summary>PURR GI's lookup for the opaque lighting at half resolution.</summary>
         public bool giHalfResolution { get => m_GIHalfResolution; set => this.SetValueAndNotify(ref m_GIHalfResolution, value); }
+
+        /// <summary>AMD FSR 3.1 frame generation in Windows D3D12 players (PURR's FrameGen folder).</summary>
+        public bool frameGeneration { get => m_FrameGeneration; set => this.SetValueAndNotify(ref m_FrameGeneration, value); }
 
         /// <summary>PURR Skinned Mesh components skin in compute.</summary>
         public bool skinning { get => m_Skinning; set => this.SetValueAndNotify(ref m_Skinning, value); }

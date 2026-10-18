@@ -1,0 +1,28 @@
+{
+    "name": "FrameGen.Editor",
+    "rootNamespace": "FrameGen.Editor",
+    "references": [
+        "FrameGen.Runtime",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.RenderPipelines.Universal.Runtime"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "FRAMEGEN_UGUI"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.ugui",
+            "expression": "1.0.0",
+            "define": "FRAMEGEN_UGUI"
+        }
+    ],
+    "noEngineReferences": false
+}

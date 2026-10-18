@@ -1,0 +1,30 @@
+// Копия входов FSR Frame Generation из буферов URP (FrameGenInputsPass, BeforeRenderingPostProcessing, render resolution):
+//   глубина: сырая глубина устройства (reversed-Z) из _CameraDepthTexture -> R32_SFloat;
+//   векторы движения: URP хранит (текущая - предыдущая) позиция в UV, RG16F, без кодирования -> RG16F.
+// Ориентация: промежуточные буферы на D3D лежат в памяти «снизу вверх» (Unity переворачивает кадр только при выводе в
+// backbuffer), а FSR сравнивает глубину/векторы с backbuffer, где строки идут сверху вниз. Поэтому строки при
+// копировании переворачиваются (как в HDRP-версии пакета: без этого FSR тащит пиксели по векторам фона).
+#pragma kernel CopyInputs
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl" // UNITY_UV_STARTS_AT_TOP
+
+Texture2D<float> _FrameGenDepth;
+Texture2D<float2> _FrameGenMotionVectors;
+RWTexture2D<float> _FrameGenDepthOut;
+RWTexture2D<float2> _FrameGenMotionOut;
+float4 _FrameGenSize; // xy: render resolution
+
+[numthreads(8, 8, 1)]
+void CopyInputs(uint3 id : SV_DispatchThreadID)
+{
+    uint2 size = (uint2)_FrameGenSize.xy;
+    if (any(id.xy >= size))
+        return;
+#if UNITY_UV_STARTS_AT_TOP
+    uint2 source = uint2(id.x, size.y - 1u - id.y);
+#else
+    uint2 source = id.xy;
+#endif
+    _FrameGenDepthOut[id.xy] = _FrameGenDepth.Load(int3(source, 0));
+    _FrameGenMotionOut[id.xy] = _FrameGenMotionVectors.Load(int3(source, 0));
+}

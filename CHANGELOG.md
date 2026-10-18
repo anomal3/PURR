@@ -10,6 +10,22 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.38] - PURR 0.38 - 2026-10-18
+U33: frame generation - FrameGen (AMD FSR 3.1 frame generation, D:/UnityGithub/FrameGen's com.framegen.fsr3 0.8.0, built
+for HDRP) merged into PURR as the folder FrameGen/ (as VGeo was): the native plugin (FrameGenPlugin.dll: swap chain hook,
+FSR context, pacing, Reflex / Anti-Lag 2) and its C# runtime unchanged, the HDRP side replaced by URP's. FrameGenInputsPass
+is a URP pass enqueued into the main camera's renderer from beginCameraRendering (BeforeRenderingPostProcessing): a compute
+shader copies _CameraDepthTexture and URP's motion vectors (rows flipped as for HDRP) into persistent textures for FSR;
+the TAA jitter comes from the camera's matrices (URP translates clip space by +j where HDRP shifts the frustum: FSR gets
+(+x, -y) instead of HDRP's (-x, +y)); the HUD-less frame as with HDRP (rendersUIOverlay off in beginContextRendering - URP
+picks the overlay's owner before it - so uGUI is drawn after the plugin's back buffer copy). Motion blur override,
+-fg-diag-off and the overlay use URP's / PURR's components. Opt-in: Project Settings > Graphics > URP > PURR > Frame
+Generation (FSR 3.1), off by default - off, PurrFrameGenBuildGate keeps the plugin DLLs out of builds (FrameGenPlugin.dll
+is preloaded and hooks the swap chain) and nothing starts; FrameGen's assemblies need com.unity.ugui. Windows x64 D3D12
+players only. Quarry player (1920 x 1080 window, 180 Hz monitor, RTX 3060, -fg-abtest 8 -fg-pan 20): Off 124 fps game /
+124 shown; Balanced 90 fps game (even pacing 90 -> 180) / 180 shown (x2.00), HUD-less on, Reflex latency 14.9 -> 9.2 ms;
+the motion vectors FSR gets follow the pan (9.7 px per frame where the linear estimate says 10.8). Docs: FrameGen/README.md.
+
 ### [17.4.37] - PURR 0.37 - 2026-10-18
 U32: the depth of field's contour shimmer (the user's review of the 0.27 video). With PURR TAA before PURR Cinematic depth
 of field (the default, HDRP's order) the colour is TAA-resolved but the depth stays TAA-jittered: a 1-pixel band at
