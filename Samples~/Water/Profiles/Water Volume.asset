@@ -1,0 +1,126 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &-7117341047688031440
+MonoBehaviour:
+  m_ObjectHideFlags: 3
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 356d424cea5eeb646832ae372e89faea, type: 3}
+  m_Name: PurrWaterDrops
+  m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.PurrWaterDrops
+  active: 1
+  intensity:
+    m_OverrideState: 1
+    m_Value: 0
+  size:
+    m_OverrideState: 1
+    m_Value: 1
+  speed:
+    m_OverrideState: 1
+    m_Value: 1
+  dryTime:
+    m_OverrideState: 1
+    m_Value: 4
+--- !u!114 &-4136381575068940754
+MonoBehaviour:
+  m_ObjectHideFlags: 3
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3ab2154ede2094b42b592bf7330cc241, type: 3}
+  m_Name: PurrUnderwater
+  m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.PurrUnderwater
+  active: 1
+  intensity:
+    m_OverrideState: 1
+    m_Value: 1
+  visibility:
+    m_OverrideState: 1
+    m_Value: 8
+  exposure:
+    m_OverrideState: 1
+    m_Value: 1.5
+  distortion:
+    m_OverrideState: 1
+    m_Value: 0.35
+  lightShafts:
+    m_OverrideState: 1
+    m_Value: 0.5
+  caustics:
+    m_OverrideState: 1
+    m_Value: 1
+  vignette:
+    m_OverrideState: 1
+    m_Value: 0.35
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d7fd9488000d3734a9e00ee676215985, type: 3}
+  m_Name: Water Volume
+  m_EditorClassIdentifier: Unity.RenderPipelines.Core.Runtime::UnityEngine.Rendering.VolumeProfile
+  components:
+  - {fileID: 8005362684024849869}
+  - {fileID: -4136381575068940754}
+  - {fileID: -7117341047688031440}
+--- !u!114 &8005362684024849869
+MonoBehaviour:
+  m_ObjectHideFlags: 3
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 066305376e9b8684b89b1a259c06e1e1, type: 3}
+  m_Name: PurrGlobalIllumination
+  m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.PurrGlobalIllumination
+  active: 1
+  enable:
+    m_OverrideState: 1
+    m_Value: 0
+  probeSpacing:
+    m_OverrideState: 1
+    m_Value: 1.5
+  cascades:
+    m_OverrideState: 1
+    m_Value: 3
+  cascadeScale:
+    m_OverrideState: 1
+    m_Value: 4
+  raysPerProbe:
+    m_OverrideState: 1
+    m_Value: 64
+  probesPerFrame:
+    m_OverrideState: 1
+    m_Value: 2048
+  hysteresis:
+    m_OverrideState: 1
+    m_Value: 0.97
+  skyIntensity:
+    m_OverrideState: 1
+    m_Value: 1
+  localLights:
+    m_OverrideState: 1
+    m_Value: 1
+  decorrelatedRays:
+    m_OverrideState: 1
+    m_Value: 1
+  probeReflections:
+    m_OverrideState: 1
+    m_Value: 1
+  screenProbes:
+    m_OverrideState: 1
+    m_Value: 0

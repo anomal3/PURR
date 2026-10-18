@@ -41,7 +41,7 @@ Shader "Hidden/PURR/Water"
             TEXTURE2D_X(_PurrWaterSceneColor);   // the camera's colour before the water (PurrWaterPass's copy)
             float4 _PurrWaterSceneColor_TexelSize;
             TEXTURE2D_X(_PurrWaterPlanar);      // screen-space planar reflections of the water plane (PurrWaterSSPR.compute): rgb, a weight
-            float4 _PurrWaterPlanarParams;       // x: 1 = there, y: offset by the view-space normal
+            float4 _PurrWaterPlanarParams;       // x: 1 = there, y: offset by the view-space normal, z: the plane's height (the surfaces at it use it)
             float _PurrWaterDebug;             // tools: 1 env, 2 SSR, 3 transmitted, 4 diffuse + ambient, 5 specular, 6 normal, 7 reflection, 8 specular FGD
             float4 _PurrWaterFrame;              // x: 1 = the sun shadow provider (VGeo's clipmap) is bound, y: screen-space reflection steps (0 off), z: SSR max distance (m), w: SSR thickness (m)
 
@@ -368,7 +368,7 @@ Shader "Hidden/PURR/Water"
                     // what stands above the water: the screen-space planar reflection of the water plane, offset by the
                     // waves' normal (else a march through the depth buffer, where the reflection shows)
                     float4 ssr = 0.0;
-                    if (_PurrWaterPlanarParams.x > 0.5)
+                    if (_PurrWaterPlanarParams.x > 0.5 && abs(_PurrWaterOrigin.y - _PurrWaterPlanarParams.z) < 0.05)
                     {
                         float3 normalVS = TransformWorldToViewDir(N);
                         float2 planarUV = saturate(screenUV + normalVS.xy * _PurrWaterPlanarParams.y);

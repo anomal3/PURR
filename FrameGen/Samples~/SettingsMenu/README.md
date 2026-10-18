@@ -6,6 +6,10 @@
 - debug overlay toggle;
 - status line: whether FSR is generating, game and display fps, latency.
 
+**Getting it.** The sample is in PURR's `FrameGen/Samples~/SettingsMenu` folder and is not listed in the Package
+Manager's Samples tab: copy the folder into your project's `Assets`. It needs `com.unity.ugui` and frame generation
+enabled in Project Settings > Graphics > URP > PURR > Frame Generation (FSR 3.1).
+
 **Quick look.** Create an empty GameObject in the first scene and add `FrameGenSettingsPanel`. The panel appears
 in the top-right corner of the built game. In the Editor it shows "Available in the built game only.".
 

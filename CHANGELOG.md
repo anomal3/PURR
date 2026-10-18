@@ -10,6 +10,45 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.49] - PURR 0.49 - 2026-10-19
+U44: water, underwater, drops on the lens; ray tracing in the Graphics settings.
+* PURR Water Surface (GameObject > Rendering > PURR Water Surface > Ocean / River / Pool, HDRP's presets): HDRP's water
+  on URP. Geometry Infinite (HDRP's centre grid and rings that double in size, snapped to the camera, culled per patch),
+  Quad (a rectangle; the grid's vertices collapse onto its border) or Custom Mesh. Quality per surface or project-wide
+  (render feature Water Quality; Auto = Mobile on Android / iOS / GLES, High elsewhere):
+  * High: HDRP's simulation - Phillips spectrum per band (two swell bands and ripples for oceans, agitation and ripples
+    for rivers, ripples for pools), dispersion, HDRP's inverse FFT, surface gradients and the Jacobian
+    (PurrWaterSimulation.compute, PurrWaterFFT.compute), HDRP's amplitude table and band fades; HDRP's caustics (the
+    refracted grid's area ratio on a virtual plane); per pixel HDRP's water BSDF (Fresnel 0.02, GGX, wrapped diffuse of the
+    scattering colour with the tip / body phase term, height / displacement / ambient scattering), surface and deep foam
+    (HDRP's foam erosion texture), refraction of the scene colour with HDRP's absorption (refraction colour, absorption
+    distance) and caustics, reflections of probes / PURR Sky / PURR planar probes and screen-space planar reflections of
+    the water plane (PurrWaterSSPR.compute: mirrored hash, ~0.3 ms), the sun's shadow (VGeo's clipmap, cascades, the
+    clouds'), point / spot lights (Forward+ too), PURR Fog. Back faces: the surface from below (Snell's window, total
+    internal reflection). 1080p RTX 3060: +1.4 ms (surface 0.63, reflections 0.28, simulation + caustics 0.12).
+  * Mobile: one forward pass, no compute shaders, no colour copy - four Gerstner waves from the wind (their normal and
+    Jacobian: foam on the crests), two scrolling layers of a generated tileable ripple map, Fresnel reflection of the sky,
+    GGX sun highlight, the scattering colour lit by the sun and the ambient probe, depth-based transparency and shore foam
+    where the camera has a depth texture. +0.27 ms at 1080p.
+  * Scripts: GetHeight(position) (Mobile: exact; High: GPU queries read back a frame or two late), IsUnderwater(position);
+    PurrSampleFloater (floats an object on the waves).
+  * Not yet: XR (stereo) cameras, water decals / deformers / current maps, tessellation.
+* PURR Underwater (render feature + PURR/Underwater volume): the view from inside a surface's water body, per pixel -
+  HDRP's absorption and in-scattering along the view up to the scene or the surface above (height field steps),
+  caustics on the geometry under water, light shafts, a wobble, a vignette, exposure compensation; the water line cuts
+  through the picture when the camera is half submerged. Skipped while the near plane is above the water. Scripts with
+  their own sea: PurrUnderwater.scriptWaterLevel / scriptStrength.
+* PURR Water Drops (render feature + PURR/Water Drops volume): drops on the lens that refract the picture and run down -
+  by themselves when a camera comes out of the water (dry time), or kept by the volume / PurrWaterDrops.scriptIntensity /
+  Splash(camera).
+* Render features PURR Ray Tracing (the inline ray tracing scene behind PURR GI, Reflections, RT shadows, RTAO; off: no
+  acceleration structure), PURR Water, Water Quality, PURR Underwater, PURR Water Drops. Project Settings > Graphics >
+  URP > PURR shows under PURR Ray Tracing whether the editor can trace rays (graphics API, GPU) and a button that puts
+  Direct3D 12 first for Windows and restarts the editor (on Direct3D 11 the ray-traced effects were missing silently).
+* FrameGen: all texts in English; its guide describes the PURR integration.
+* Samples: PURR Water (an ocean around a beach, rocks, a pier and a floating buoy; a pool on a terrace). Feature Guide:
+  Water Surfaces, Underwater, Water Drops, Ray Tracing.
+
 ### [17.4.48] - PURR 0.48 - 2026-10-18
 U43: samples and the Feature Guide.
 * Package Manager samples (Samples~, PURR > Samples > Import): Subsurface Scattering (skin heads, hand, marble, a

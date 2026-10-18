@@ -216,7 +216,7 @@ namespace UnityEngine.Rendering.Universal
                 data.sceneColorTexel = new Vector4(1f / width, 1f / height, width, height);
                 data.planar = planar;
                 builder.UseTexture(planar, AccessFlags.Read);
-                data.planarParams = new Vector4(hasPlanar ? 1f : 0f, 0.06f, 0f, 0f);
+                data.planarParams = new Vector4(hasPlanar ? 1f : 0f, 0.06f, hasPlanar ? m_ReflectionPlane : 0f, 0f);
                 if (hasDepth)
                     builder.UseTexture(resourceData.cameraDepthTexture, AccessFlags.Read);
                 data.hasDepth = hasDepth ? 1f : 0f;

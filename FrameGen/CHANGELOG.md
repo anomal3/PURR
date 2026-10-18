@@ -1,5 +1,22 @@
 # Changelog
 
+## [PURR 17.4.38] — 2026-10-18
+Merged into PURR (the URP 17 fork, `com.unity.render-pipelines.universal`) as the folder `FrameGen/`; the HDRP side is
+replaced by URP's. The native plugin and the public API are unchanged.
+- `FrameGenInputsPass`: a URP render pass enqueued into the main camera's renderer from `beginCameraRendering`
+  (BeforeRenderingPostProcessing); a compute shader copies URP's depth and motion vectors for FSR. TAA jitter comes from
+  the camera's matrices and is passed as (+x, -y).
+- HUD-less frame: `rendersUIOverlay` is turned off in `beginContextRendering`, as with HDRP.
+- Motion blur override and `-fg-diag-off` use URP's / PURR's volume components (`-fg-diag-off` options: blur, fog, ssr,
+  ao, taa).
+- Opt-in: Project Settings > Graphics > URP > PURR > Frame Generation (FSR 3.1), off by default. Off: the plugin DLLs are
+  left out of builds (`PurrFrameGenBuildGate`) and nothing starts.
+- The assemblies compile only with `com.unity.ugui` (`FRAMEGEN_UGUI`).
+- Project validation checks URP (PURR), the PURR toggle and Allow HDR Display Output instead of HDRP and its motion
+  vectors.
+- The Settings Menu sample is not registered in the Package Manager; copy `Samples~/SettingsMenu` into the project.
+- Documentation `Documentation~/FrameGen.md` updated for PURR.
+
 ## [0.8.0] — 2026-09-24
 Package for handing over to developers.
 - The debug overlay and test menu no longer appear on their own: use `FrameGenDebugUI.OverlayVisible` /

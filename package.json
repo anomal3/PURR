@@ -1,9 +1,9 @@
 {
   "name": "com.unity.render-pipelines.universal",
   "description": "PURR - Proper Universal-Resolution Render: a fork of the Universal Render Pipeline 17.4.0, the successor of PHRR (Proper High-Resolution Render, the HDRP fork) now that HDRP gets no new features - PHRR's features are ported from it. PURR keeps the URP package id, so URP content (assets, renderer features, Shader Graph's URP target, VFX Graph) keeps working, and adds PURR/Lit - HDRP Lit's material (Base Map, Mask Map, Normal Map, Detail Map, emission; the same property names, so HDRP materials switch over as they are) on URP's forward, Forward+ and deferred passes, physical light units with camera exposure, VGeo virtual geometry and PURR GI (ray-traced probes). The HDRP fork's other features (sun clipmap shadows, depth of field, ...) move over step by step. URP code: Unity Technologies, Unity Companion License.",
-  "version": "17.4.48",
+  "version": "17.4.49",
   "unity": "6000.4",
-  "displayName": "PURR 0.48 - Proper Universal-Resolution Render",
+  "displayName": "PURR 0.49 - Proper Universal-Resolution Render",
   "author": {
     "name": "Roman Koscheev"
   },
@@ -21,6 +21,11 @@
     "pipeline"
   ],
   "samples": [
+    {
+      "displayName": "PURR Water",
+      "description": "HDRP's water on URP: an ocean around a beach, rocks and a pier with a floating buoy, and a pool on a terrace - FFT waves, foam, caustics, refraction, planar reflections (quality High) or Gerstner waves in one pass (Mobile), the underwater view and drops on the lens (PURR Water Surface, PURR/Underwater, PURR/Water Drops). Window > PURR > Feature Guide describes every PURR feature.",
+      "path": "Samples~/Water"
+    },
     {
       "displayName": "PURR Subsurface Scattering",
       "description": "Skin, marble and a leaf: screen-space subsurface scattering with diffusion profiles, transmission through ears, fingers and a leaf against a low sun (PURR/Lit Material Types Subsurface Scattering and Translucent, the PURR/Subsurface Scattering volume). Window > PURR > Feature Guide describes every PURR feature.",
@@ -55,6 +60,11 @@
       "displayName": "PURR Ray Tracing",
       "description": "An open sunlit room: PURR Global Illumination (colour bleeding), PURR Reflections, Ray-Traced Shadows and Ray-Traced Ambient Occlusion. Needs DX12 and a GPU with ray tracing. Window > PURR > Feature Guide describes every PURR feature.",
       "path": "Samples~/RayTracing"
+    },
+    {
+      "displayName": "FrameGen Settings Menu",
+      "description": "A uGUI settings panel for frame generation (presets, pacing, Reflex / Anti-Lag 2, the overlay) to drop into a game. Needs Project Settings > Graphics > URP > PURR > Frame Generation (FSR 3.1) and com.unity.ugui.",
+      "path": "FrameGen/Samples~/SettingsMenu"
     }
   ],
   "_fingerprint": "18d0e59f18f19c3e22834c10b46832aa94472c52"

@@ -711,6 +711,7 @@ namespace UnityEngine.Rendering.Universal
             GeometryUtility.CalculateFrustumPlanes(camera, s_Planes);
             Vector3 cameraPosition = camera.transform.position;
             float bestUnderwater = float.MaxValue;
+            float bestReflectionScore = -1f;
             foreach (var s in PurrWaterSurface.surfaces)
             {
                 if (s == null || !s.isActiveAndEnabled)
@@ -755,10 +756,30 @@ namespace UnityEngine.Rendering.Universal
                 }
                 else
                     AddPatches(s, camera, quality, material, maxWaveHeight, maxFadeDistance, draws);
-                // the planar reflections' plane: the highest visible High surface below the camera
-                if (quality == PurrWaterQuality.High && draws.Count > before && cameraPosition.y > level + 0.1f &&
-                    (float.IsNaN(reflectionPlane) || level > reflectionPlane))
-                    reflectionPlane = level;
+                // the planar reflections' plane: the visible High surface below the camera that covers the most of the
+                // view (an infinite one; else the largest area over the squared distance)
+                if (quality == PurrWaterQuality.High && draws.Count > before && cameraPosition.y > level + 0.1f)
+                {
+                    float score = float.MaxValue;
+                    if (s.geometry == PurrWaterGeometry.Quad)
+                    {
+                        Vector2 local = s.WorldToLocal(cameraPosition);
+                        Vector2 half = s.size * 0.5f;
+                        Vector2 nearest = new Vector2(Mathf.Clamp(local.x, -half.x, half.x), Mathf.Clamp(local.y, -half.y, half.y));
+                        float d2 = (nearest - local).sqrMagnitude + (cameraPosition.y - level) * (cameraPosition.y - level);
+                        score = s.size.x * s.size.y / Mathf.Max(d2, 1f);
+                    }
+                    else if (s.geometry == PurrWaterGeometry.CustomMesh && s.customMesh != null)
+                    {
+                        var b = WorldBounds(s.transform.localToWorldMatrix, s.customMesh.bounds);
+                        score = b.size.x * b.size.z / Mathf.Max(b.SqrDistance(cameraPosition), 1f);
+                    }
+                    if (score > bestReflectionScore)
+                    {
+                        bestReflectionScore = score;
+                        reflectionPlane = level;
+                    }
+                }
             }
         }
 
@@ -843,8 +864,15 @@ namespace UnityEngine.Rendering.Universal
         {
             Vector2 c = center * gridSize + patchOffset;
             Vector2 e = extent * gridSize + new Vector2(maxWaveDisplacement, maxWaveDisplacement);
-            if (finite && (Mathf.Abs(c.x) > half.x + e.x || Mathf.Abs(c.y) > half.y + e.y))
-                return;
+            if (finite)
+            {
+                // the part of the patch over the quad (its vertices outside collapse onto the border)
+                Vector2 min = Vector2.Max(c - e, -half - Vector2.one), max = Vector2.Min(c + e, half + Vector2.one);
+                if (min.x > max.x || min.y > max.y)
+                    return;
+                c = (min + max) * 0.5f;
+                e = (max - min) * 0.5f;
+            }
             // world bounds of the patch (water space -> world: rotation about y)
             Vector3 cw = waterToWorld.MultiplyPoint3x4(new Vector3(c.x, 0f, c.y));
             Vector3 ax = waterToWorld.MultiplyVector(new Vector3(e.x, 0f, 0f));
