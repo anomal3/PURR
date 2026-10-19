@@ -187,6 +187,11 @@ Shader "Hidden/PURR/WaterMobile"
                         float3 above = SkyReflection(refracted, 0.0);
                         color = above * (1.0 - F) + deep * F;
                     }
+                    // the sun through the waves and the ripples' light pattern seen from below
+                    float3 sunDown = refract(-sun.direction, N, PURR_WATER_INV_IOR);
+                    float glint = pow(saturate(dot(sunDown, V)), 300.0) * 40.0 + pow(saturate(dot(sunDown, V)), 24.0) * 0.6;
+                    float ripple = saturate(0.5 + (slope.x + slope.y) * 1.5);
+                    color = color * lerp(0.75, 1.35, ripple) + sun.color * glint;
                     result = float4(color + foam * foamTexture * deep * 4.0, 1.0);
                 }
 

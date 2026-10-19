@@ -403,9 +403,25 @@ Shader "Hidden/PURR/Water"
                     float cosI = saturate(dot(Nb, V));
                     float3 refracted = refract(-V, Nb, PURR_WATER_IOR);
                     float3 deep = UnderwaterColor();
+
+                    // the water below mirrored by the surface (total internal reflection outside Snell's window): the
+                    // reflected ray down to the water body's depth, looked up in the scene colour, absorbed on its way
+                    float3 Rb = reflect(-V, Nb);
+                    float floorDepth = _PurrWaterExtent.z < 1e5 ? max(_PurrWaterExtent.z, 0.5) : 8.0;
+                    float t = (positionWS.y - (_PurrWaterOrigin.y - floorDepth)) / max(-Rb.y, 0.08);
+                    float3 mirrored = positionWS + Rb * t;
+                    float2 muv = ComputeNormalizedDeviceCoordinates(mirrored, UNITY_MATRIX_VP);
+                    float3 below = deep;
+                    if (all(muv > 0.0) && all(muv < 1.0))
+                    {
+                        float2 edge = saturate(min(muv, 1.0 - muv) * 8.0);
+                        float3 transmittance = exp(-t * _PurrWaterExtinction.rgb * 0.15);
+                        below = lerp(deep, lerp(deep, SceneColor(muv), transmittance), edge.x * edge.y);
+                    }
+
                     if (dot(refracted, refracted) < 1e-6)
                     {
-                        color = deep;
+                        color = below;
                     }
                     else
                     {
@@ -418,8 +434,16 @@ Shader "Hidden/PURR/Water"
                             above = SceneColor(uv);
                         else
                             above = Environment(refracted, positionWS, 0.0, screenUV) * PurrExposure();
-                        color = above * (1.0 - F) + deep * F;
+                        color = above * (1.0 - F) + below * F;
                     }
+
+                    // the sun seen through the waves: its refracted image dances on the ripples
+                    Light sun = GetMainLight();
+                    float3 sunDown = refract(-sun.direction, N, PURR_WATER_INV_IOR);
+                    float glint = pow(saturate(dot(sunDown, V)), 300.0) * 40.0 + pow(saturate(dot(sunDown, V)), 24.0) * 0.6;
+                    // light focused by the curved surface: the ripples' crests brighter from below
+                    float focus = saturate(1.0 + (dot(N, sunDown * -1.0) - dot(NLow, sunDown * -1.0)) * 6.0);
+                    color = color * lerp(0.75, 1.35, focus) + sun.color * glint * (1.0 - saturate(foam));
                     color += foamColor * deep * 4.0;
                 }
 

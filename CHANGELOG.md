@@ -25,7 +25,8 @@ U44: water, underwater, drops on the lens; ray tracing in the Graphics settings.
     distance) and caustics, reflections of probes / PURR Sky / PURR planar probes and screen-space planar reflections of
     the water plane (PurrWaterSSPR.compute: mirrored hash, ~0.3 ms), the sun's shadow (VGeo's clipmap, cascades, the
     clouds'), point / spot lights (Forward+ too), PURR Fog. Back faces: the surface from below (Snell's window, total
-    internal reflection). 1080p RTX 3060: +1.4 ms (surface 0.63, reflections 0.28, simulation + caustics 0.12).
+    internal reflection, which mirrors the water body below - the floor and what stands on it, wavy - and the sun's
+    image dancing on the ripples). 1080p RTX 3060: +1.4 ms (surface 0.63, reflections 0.28, simulation + caustics 0.12).
   * Mobile: one forward pass, no compute shaders, no colour copy - four Gerstner waves from the wind (their normal and
     Jacobian: foam on the crests), two scrolling layers of a generated tileable ripple map, Fresnel reflection of the sky,
     GGX sun highlight, the scattering colour lit by the sun and the ambient probe, depth-based transparency and shore foam
