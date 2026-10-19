@@ -10,6 +10,7 @@ namespace UnityEngine.Rendering.Universal
     /// optional 3D density mask (tiled, scrolling) shapes the density inside the box.
     /// </summary>
     [ExecuteAlways]
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrLocalFog.png")]
     [AddComponentMenu("Rendering/PURR Local Volumetric Fog")]
     public sealed class PurrLocalVolumetricFog : MonoBehaviour
     {

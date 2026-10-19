@@ -63,6 +63,7 @@ namespace UnityEngine.Rendering.Universal
     /// </summary>
     [ExecuteAlways]
     [DisallowMultipleComponent]
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrWater.png")]
     [AddComponentMenu("Rendering/PURR Water Surface")]
     public sealed class PurrWaterSurface : MonoBehaviour
     {

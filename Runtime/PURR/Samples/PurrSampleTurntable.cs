@@ -4,6 +4,7 @@ namespace UnityEngine.Rendering.Universal
     /// PURR samples: turns the object (a camera rig) slowly around a point in Play Mode - the samples' cameras orbit their
     /// subject without input code (works with either input system). Hold the space bar to pause (old Input Manager only).
     /// </summary>
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrCat.png")]
     [AddComponentMenu("Rendering/PURR Sample Turntable")]
     public sealed class PurrSampleTurntable : MonoBehaviour
     {

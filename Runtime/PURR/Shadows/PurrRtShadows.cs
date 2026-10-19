@@ -30,6 +30,7 @@ namespace UnityEngine.Rendering.Universal
     /// shadow acne or peter-panning. Opaque objects (forward, Forward+, deferred); transparent ones keep the shadow maps. Needs
     /// DX12 and a GPU with ray tracing.
     /// </summary>
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrRayTracing.png")]
     [Serializable, VolumeComponentMenu("PURR/Ray-Traced Shadows")]
     [SupportedOnRenderPipeline(typeof(UniversalRenderPipelineAsset))]
     public sealed class PurrRtShadows : VolumeComponent

@@ -11,6 +11,7 @@ namespace UnityEngine.Rendering.Universal
     /// dry up over <see cref="dryTime"/>; a volume's <see cref="intensity"/> or <see cref="scriptIntensity"/> keeps them
     /// (rain, spray, a waterfall).
     /// </summary>
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrWaterDrops.png")]
     [Serializable, VolumeComponentMenu("PURR/Water Drops")]
     [SupportedOnRenderPipeline(typeof(UniversalRenderPipelineAsset))]
     public sealed class PurrWaterDrops : VolumeComponent

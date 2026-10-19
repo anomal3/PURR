@@ -17,6 +17,7 @@ namespace UnityEngine.Rendering.Universal
     /// profile of their <see cref="PurrDiffusionProfile"/> (skin, wax, marble, leaves), which this volume lists (HDRP's
     /// Diffusion Profile List). Forward, Forward+ and deferred; Game and Scene view cameras without MSAA.
     /// </summary>
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrSubsurface.png")]
     [Serializable, VolumeComponentMenu("PURR/Subsurface Scattering")]
     [SupportedOnRenderPipeline(typeof(UniversalRenderPipelineAsset))]
     public sealed class PurrSubsurfaceScattering : VolumeComponent

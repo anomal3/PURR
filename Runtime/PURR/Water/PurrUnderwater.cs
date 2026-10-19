@@ -9,6 +9,7 @@ namespace UnityEngine.Rendering.Universal
     /// a darker edge. Works without a volume (the defaults). Scripts without a water surface (a game's own sea):
     /// <see cref="scriptWaterLevel"/> and <see cref="scriptStrength"/>.
     /// </summary>
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrUnderwater.png")]
     [Serializable, VolumeComponentMenu("PURR/Underwater")]
     [SupportedOnRenderPipeline(typeof(UniversalRenderPipelineAsset))]
     public sealed class PurrUnderwater : VolumeComponent

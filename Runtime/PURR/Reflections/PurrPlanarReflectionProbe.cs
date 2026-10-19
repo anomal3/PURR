@@ -11,6 +11,7 @@ namespace UnityEngine.Rendering.Universal
     /// where it runs. See <see cref="PurrPlanarReflections"/>.
     /// </summary>
     [ExecuteAlways, DisallowMultipleComponent]
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrPlanar.png")]
     [AddComponentMenu("Rendering/PURR Planar Reflection Probe")]
     public sealed class PurrPlanarReflectionProbe : MonoBehaviour
     {

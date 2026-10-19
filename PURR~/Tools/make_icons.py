@@ -94,8 +94,55 @@ icon("PurrShadows", [ball, ellipse], 71)
 # PURR Sky (sky, exposure): a sun
 icon("PurrSky", [star(256, 256, 150, 236, 12)], 89, holes=[], density=30)
 
-sheet = Image.new("RGBA", (128 * 7, 128), (60, 60, 60, 255))
-for k, n in enumerate(["PurrCat", "PurrSkinnedMesh", "PurrGI", "PurrReflections", "PurrFog", "PurrShadows", "PurrSky"]):
+WATER = [(20, 90, 200), (40, 150, 235), (60, 200, 230), (150, 225, 245), (30, 120, 170), (90, 170, 255), (235, 250, 255)]
+
+
+def ellipse(cx, cy, rx, ry, n=48, a0=0.0):
+    return [(cx + rx * math.cos(a0 + 2 * math.pi * i / n), cy + ry * math.sin(a0 + 2 * math.pi * i / n)) for i in range(n)]
+
+
+# PURR Water Surface: a breaking wave over a swell
+crest = [(56, 300)] + [(x, 300 - 150 * math.sin(math.pi * (x - 56) / 300) ** 2) for x in range(56, 357, 12)] + \
+        [(380, 140), (430, 110), (456, 150), (420, 175), (392, 230), (456, 300)]
+wave = crest + [(456, 330)] + [(x, 330 + 22 * math.sin(x / 40)) for x in range(456, 55, -16)]
+swell = [(x, 380 + 18 * math.sin(x / 55 + 1.0)) for x in range(56, 457, 16)] + [(456, 452), (56, 452)]
+icon("PurrWater", [wave, swell], 101, palette=WATER, density=34)
+
+# PURR Underwater: a fish and bubbles
+fish = ellipse(236, 300, 150, 92, 48) + [(380, 300)]
+tail = [(370, 300), (460, 220), (440, 300), (460, 380)]
+bubbles = [circle(150, 110, 40, 28), circle(250, 80, 28, 24), circle(330, 130, 20, 20)]
+icon("PurrUnderwater", [fish, tail] + bubbles, 103, palette=WATER, density=30)
+
+# PURR Water Drops: a drop
+drop = [(256, 40)] + [(256 + 150 * math.cos(a), 300 + 150 * math.sin(a)) for a in [math.radians(d) for d in range(-35, 216, 8)]]
+icon("PurrWaterDrops", [drop], 107, palette=WATER, density=24)
+
+# PURR Volumetric Clouds: a cloud
+cloud = [circle(170, 290, 100, 40), circle(280, 220, 130, 48), circle(370, 300, 90, 40), [(80, 300), (440, 300), (440, 380), (80, 380)]]
+icon("PurrClouds", cloud, 109, palette=[(150, 170, 200), (200, 210, 230), (240, 245, 255), (110, 130, 170), (255, 210, 150), (180, 190, 215)], density=30)
+
+# PURR Local Volumetric Fog: a box of mist
+cube = [(256, 60), (440, 150), (440, 360), (256, 452), (72, 360), (72, 150)]
+icon("PurrLocalFog", [cube], 113, density=26)
+
+# PURR Planar Reflection Probe: a mirror plane under a ball
+plane = [(56, 380), (256, 300), (456, 380), (256, 460)]
+icon("PurrPlanar", [plane, circle(256, 180, 110, 48)], 127, density=28)
+
+# PURR ray tracing (RT shadows, RTAO): a ray bouncing
+ray = [(70, 120), (150, 70), (300, 260), (360, 170), (450, 230), (330, 450), (270, 300), (190, 380)]
+icon("PurrRayTracing", [ray], 131, density=24)
+
+# PURR Subsurface Scattering / diffusion profiles: a leaf with light through it
+leaf = [(256 + 190 * math.sin(t) * (1 - abs(math.cos(t)) * 0.0), 256 - 200 * math.cos(t)) for t in [i * math.pi / 24 for i in range(25)]]
+leaf = [(256 + 170 * math.sin(math.pi * i / 24), 56 + 400 * i / 24) for i in range(25)] + [(256 - 170 * math.sin(math.pi * i / 24), 456 - 400 * i / 24) for i in range(25)]
+icon("PurrSubsurface", [leaf], 137, palette=[(218, 83, 100), (255, 140, 110), (255, 177, 46), (240, 100, 80), (255, 200, 160), (95, 221, 95)], density=28)
+
+names = ["PurrCat", "PurrSkinnedMesh", "PurrGI", "PurrReflections", "PurrFog", "PurrShadows", "PurrSky",
+         "PurrWater", "PurrUnderwater", "PurrWaterDrops", "PurrClouds", "PurrLocalFog", "PurrPlanar", "PurrRayTracing", "PurrSubsurface"]
+sheet = Image.new("RGBA", (128 * len(names), 128), (60, 60, 60, 255))
+for k, n in enumerate(names):
     im = Image.open(os.path.join(OUT, n + ".png"))
     sheet.paste(im, (128 * k, 0), im)
 sheet.save(os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons_sheet.png"))

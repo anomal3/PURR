@@ -10,6 +10,14 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
 A newer URP base restarts it (17.5.N).
 
+### [17.4.50] - PURR 0.50 - 2026-10-19
+U45: icons.
+* Component, volume component and asset icons (inspector, Add Component, the Scene view's gizmo icons) for PURR Water
+  Surface, PURR/Underwater, PURR/Water Drops, PURR/Volumetric Clouds, PURR Local Volumetric Fog, PURR Planar Reflection
+  Probe, PURR/Ray-Traced Shadows and Ambient Occlusion, PURR/Subsurface Scattering and PURR Diffusion Profile, the
+  sample components (PURR~/Tools/make_icons.py, add_icons.ps1, list_icons.ps1).
+* The package is also delivered as a .unitypackage (it imports as an embedded package in Packages/).
+
 ### [17.4.49] - PURR 0.49 - 2026-10-19
 U44: water, underwater, drops on the lens; ray tracing in the Graphics settings.
 * PURR Water Surface (GameObject > Rendering > PURR Water Surface > Ocean / River / Pool, HDRP's presets): HDRP's water

@@ -5,6 +5,7 @@ namespace UnityEngine.Rendering.Universal
     /// (<see cref="PurrWaterSurface.GetHeight"/> at its centre and two points beside it). A starting point for buoys and
     /// boats.
     /// </summary>
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrWater.png")]
     [AddComponentMenu("Rendering/PURR Sample Floater")]
     public sealed class PurrSampleFloater : MonoBehaviour
     {

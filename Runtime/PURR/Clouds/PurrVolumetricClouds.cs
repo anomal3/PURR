@@ -67,6 +67,7 @@ namespace UnityEngine.Rendering.Universal
     /// behind the opaque objects after the sky, before PURR Fog and the transparent objects (Project Settings > Graphics >
     /// URP > PURR: PURR Volumetric Clouds). Defaults: HDRP's (the Cloudy preset).
     /// </summary>
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrClouds.png")]
     [Serializable, VolumeComponentMenu("PURR/Volumetric Clouds")]
     [SupportedOnRenderPipeline(typeof(UniversalRenderPipelineAsset))]
     public sealed class PurrVolumetricClouds : VolumeComponent

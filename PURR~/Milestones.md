@@ -785,3 +785,4 @@ from tarball, replacing URP) - the samples travel inside it; PURR_Samples.unityp
 * 2026-10-18: U42 - PURR/Lit forward variants compile 3-5x faster (one PURR GI lookup site; GPU unchanged); Marschner hair (17.4.47).
 * 2026-10-18: U43 - Package Manager samples for 7 features, Window > PURR > Feature Guide, tarball export (17.4.48).
 * 2026-10-19: U44 - PURR Water (HDRP's FFT water High, Gerstner Mobile, SSPR reflections, caustics, foam; +1.4 / +0.27 ms 1080p), PURR Underwater, PURR Water Drops, PURR Ray Tracing switch and status in the Graphics settings, FrameGen in English (17.4.49).
+* 2026-10-19: U45 - icons for the water, underwater, drops, clouds, local fog, planar probe, RT, SSS components; the package as .unitypackage too (17.4.50).

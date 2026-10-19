@@ -8,6 +8,7 @@ namespace UnityEngine.Rendering.Universal
     /// world's scale. PURR/Lit materials of Material Type Subsurface Scattering reference it by <see cref="hash"/>; a
     /// PURR/Subsurface Scattering volume lists the profiles in use (up to 15).
     /// </summary>
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrSubsurface.png")]
     [CreateAssetMenu(fileName = "DiffusionProfile", menuName = "Rendering/PURR Diffusion Profile", order = 450)]
     public sealed class PurrDiffusionProfile : ScriptableObject
     {

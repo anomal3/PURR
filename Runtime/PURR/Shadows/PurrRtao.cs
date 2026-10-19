@@ -11,6 +11,7 @@ namespace UnityEngine.Rendering.Universal
     /// filtered, in the slot of URP's SSAO (_ScreenSpaceOcclusionTexture) - instead of PURR HBAO and URP's SSAO where it runs:
     /// the occlusion of what the screen does not show (behind and off screen) too. Needs DX12 and a GPU with ray tracing.
     /// </summary>
+    [Icon("Packages/com.unity.render-pipelines.universal/Editor/PURR/Icons/PurrRayTracing.png")]
     [Serializable, VolumeComponentMenu("PURR/Ray-Traced Ambient Occlusion")]
     [SupportedOnRenderPipeline(typeof(UniversalRenderPipelineAsset))]
     public sealed class PurrRtao : VolumeComponent
