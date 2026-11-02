@@ -25,6 +25,15 @@ namespace UnityEditor.Rendering.Universal
         SerializedDataParameter m_NearMaxBlur;
         SerializedDataParameter m_FarSampleCount;
         SerializedDataParameter m_NearSampleCount;
+        SerializedDataParameter m_FocusMode;
+        SerializedDataParameter m_FocusDistanceMode;
+        SerializedDataParameter m_NearFocusStart;
+        SerializedDataParameter m_NearFocusEnd;
+        SerializedDataParameter m_FarFocusStart;
+        SerializedDataParameter m_FarFocusEnd;
+        SerializedDataParameter m_LimitManualRangeNearBlur;
+        SerializedDataParameter m_HighQualityFiltering;
+        SerializedDataParameter m_Quality;
 
         public override void OnEnable()
         {
@@ -48,6 +57,15 @@ namespace UnityEditor.Rendering.Universal
             m_NearMaxBlur = Unpack(o.Find(x => x.nearMaxBlur));
             m_FarSampleCount = Unpack(o.Find(x => x.farSampleCount));
             m_NearSampleCount = Unpack(o.Find(x => x.nearSampleCount));
+            m_FocusMode = Unpack(o.Find(x => x.focusMode));
+            m_FocusDistanceMode = Unpack(o.Find(x => x.focusDistanceMode));
+            m_NearFocusStart = Unpack(o.Find(x => x.nearFocusStart));
+            m_NearFocusEnd = Unpack(o.Find(x => x.nearFocusEnd));
+            m_FarFocusStart = Unpack(o.Find(x => x.farFocusStart));
+            m_FarFocusEnd = Unpack(o.Find(x => x.farFocusEnd));
+            m_LimitManualRangeNearBlur = Unpack(o.Find(x => x.limitManualRangeNearBlur));
+            m_HighQualityFiltering = Unpack(o.Find(x => x.highQualityFiltering));
+            m_Quality = Unpack(o.Find(x => x.quality));
         }
 
         public override void OnInspectorGUI()
@@ -72,17 +90,43 @@ namespace UnityEditor.Rendering.Universal
             }
             else if (m_Mode.value.intValue == (int)DepthOfFieldMode.PurrCinematic) // PURR
             {
+                // HDRP's layout: focus mode, its focus settings, then the blur (quality preset or custom)
+                PropertyField(m_FocusMode);
+                bool manual = m_FocusMode.value.intValue == (int)DepthOfFieldFocusMode.Manual;
                 PropertyField(m_PhysicalCamera);
-                PropertyField(m_FocusDistance);
-                PropertyField(m_FocalLength);
-                PropertyField(m_Aperture);
+                if (manual)
+                {
+                    PropertyField(m_NearFocusStart, EditorGUIUtility.TrTextContent("Near Focus Start"));
+                    PropertyField(m_NearFocusEnd, EditorGUIUtility.TrTextContent("Near Focus End"));
+                    PropertyField(m_FarFocusStart, EditorGUIUtility.TrTextContent("Far Focus Start"));
+                    PropertyField(m_FarFocusEnd, EditorGUIUtility.TrTextContent("Far Focus End"));
+                    PropertyField(m_LimitManualRangeNearBlur);
+                }
+                else
+                {
+                    if (m_PhysicalCamera.value.boolValue)
+                        PropertyField(m_FocusDistanceMode);
+                    PropertyField(m_FocusDistance);
+                    PropertyField(m_FocalLength);
+                    PropertyField(m_Aperture);
+                }
+                // the aperture's shape shapes the bokeh in both modes
                 PropertyField(m_BladeCount);
                 PropertyField(m_BladeCurvature);
                 PropertyField(m_BladeRotation);
-                PropertyField(m_FarMaxBlur, EditorGUIUtility.TrTextContent("Far Max Blur"));
-                PropertyField(m_NearMaxBlur, EditorGUIUtility.TrTextContent("Near Max Blur"));
-                PropertyField(m_FarSampleCount, EditorGUIUtility.TrTextContent("Far Samples"));
-                PropertyField(m_NearSampleCount, EditorGUIUtility.TrTextContent("Near Samples"));
+
+                PropertyField(m_Quality);
+                if (m_Quality.value.intValue == (int)DepthOfFieldQuality.Custom)
+                {
+                    using (new IndentLevelScope())
+                    {
+                        PropertyField(m_FarMaxBlur, EditorGUIUtility.TrTextContent("Far Max Blur"));
+                        PropertyField(m_NearMaxBlur, EditorGUIUtility.TrTextContent("Near Max Blur"));
+                        PropertyField(m_FarSampleCount, EditorGUIUtility.TrTextContent("Far Samples"));
+                        PropertyField(m_NearSampleCount, EditorGUIUtility.TrTextContent("Near Samples"));
+                        PropertyField(m_HighQualityFiltering);
+                    }
+                }
             }
         }
     }

@@ -30,6 +30,58 @@ namespace UnityEngine.Rendering.Universal
     }
 
     /// <summary>
+    /// PURR: how PURR Cinematic depth of field sets the focus (HDRP's DepthOfField.focusMode without Off - the override's
+    /// <see cref="DepthOfField.mode"/> switches the effect off).
+    /// </summary>
+    public enum DepthOfFieldFocusMode
+    {
+        /// <summary>
+        /// A thin lens: focus distance, aperture and focal length (the camera's physical properties or the volume's).
+        /// </summary>
+        [InspectorName("Physical Camera")]
+        UsePhysicalCamera,
+
+        /// <summary>
+        /// Four distances from the camera: the near blur fades out from Near Focus Start to Near Focus End, the far blur
+        /// grows from Far Focus Start to its maximum at Far Focus End.
+        /// </summary>
+        [InspectorName("Manual Ranges")]
+        Manual,
+    }
+
+    /// <summary>
+    /// PURR: where PURR Cinematic depth of field reads the focus distance of its physical lens (HDRP's FocusDistanceMode).
+    /// </summary>
+    public enum FocusDistanceMode
+    {
+        /// <summary>
+        /// The Depth Of Field override's Focus Distance.
+        /// </summary>
+        Volume,
+
+        /// <summary>
+        /// The physical camera's focus distance (when the override uses the camera's physical properties).
+        /// </summary>
+        Camera,
+    }
+
+    /// <summary>
+    /// PURR: quality preset of PURR Cinematic depth of field (HDRP's quality levels of the depth of field; Custom: the
+    /// override's own sample counts, maximum blur radii and filtering).
+    /// </summary>
+    public enum DepthOfFieldQuality
+    {
+        /// <summary>Few samples, small radii, no high quality filtering.</summary>
+        Low,
+        /// <summary>HDRP's default level.</summary>
+        Medium,
+        /// <summary>More samples, larger radii.</summary>
+        High,
+        /// <summary>The override's Near / Far Sample Count, Near / Far Max Blur and High Quality Filtering.</summary>
+        Custom,
+    }
+
+    /// <summary>
     /// A volume component that holds settings for the Depth Of Field effect.
     /// </summary>
     /// <remarks>
@@ -253,6 +305,105 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("PURR Cinematic: samples of the foreground blur per pixel (half resolution).")]
         public ClampedIntParameter nearSampleCount = new ClampedIntParameter(36, 16, 48);
 
+        // PURR: HDRP's focus modes for PURR Cinematic (focusMode, focusDistanceMode, the manual ranges, quality)
+
+        /// <summary>
+        /// PURR Cinematic: how the focus is set - a physical lens, or four distances (HDRP's Manual Ranges).
+        /// </summary>
+        [Tooltip("PURR Cinematic: Physical Camera - a thin lens (focus distance, aperture, focal length); Manual Ranges - the near blur fades out between Near Focus Start and End, the far blur grows between Far Focus Start and End (HDRP's focus modes).")]
+        public DepthOfFieldFocusModeParameter focusMode = new DepthOfFieldFocusModeParameter(DepthOfFieldFocusMode.UsePhysicalCamera);
+
+        /// <summary>
+        /// PURR Cinematic, Physical Camera: where the focus distance comes from when the lens is the camera's (Physical
+        /// Camera on and the camera uses physical properties). Camera: the camera's focus distance; Volume: Focus Distance
+        /// of this override with the camera's aperture and focal length. Without the camera's lens always the volume's.
+        /// </summary>
+        [Tooltip("PURR Cinematic, Physical Camera: where the focus distance comes from when the lens is the camera's. Camera: the camera's focus distance; Volume: this override's Focus Distance (with the camera's aperture and focal length).")]
+        public FocusDistanceModeParameter focusDistanceMode = new FocusDistanceModeParameter(FocusDistanceMode.Camera);
+
+        /// <summary>
+        /// PURR Cinematic, Manual Ranges: the distance from the camera where the near blur is the strongest (and closer).
+        /// </summary>
+        [Tooltip("PURR Cinematic, Manual Ranges: the distance from the camera at which the near field blur begins to decrease in intensity.")]
+        public MinFloatParameter nearFocusStart = new MinFloatParameter(0f, 0f);
+
+        /// <summary>
+        /// PURR Cinematic, Manual Ranges: the distance from the camera where the near field stops blurring.
+        /// </summary>
+        [Tooltip("PURR Cinematic, Manual Ranges: the distance from the camera at which the near field does not blur anymore. 0: no near blur.")]
+        public MinFloatParameter nearFocusEnd = new MinFloatParameter(4f, 0f);
+
+        /// <summary>
+        /// PURR Cinematic, Manual Ranges: the distance from the camera where the far field starts blurring.
+        /// </summary>
+        [Tooltip("PURR Cinematic, Manual Ranges: the distance from the camera at which the far field starts blurring.")]
+        public MinFloatParameter farFocusStart = new MinFloatParameter(10f, 0f);
+
+        /// <summary>
+        /// PURR Cinematic, Manual Ranges: the distance from the camera where the far blur reaches Far Max Blur.
+        /// </summary>
+        [Tooltip("PURR Cinematic, Manual Ranges: the distance from the camera at which the far field blur reaches its maximum radius.")]
+        public MinFloatParameter farFocusEnd = new MinFloatParameter(20f, 0f);
+
+        /// <summary>
+        /// PURR Cinematic, Manual Ranges: the near blur fades towards the camera (1 - depth / nearFocusEnd^2), as HDRP's
+        /// option of the same name (a fixed sample count makes very close objects look less blurred).
+        /// </summary>
+        [Tooltip("PURR Cinematic, Manual Ranges: weakens the near blur with the depth (1 - depth / Near Focus End squared), as HDRP's Limit Manual Range Near Blur.")]
+        public BoolParameter limitManualRangeNearBlur = new BoolParameter(false);
+
+        /// <summary>
+        /// PURR Cinematic: bicubic upsampling of the half-resolution foreground and the median postfilter of the background
+        /// (HDRP: bicubic instead of bilinear filtering).
+        /// </summary>
+        [Tooltip("PURR Cinematic: bicubic upsampling of the half-resolution foreground blur and a median filter of the background blur. Off: bilinear, no median (cheaper).")]
+        public BoolParameter highQualityFiltering = new BoolParameter(true);
+
+        /// <summary>
+        /// PURR Cinematic: quality preset (HDRP's Low / Medium / High); Custom uses Near / Far Sample Count, Near / Far Max
+        /// Blur and High Quality Filtering of this override.
+        /// </summary>
+        [Tooltip("PURR Cinematic: Low / Medium / High set the sample counts, the maximum blur radii and the filtering (HDRP's quality levels); Custom uses this override's values.")]
+        public DepthOfFieldQualityParameter quality = new DepthOfFieldQualityParameter(DepthOfFieldQuality.Custom);
+
+        // HDRP's quality levels in PURR's units: radii in full-resolution pixels at 1080p (HDRP's radius x 2), samples per
+        // pixel (HDRP's count per axis squared, within PURR's ranges)
+        static readonly int[] s_QualityNearSamples = { 16, 24, 48 };
+        static readonly int[] s_QualityFarSamples = { 16, 48, 64 };
+        static readonly float[] s_QualityNearMaxBlur = { 4f, 8f, 14f };
+        static readonly float[] s_QualityFarMaxBlur = { 10f, 16f, 26f };
+        static readonly bool[] s_QualityHighQualityFiltering = { false, true, true };
+
+        int QualityIndex => quality.value == DepthOfFieldQuality.Custom ? -1 : Mathf.Clamp((int)quality.value, 0, 2);
+
+        /// <summary>PURR Cinematic: the near blur's samples per pixel after the quality preset.</summary>
+        public int resolvedNearSampleCount => QualityIndex < 0 ? nearSampleCount.value : s_QualityNearSamples[QualityIndex];
+
+        /// <summary>PURR Cinematic: the far blur's samples per pixel after the quality preset.</summary>
+        public int resolvedFarSampleCount => QualityIndex < 0 ? farSampleCount.value : s_QualityFarSamples[QualityIndex];
+
+        /// <summary>PURR Cinematic: the near blur's maximum radius (pixels at 1080p) after the quality preset.</summary>
+        public float resolvedNearMaxBlur => QualityIndex < 0 ? nearMaxBlur.value : s_QualityNearMaxBlur[QualityIndex];
+
+        /// <summary>PURR Cinematic: the far blur's maximum radius (pixels at 1080p) after the quality preset.</summary>
+        public float resolvedFarMaxBlur => QualityIndex < 0 ? farMaxBlur.value : s_QualityFarMaxBlur[QualityIndex];
+
+        /// <summary>PURR Cinematic: high quality filtering after the quality preset.</summary>
+        public bool resolvedHighQualityFiltering => QualityIndex < 0 ? highQualityFiltering.value : s_QualityHighQualityFiltering[QualityIndex];
+
+        /// <summary>
+        /// PURR Cinematic: the near field blur is active and visible (HDRP's IsNearLayerActive; the near range matters
+        /// only with Manual Ranges).
+        /// </summary>
+        /// <returns><c>true</c> if the near field blurs.</returns>
+        public bool IsNearLayerActive() => resolvedNearMaxBlur > 0f && (focusMode.value != DepthOfFieldFocusMode.Manual || nearFocusEnd.value > 0f);
+
+        /// <summary>
+        /// PURR Cinematic: the far field blur is active and visible (HDRP's IsFarLayerActive).
+        /// </summary>
+        /// <returns><c>true</c> if the far field blurs.</returns>
+        public bool IsFarLayerActive() => resolvedFarMaxBlur > 0f;
+
         /// <summary>
         /// Tells if the post process needs to be rendered or not.
         /// </summary>
@@ -261,6 +412,10 @@ namespace UnityEngine.Rendering.Universal
         {
             if (mode.value == DepthOfFieldMode.Off || SystemInfo.graphicsShaderLevel < 35)
                 return false;
+
+            // PURR: PURR Cinematic without a near or far blur does nothing (HDRP's IsActive)
+            if (mode.value == DepthOfFieldMode.PurrCinematic)
+                return IsNearLayerActive() || IsFarLayerActive();
 
             return mode.value != DepthOfFieldMode.Gaussian || SystemInfo.supportedRenderTargetCount > 1;
         }
@@ -285,5 +440,47 @@ namespace UnityEngine.Rendering.Universal
         /// <param name="value">The initial value to store in the parameter.</param>
         /// <param name="overrideState">The initial override state for the parameter.</param>
         public DepthOfFieldModeParameter(DepthOfFieldMode value, bool overrideState = false) : base(value, overrideState) { }
+    }
+
+    /// <summary>
+    /// PURR: a <see cref="VolumeParameter"/> that holds a <see cref="DepthOfFieldFocusMode"/> value.
+    /// </summary>
+    [Serializable]
+    public sealed class DepthOfFieldFocusModeParameter : VolumeParameter<DepthOfFieldFocusMode>
+    {
+        /// <summary>
+        /// Creates a new <see cref="DepthOfFieldFocusModeParameter"/> instance.
+        /// </summary>
+        /// <param name="value">The initial value to store in the parameter.</param>
+        /// <param name="overrideState">The initial override state for the parameter.</param>
+        public DepthOfFieldFocusModeParameter(DepthOfFieldFocusMode value, bool overrideState = false) : base(value, overrideState) { }
+    }
+
+    /// <summary>
+    /// PURR: a <see cref="VolumeParameter"/> that holds a <see cref="FocusDistanceMode"/> value.
+    /// </summary>
+    [Serializable]
+    public sealed class FocusDistanceModeParameter : VolumeParameter<FocusDistanceMode>
+    {
+        /// <summary>
+        /// Creates a new <see cref="FocusDistanceModeParameter"/> instance.
+        /// </summary>
+        /// <param name="value">The initial value to store in the parameter.</param>
+        /// <param name="overrideState">The initial override state for the parameter.</param>
+        public FocusDistanceModeParameter(FocusDistanceMode value, bool overrideState = false) : base(value, overrideState) { }
+    }
+
+    /// <summary>
+    /// PURR: a <see cref="VolumeParameter"/> that holds a <see cref="DepthOfFieldQuality"/> value.
+    /// </summary>
+    [Serializable]
+    public sealed class DepthOfFieldQualityParameter : VolumeParameter<DepthOfFieldQuality>
+    {
+        /// <summary>
+        /// Creates a new <see cref="DepthOfFieldQualityParameter"/> instance.
+        /// </summary>
+        /// <param name="value">The initial value to store in the parameter.</param>
+        /// <param name="overrideState">The initial override state for the parameter.</param>
+        public DepthOfFieldQualityParameter(DepthOfFieldQuality value, bool overrideState = false) : base(value, overrideState) { }
     }
 }
