@@ -1,0 +1,31 @@
+// PURR accumulation (Runtime/PURR/PathTracing/PurrPathTracingPass.cs): a running weighted average of the frames of one camera -
+// path tracing's samples (progressive) or a recording's sub-frames (PurrRecording: equal or shutter-weighted):
+//   sum = keep x previous sum + weight x colour;   output = sum / total weight
+// The sum keeps float precision (R32G32B32A32); the output goes on through the post-processing.
+#pragma kernel Accumulate
+
+Texture2D<float4> _PurrAccSource;    // this frame's colour (the path tracer's sample, or the rasterized frame)
+Texture2D<float4> _PurrAccHistory;   // the previous frame's sum
+RWTexture2D<float4> _PurrAccSum;     // this frame's sum
+RWTexture2D<float4> _PurrAccOutput;  // the average
+float4 _PurrAccParams;               // x: this frame's weight, y: total weight with this frame (0: none), z: 1 keep the history, 0 start over
+int4 _PurrAccSize;                   // xy: size
+
+[numthreads(8, 8, 1)]
+void Accumulate(uint3 id : SV_DispatchThreadID)
+{
+    if (any((int2)id.xy >= _PurrAccSize.xy))
+        return;
+    float4 src = _PurrAccSource[id.xy];
+    float3 c = src.rgb;
+    if (any(isnan(c)) || any(isinf(c)))
+        c = 0.0;
+
+    float4 sum = _PurrAccParams.z > 0.5 ? _PurrAccHistory[id.xy] : 0.0;
+    sum.rgb += c * _PurrAccParams.x;
+    sum.a = 1.0;
+    _PurrAccSum[id.xy] = sum;
+
+    float3 average = _PurrAccParams.y > 0.0 ? sum.rgb / _PurrAccParams.y : c;
+    _PurrAccOutput[id.xy] = float4(average, src.a);
+}

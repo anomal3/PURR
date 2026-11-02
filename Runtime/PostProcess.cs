@@ -14,6 +14,7 @@ namespace UnityEngine.Rendering.Universal
         DepthOfFieldBokehPostProcessPass m_DepthOfFieldBokehPass;
         PurrDepthOfFieldPass m_PurrDepthOfFieldPass; // PURR
         PurrFireflyPass m_PurrFireflyPass; // PURR
+        PurrPathTracingPass m_PurrPathTracingPass; // PURR
         UpscalerPostProcessPass m_UpscalerPostProcessPass;
 #if !ENABLE_UPSCALER_FRAMEWORK
         StpPostProcessPass m_StpPostProcessPass;
@@ -59,6 +60,7 @@ namespace UnityEngine.Rendering.Universal
             m_DepthOfFieldBokehPass    = new DepthOfFieldBokehPostProcessPass(m_Resources.shaders.bokehDepthOfFieldPS);
             m_PurrDepthOfFieldPass     = new PurrDepthOfFieldPass(); // PURR
             m_PurrFireflyPass          = new PurrFireflyPass(); // PURR
+            m_PurrPathTracingPass      = new PurrPathTracingPass(); // PURR
             m_UpscalerPostProcessPass  = new UpscalerPostProcessPass(m_Resources.textures.blueNoise16LTex);
 #if !ENABLE_UPSCALER_FRAMEWORK
             m_StpPostProcessPass       = new StpPostProcessPass(m_Resources.textures.blueNoise16LTex);
@@ -100,6 +102,7 @@ namespace UnityEngine.Rendering.Universal
             m_DepthOfFieldBokehPass?.Dispose();
             m_PurrDepthOfFieldPass?.Dispose(); // PURR
             m_PurrFireflyPass?.Dispose(); // PURR
+            m_PurrPathTracingPass?.Dispose(); // PURR
             m_DepthOfFieldGaussianPass?.Dispose();
             m_SmaaPostProcessPass?.Dispose();
             m_StopNanPostProcessPass?.Dispose();
@@ -152,6 +155,10 @@ namespace UnityEngine.Rendering.Universal
             // We blit back and forth without msaa until the last blit.
             // `resourceData.cameraColor` is the current post-process input for each pass.
             var colorSourceDesc = resourceData.cameraColor.GetDescriptor(renderGraph);
+
+            // PURR: path tracing (replaces the frame with its sample) and the accumulation of frames (path tracing or a recording),
+            // first: the post-processing below sees the averaged image
+            m_PurrPathTracingPass.RecordRenderGraph(renderGraph, frameData);
 
             // Optional NaN killer before post-processing kicks in
             // stopNaN may be null on Adreno 3xx. It doesn't support full shader level 3.5, but SystemInfo.graphicsShaderLevel is 35.

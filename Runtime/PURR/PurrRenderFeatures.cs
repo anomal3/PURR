@@ -134,6 +134,10 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("HDRP's screen-space subsurface scattering where a volume enables PURR Subsurface Scattering: PURR/Lit materials of Material Type Subsurface Scattering have their diffuse lighting blurred with their diffusion profile (skin, wax, marble, leaves) after the opaque objects. Off: those materials render without scattering, whatever the volumes say.")]
         bool m_SubsurfaceScattering = true;
 
+        [SerializeField, InspectorName("PURR Path Tracing")]
+        [Tooltip("Path tracing where a volume enables PURR Path Tracing: one path per pixel and frame through PURR's ray tracing scene (the sun and the local lights by shadow rays, the sky, bounces over diffuse materials), averaged over frames and restarted when the camera or the lights move; it replaces the rasterized frame. Needs PURR Ray Tracing (DX12, a GPU with ray tracing). Off: no path tracing, whatever the volumes say.")]
+        bool m_PathTracing = true;
+
         [SerializeField, InspectorName("PURR Planar Reflections")]
         [Tooltip("HDRP's planar reflection probes: a PURR Planar Reflection Probe component's mirrored camera renders the scene reflected in its plane before each Game / Scene view camera that sees its influence box, and the surfaces inside the box take that reflection (rough ones from its blurred mips). Off: the probes do nothing.")]
         bool m_PlanarReflections = true;
@@ -272,6 +276,9 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>PURR Subsurface Scattering where a volume enables it.</summary>
         public bool subsurfaceScattering { get => m_SubsurfaceScattering; set => this.SetValueAndNotify(ref m_SubsurfaceScattering, value); }
 
+        /// <summary>PURR Path Tracing where a volume enables it.</summary>
+        public bool pathTracing { get => m_PathTracing; set => this.SetValueAndNotify(ref m_PathTracing, value); }
+
         /// <summary>PURR Planar Reflection Probes capture and are sampled.</summary>
         public bool planarReflections { get => m_PlanarReflections; set => this.SetValueAndNotify(ref m_PlanarReflections, value); }
 
@@ -318,7 +325,7 @@ namespace UnityEngine.Rendering.Universal
             m_SunShadows = false, m_Hbao = false, m_Reflections = false, m_AntiFlicker = false, m_Sky = false, m_ShadowCache = false,
             m_TemporalAA = false, m_TaaBeforeDepthOfField = false, m_Fog = false, m_VolumetricClouds = false, m_SubsurfaceScattering = false, m_PlanarReflections = false, m_LightRadiusSpecular = false, m_HorizonOcclusion = 0f,
             m_BackFaceShadowing = 0f, m_MultiBounceAO = false, m_Skinning = false, m_GIHalfResolution = false, m_SunAngularDiameter = 0f,
-            m_RayTracing = false, m_Water = false, m_Underwater = false, m_WaterDrops = false,
+            m_RayTracing = false, m_PathTracing = false, m_Water = false, m_Underwater = false, m_WaterDrops = false,
         };
 
         /// <summary>
