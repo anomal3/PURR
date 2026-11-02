@@ -7,6 +7,9 @@
 // _EmissiveColor, _DetailMap, _AlphaCutoff, _SurfaceType, _DoubleSidedEnable ...) and keywords (_NORMALMAP, _MASKMAP,
 // _EMISSIVE_COLOR_MAP, _DETAIL_MAP, _ALPHATEST_ON, _DOUBLESIDED_ON), so an HDRP material becomes a PURR one by switching
 // its shader. Mask map as in HDRP: R metallic, G ambient occlusion, B detail mask, A smoothness (each remapped).
+// Height map, displacement (_HEIGHTMAP, _VERTEX_DISPLACEMENT, _PIXEL_DISPLACEMENT, _TESSELLATION_DISPLACEMENT), normal
+// maps in object space (_NormalMapSpace) and the vertex modification hooks (HAVE_MESH_MODIFICATION, HAVE_VERTEX_MODIFICATION)
+// are below; see PurrLitPasses.hlsl for the passes.
 
 // URP's pass files read these names: the HDRP ones stand behind them
 #define _BaseMap                _BaseColorMap
@@ -20,6 +23,15 @@
 #define sampler_EmissionMap     sampler_EmissiveColorMap
 #define _Cutoff                 _AlphaCutoff
 #define _Surface                _SurfaceType
+
+// PURR: the hooks the URP pass files call (their defaults are in the files; PURR's are these)
+#define PURR_VERTEX_MODIFY                                  // PurrModifyVertex in the vertex functions
+#define PURR_NORMAL_MAP_TS(uv, scale)       PurrNormalMapSample(uv, scale)
+#define PURR_NORMAL_TS_TO_WS(normalTS, tbn) PurrNormalTSToWS(normalTS, tbn)
+// PURR: pixel displacement is URP's parallax (the view direction in tangent space, ApplyPerPixelDisplacement)
+#if defined(_PIXEL_DISPLACEMENT)
+#define _PARALLAXMAP
+#endif
 
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/CommonMaterial.hlsl"
@@ -45,6 +57,7 @@ half _SmoothnessRemapMax;
 half _AORemapMin;
 half _AORemapMax;
 half _NormalScale;
+half _NormalMapSpace;
 half _DetailAlbedoScale;
 half _DetailNormalScale;
 half _DetailSmoothnessScale;
@@ -69,6 +82,27 @@ half _RimTransmissionIntensity;
 half _CuticleAngle;
 half _RadialSmoothness;
 half _HairScatter;
+// Height map and displacement (HDRP's: _HeightAmplitude / _HeightCenter are computed by PurrLitShaderGUI from the MinMax or
+// Amplitude parametrization, or the Pixel amplitude; the amplitudes in metres, the offset in centimetres)
+float _HeightAmplitude;
+float _HeightCenter;
+float _HeightOffset;
+float _HeightMin;
+float _HeightMax;
+float _HeightTessAmplitude;
+float _HeightTessCenter;
+float _HeightPoMAmplitude;
+float _DisplacementMode;
+float _DisplacementLockObjectScale;
+float _DisplacementLockTilingScale;
+// Tessellation (PURR/LitTessellation)
+float _TessellationMode;
+float _TessellationFactor;
+float _TessellationFactorMinDistance;
+float _TessellationFactorMaxDistance;
+float _TessellationFactorTriangleSize;
+float _TessellationShapeFactor;
+float _TessellationBackFaceCullEpsilon;
 UNITY_TEXTURE_STREAMING_DEBUG_VARS;
 CBUFFER_END
 
@@ -117,6 +151,8 @@ TEXTURE2D(_MaskMap);    SAMPLER(sampler_MaskMap);
 TEXTURE2D(_DetailMap);  SAMPLER(sampler_DetailMap);
 TEXTURE2D(_SubsurfaceMaskMap);  SAMPLER(sampler_SubsurfaceMaskMap);
 TEXTURE2D(_ThicknessMap);  SAMPLER(sampler_ThicknessMap);
+TEXTURE2D(_NormalMapOS);  SAMPLER(sampler_NormalMapOS);
+TEXTURE2D(_HeightMap);  SAMPLER(sampler_HeightMap);
 
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrExposure.hlsl"
 #if defined(_MATERIAL_FEATURE_TRANSMISSION)
@@ -151,6 +187,24 @@ half PurrDetailMask(float2 uv)
 #endif
 }
 
+// PURR: the normal map as sampled: tangent space (_NormalMap, scaled) or, with _NormalMapSpace ObjectSpace, the object-space
+// normal map (_NormalMapOS; HDRP forbids its scale). Object space: the surface's normalTS holds the object-space normal
+// (PurrNormalTSToWS transforms it), so no detail normal is blended in (HDRP's detail normal lives in tangent space)
+half3 PurrNormalMapSample(float2 uv, half scale)
+{
+    if (_NormalMapSpace > 0.5)
+        return UnpackNormalRGB(SAMPLE_TEXTURE2D(_NormalMapOS, sampler_NormalMapOS, uv), 1.0);
+    return UnpackNormalScale(SAMPLE_TEXTURE2D(_NormalMap, sampler_NormalMap, uv), scale);
+}
+
+// PURR: the normal of a sampled normal map in world space (URP's TransformTangentToWorld, or object to world)
+half3 PurrNormalTSToWS(half3 normalTS, half3x3 tangentToWorld)
+{
+    if (_NormalMapSpace > 0.5)
+        return TransformObjectToWorldNormal(normalTS);
+    return TransformTangentToWorld(normalTS, tangentToWorld);
+}
+
 // URP's name: every URP Lit pass (forward, GBuffer, meta) builds its SurfaceData here
 inline void InitializeStandardLitSurfaceData(float2 uv, out SurfaceData outSurfaceData)
 {
@@ -172,7 +226,7 @@ inline void InitializeStandardLitSurfaceData(float2 uv, out SurfaceData outSurfa
 #endif
 
 #if defined(_NORMALMAP)
-    half3 normalTS = UnpackNormalScale(SAMPLE_TEXTURE2D(_NormalMap, sampler_NormalMap, uv), _NormalScale);
+    half3 normalTS = PurrNormalMapSample(uv, _NormalScale);
 #else
     half3 normalTS = half3(0.0, 0.0, 1.0);
 #endif
@@ -188,7 +242,8 @@ inline void InitializeStandardLitSurfaceData(float2 uv, out SurfaceData outSurfa
     half smoothnessSpeed = saturate(abs(detailSmoothness) * _DetailSmoothnessScale);
     half smoothnessOverlay = lerp(smoothness, detailSmoothness < 0.0 ? 0.0 : 1.0, smoothnessSpeed);
     smoothness = lerp(smoothness, saturate(smoothnessOverlay), detailMask);
-    normalTS = lerp(normalTS, BlendNormalRNM(normalTS, normalize(PurrDetailNormalTS(detail))), detailMask);
+    if (_NormalMapSpace < 0.5) // PURR: not in object space (see PurrNormalMapSample)
+        normalTS = lerp(normalTS, BlendNormalRNM(normalTS, normalize(PurrDetailNormalTS(detail))), detailMask);
 #endif
 
     outSurfaceData.albedo = AlphaModulate(albedo, outSurfaceData.alpha);
@@ -243,9 +298,125 @@ half PurrSubsurfaceMask(float2 uv)
     return mask;
 }
 
-// URP Lit's parallax (not in PURR/Lit)
+///////////////////////////////////////////////////////////////////////////////
+//                  Displacement (HDRP's LitDataDisplacement.hlsl)            //
+///////////////////////////////////////////////////////////////////////////////
+
+// HDRP's Lock Tiling Scale: the height x 2 / (|tiling x| + |tiling y|) of the base map
+float PurrHeightTileScale()
+{
+    float2 tiling = abs(_BaseColorMap_ST.xy);
+    return (_DisplacementLockTilingScale > 0.5 && tiling.x + tiling.y > 0.0) ? 2.0 / (tiling.x + tiling.y) : 1.0;
+}
+
+// the scale of the object's x axis (HDRP's GetDisplacementObjectScale): Lock Object Scale keeps the height in the object
+float PurrObjectScale()
+{
+    return max(length(float3(UNITY_MATRIX_M._m00, UNITY_MATRIX_M._m01, UNITY_MATRIX_M._m02)), 1e-4);
+}
+
+// the height in metres of the vertex at texcoord (UV0; the height map uses the base map's tiling): (value - center) x
+// amplitude + offset; 0 without a height map. Vertex and tessellation displacement (HDRP's ComputePerVertexDisplacement)
+float PurrDisplacementMeters(float2 texcoord)
+{
+#if defined(_HEIGHTMAP)
+    float2 uv = texcoord * _BaseColorMap_ST.xy + _BaseColorMap_ST.zw;
+    float height = (SAMPLE_TEXTURE2D_LOD(_HeightMap, sampler_HeightMap, uv, 0).r - _HeightCenter) * _HeightAmplitude;
+    return (height + _HeightOffset * 0.01) * PurrHeightTileScale();
+#else
+    return 0.0;
+#endif
+}
+
+// displaces the object-space position along the normal: with Lock Object Scale the height is in object units (it grows with
+// the object), else it is the same in the world (HDRP's objectScale)
+void PurrDisplaceVertex(inout float3 positionOS, float3 normalOS, float2 texcoord)
+{
+    float height = PurrDisplacementMeters(texcoord);
+    if (_DisplacementLockObjectScale < 0.5)
+        height /= PurrObjectScale();
+    positionOS += normalOS * height;
+}
+
+// Pixel displacement: parallax occlusion mapping (HDRP's ApplyPerPixelDisplacement, URP's ApplyPerPixelDisplacement hook).
+// The height map 1 is the top, 0 the bottom, the depth is the amplitude (metres) and one metre is one UV0 unit (the base map's
+// tiling scales it); the linear search and the interpolation between its last two samples
 void ApplyPerPixelDisplacement(half3 viewDirTS, inout float2 uv)
 {
+#if defined(_PIXEL_DISPLACEMENT) && defined(_HEIGHTMAP)
+    const int kSteps = 16;
+    float depth = abs(_HeightAmplitude) * PurrHeightTileScale();
+    // the ray goes into the surface: -V in the tangent plane, per unit of depth (the uv of the tile)
+    float2 uvPerDepth = -viewDirTS.xy / max(viewDirTS.z, 0.1) * _BaseColorMap_ST.xy;
+    float stepH = 1.0 / kSteps;
+    float2 uvStep = uvPerDepth * depth * stepH;
+
+    float rayH = 1.0;
+    float2 cur = uv;
+    float curH = SAMPLE_TEXTURE2D_LOD(_HeightMap, sampler_HeightMap, cur, 0).r;
+    float2 prev = cur;
+    float prevH = curH;
+    float prevRay = rayH;
+    for (int i = 0; i < kSteps && curH < rayH; ++i)
+    {
+        prev = cur;
+        prevH = curH;
+        prevRay = rayH;
+        rayH -= stepH;
+        cur += uvStep;
+        curH = SAMPLE_TEXTURE2D_LOD(_HeightMap, sampler_HeightMap, cur, 0).r;
+    }
+    float before = prevH - prevRay;
+    float after = curH - rayH;
+    float denom = before - after;
+    float t = abs(denom) > 1e-5 ? saturate(before / denom) : 1.0;
+    uv = lerp(prev, cur, t);
+#endif
+}
+
+// PURR's mesh modification (HDRP's AttributesMesh / ApplyMeshModification, ApplyVertexModification): the attributes of the
+// vertex stage in object space. A shader that inherits PURR/Lit defines HAVE_MESH_MODIFICATION and its function
+// PurrAttributesMesh ApplyMeshModification(PurrAttributesMesh input, float3 timeParameters) (the time as _Time.xyz) before the
+// pass includes; HAVE_VERTEX_MODIFICATION: void ApplyVertexModification(inout PurrAttributesMesh input, float3 timeParameters),
+// after the displacement. Both run in every vertex function (forward, GBuffer, depth, shadows, motion vectors) and in the
+// tessellation domain stage. Only uv0 is carried (URP's Attributes have TEXCOORD0 and the lightmap UVs).
+struct PurrAttributesMesh
+{
+    float3 positionOS;
+    float3 normalOS;
+    float4 tangentOS;   // w: the sign
+    float2 uv0;
+};
+
+#if defined(HAVE_MESH_MODIFICATION)
+PurrAttributesMesh ApplyMeshModification(PurrAttributesMesh input, float3 timeParameters);
+#endif
+#if defined(HAVE_VERTEX_MODIFICATION)
+void ApplyVertexModification(inout PurrAttributesMesh input, float3 timeParameters);
+#endif
+
+// called by the URP pass files' vertex functions (PURR_VERTEX_MODIFY): the mesh modification, then the vertex displacement
+void PurrModifyVertex(inout float3 positionOS, inout float3 normalOS, inout float4 tangentOS, float2 texcoord)
+{
+    PurrAttributesMesh v;
+    v.positionOS = positionOS;
+    v.normalOS = normalOS;
+    v.tangentOS = tangentOS;
+    v.uv0 = texcoord;
+
+#if defined(HAVE_MESH_MODIFICATION)
+    v = ApplyMeshModification(v, _Time.xyz);
+#endif
+#if defined(_VERTEX_DISPLACEMENT)
+    PurrDisplaceVertex(v.positionOS, v.normalOS, texcoord);
+#endif
+#if defined(HAVE_VERTEX_MODIFICATION)
+    ApplyVertexModification(v, _Time.xyz);
+#endif
+
+    positionOS = v.positionOS;
+    normalOS = v.normalOS;
+    tangentOS = v.tangentOS;
 }
 
 #endif

@@ -15,9 +15,12 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
     public static class PurrMaterialConverter
     {
         public const string ShaderName = "PURR/Lit";
+        // HDRP's LitTessellation keeps its tessellation: PURR/LitTessellation (the same properties and passes, with the hull and domain stages)
+        public const string TessellationShaderName = "PURR/LitTessellation";
 
         // HDRP 17's Lit.shader and LitTessellation.shader (the GUIDs a material file refers to)
-        static readonly string[] k_HdrpLitGuids = { "6e4ae4064600d784cac1e41a9e6f2e59", "756bac9090102564582875f4c7e30202" };
+        const string k_HdrpLitGuid = "6e4ae4064600d784cac1e41a9e6f2e59";
+        const string k_HdrpLitTessellationGuid = "756bac9090102564582875f4c7e30202";
 
         enum Source { None, HdrpLit, UniversalLit }
 
@@ -26,7 +29,7 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
             if (m == null || m.shader == null)
                 return Source.None;
             string name = m.shader.name;
-            if (name == ShaderName)
+            if (name == ShaderName || name == TessellationShaderName)
                 return Source.None;
             if (name == "HDRP/Lit" || name == "HDRP/LitTessellation")
                 return Source.HdrpLit;
@@ -42,12 +45,32 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                     if (at >= 0)
                     {
                         string line = text.Substring(at, Mathf.Min(120, text.Length - at));
-                        if (k_HdrpLitGuids.Any(g => line.Contains(g)))
+                        if (line.Contains(k_HdrpLitGuid) || line.Contains(k_HdrpLitTessellationGuid))
                             return Source.HdrpLit;
                     }
                 }
             }
             return Source.None;
+        }
+
+        // the PURR shader a material becomes: HDRP's LitTessellation (by its name, or by the GUID its file refers to when HDRP
+        // is not in the project) keeps its tessellation, everything else is PURR/Lit
+        static string TargetShaderName(Material m)
+        {
+            if (m.shader != null && m.shader.name == "HDRP/LitTessellation")
+                return TessellationShaderName;
+            if (m.shader != null && m.shader.name == "Hidden/InternalErrorShader")
+            {
+                string path = AssetDatabase.GetAssetPath(m);
+                if (!string.IsNullOrEmpty(path) && path.EndsWith(".mat") && File.Exists(path))
+                {
+                    string text = File.ReadAllText(path);
+                    int at = text.IndexOf("m_Shader:");
+                    if (at >= 0 && text.Substring(at, Mathf.Min(120, text.Length - at)).Contains(k_HdrpLitTessellationGuid))
+                        return TessellationShaderName;
+                }
+            }
+            return ShaderName;
         }
 
         /// <summary>URP Lit's properties of <paramref name="src"/> under HDRP's names on <paramref name="dst"/>.</summary>
@@ -118,13 +141,14 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
             var source = SourceOf(m);
             if (source == Source.None)
                 return false;
-            var shader = Shader.Find(ShaderName);
+            string target = TargetShaderName(m);
+            var shader = Shader.Find(target);
             if (shader == null)
             {
-                Debug.LogError("PURR: shader PURR/Lit not found");
+                Debug.LogError("PURR: shader " + target + " not found");
                 return false;
             }
-            Undo.RecordObject(m, "Convert to PURR Lit");
+            Undo.RecordObject(m, "Convert to " + target);
             if (source == Source.UniversalLit)
             {
                 var copy = new Material(m);
@@ -133,7 +157,7 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                 Object.DestroyImmediate(copy);
             }
             else
-                m.shader = shader; // HDRP's saved properties are PURR/Lit's
+                m.shader = shader; // HDRP's saved properties are PURR/Lit's (and PURR/LitTessellation's)
             PurrLitShaderGUI.SetupMaterial(m);
             EditorUtility.SetDirty(m);
             return true;

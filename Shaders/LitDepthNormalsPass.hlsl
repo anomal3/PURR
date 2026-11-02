@@ -1,6 +1,14 @@
 #ifndef UNIVERSAL_FORWARD_LIT_DEPTH_NORMALS_PASS_INCLUDED
 #define UNIVERSAL_FORWARD_LIT_DEPTH_NORMALS_PASS_INCLUDED
 
+// PURR: PURR/Lit's hooks (PurrLitInput.hlsl): the normal map as sampled (tangent or object space) and its world normal
+#ifndef PURR_NORMAL_MAP_TS
+#define PURR_NORMAL_MAP_TS(uv, scale) SampleNormal(uv, TEXTURE2D_ARGS(_BumpMap, sampler_BumpMap), scale)
+#endif
+#ifndef PURR_NORMAL_TS_TO_WS
+#define PURR_NORMAL_TS_TO_WS(normalTS, tangentToWorld) TransformTangentToWorld(normalTS, tangentToWorld)
+#endif
+
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrAntiFlicker.hlsl" // PURR
 #if defined(LOD_FADE_CROSSFADE)
@@ -62,6 +70,11 @@ Varyings DepthNormalsVertex(Attributes input)
     UNITY_SETUP_INSTANCE_ID(input);
     UNITY_TRANSFER_INSTANCE_ID(input, output);
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
+
+    // PURR: the mesh modification and the displacement of PURR/Lit (PurrLitInput.hlsl)
+#if defined(PURR_VERTEX_MODIFY)
+    PurrModifyVertex(input.positionOS.xyz, input.normal, input.tangentOS, input.texcoord);
+#endif
 
     #if defined(REQUIRES_UV_INTERPOLATOR)
         output.uv = TRANSFORM_TEX(input.texcoord, _BaseMap);
@@ -147,7 +160,7 @@ void DepthNormalsFragment(
         #if defined(_NORMALMAP) || defined(_DETAIL)
             float sgn = input.tangentWS.w;      // should be either +1 or -1
             float3 bitangent = sgn * cross(input.normalWS.xyz, input.tangentWS.xyz);
-            float3 normalTS = SampleNormal(input.uv, TEXTURE2D_ARGS(_BumpMap, sampler_BumpMap), _BumpScale);
+            float3 normalTS = PURR_NORMAL_MAP_TS(input.uv, _BumpScale); // PURR
 
             #if defined(_DETAIL)
                 half detailMask = SAMPLE_TEXTURE2D(_DetailMask, sampler_DetailMask, input.uv).a;
@@ -155,7 +168,7 @@ void DepthNormalsFragment(
                 normalTS = ApplyDetailNormal(detailUv, normalTS, detailMask);
             #endif
 
-            float3 normalWS = TransformTangentToWorld(normalTS, half3x3(input.tangentWS.xyz, bitangent.xyz, input.normalWS.xyz));
+            float3 normalWS = PURR_NORMAL_TS_TO_WS(normalTS, half3x3(input.tangentWS.xyz, bitangent.xyz, input.normalWS.xyz)); // PURR
         #else
             float3 normalWS = input.normalWS;
         #endif

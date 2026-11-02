@@ -52,6 +52,12 @@ Varyings ShadowPassVertex(Attributes input)
     UNITY_SETUP_INSTANCE_ID(input);
     UNITY_TRANSFER_INSTANCE_ID(input, output);
 
+    // PURR: the mesh modification and the displacement of PURR/Lit (PurrLitInput.hlsl); the shadow pass has no tangent
+#if defined(PURR_VERTEX_MODIFY)
+    float4 purrTangentOS = float4(1.0, 0.0, 0.0, 1.0);
+    PurrModifyVertex(input.positionOS.xyz, input.normalOS, purrTangentOS, input.texcoord);
+#endif
+
     #if defined(_ALPHATEST_ON)
     output.uv = TRANSFORM_TEX(input.texcoord, _BaseMap);
     #endif

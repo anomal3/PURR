@@ -1,6 +1,7 @@
 // PURR/Lit: the main lit shader of PURR on URP - HDRP Lit's material (Base Map, Mask Map, Normal Map, Detail Map,
-// Emission; the same property names and keywords, so HDRP materials switch over as they are) on URP Lit's passes
-// (Forward / Forward+, Deferred, shadows, depth, depth normals, motion vectors, lightmap meta). PurrLitInput.hlsl.
+// Emission, Height Map and displacement; the same property names and keywords, so HDRP materials switch over as they are) on
+// URP Lit's passes (Forward / Forward+, Deferred, shadows, depth, depth normals, motion vectors, lightmap meta).
+// PurrLitInput.hlsl. PURR/LitTessellation (PurrLitTessellation.shader) is the same with the tessellation stages.
 Shader "PURR/Lit"
 {
     Properties
@@ -20,12 +21,33 @@ Shader "PURR/Lit"
 
         _NormalMap("Normal Map", 2D) = "bump" {}
         _NormalScale("Normal Scale", Range(0.0, 8.0)) = 1
+        // HDRP's object-space normal map (Normal Map Space: Object Space): the normal in the object's axes, no scale
+        _NormalMapOS("Normal Map (Object Space)", 2D) = "white" {}
+        [Enum(TangentSpace, 0, ObjectSpace, 1)] _NormalMapSpace("Normal Map Space", Float) = 0
 
         _DetailMap("Detail Map", 2D) = "linearGrey" {}
         _DetailAlbedoScale("Detail Albedo Scale", Range(0.0, 2.0)) = 1
         _DetailNormalScale("Detail Normal Scale", Range(0.0, 2.0)) = 1
         _DetailSmoothnessScale("Detail Smoothness Scale", Range(0.0, 2.0)) = 1
         [ToggleUI] _LinkDetailsWithBase("Lock to Base Tiling/Offset", Float) = 1.0
+
+        // HDRP's height map and displacement: Vertex (the height moves the vertices along their normals), Pixel (parallax
+        // occlusion mapping of the shading; the depth stays), Tessellation (PURR/LitTessellation; here as None). The
+        // amplitudes and the centre are computed by PurrLitShaderGUI from the parametrization (HideInInspector: _HeightAmplitude
+        // in metres, _HeightCenter in texture space); the amplitudes and the offset are in centimetres
+        _HeightMap("Height Map", 2D) = "black" {}
+        [HideInInspector] _HeightAmplitude("Height Amplitude", Float) = 0.02
+        [HideInInspector] _HeightCenter("Height Center", Range(0.0, 1.0)) = 0.5
+        [Enum(MinMax, 0, Amplitude, 1)] _HeightMapParametrization("Heightmap Parametrization", Float) = 0
+        _HeightOffset("Height Offset", Float) = 0
+        _HeightMin("Heightmap Min", Float) = -1
+        _HeightMax("Heightmap Max", Float) = 1
+        _HeightTessAmplitude("Amplitude", Float) = 2.0
+        _HeightTessCenter("Height Center", Range(0.0, 1.0)) = 0.5
+        _HeightPoMAmplitude("Height Amplitude (Pixel)", Float) = 2.0
+        [Enum(None, 0, Vertex, 1, Pixel, 2, Tessellation, 3)] _DisplacementMode("Displacement Mode", Float) = 0
+        [ToggleUI] _DisplacementLockObjectScale("Lock Object Scale", Float) = 1.0
+        [ToggleUI] _DisplacementLockTilingScale("Lock Tiling Scale", Float) = 1.0
 
         // HDRP Lit's material type (0 Subsurface Scattering, 1 Standard) and its subsurface inputs: the diffusion profile is
         // a PurrDiffusionProfile asset (its hash here, its GUID for the inspector) listed in a PURR/Subsurface Scattering volume
@@ -137,6 +159,8 @@ Shader "PURR/Lit"
             #pragma shader_feature_local_fragment _MATERIAL_FEATURE_TRANSMISSION
             #pragma shader_feature_local_fragment _THICKNESSMAP
             #pragma shader_feature_local _ _PURR_FABRIC_COTTON _PURR_FABRIC_SILK _PURR_HAIR _PURR_HAIR_MARSCHNER
+            #pragma shader_feature_local _HEIGHTMAP
+            #pragma shader_feature_local _ _VERTEX_DISPLACEMENT _PIXEL_DISPLACEMENT
 
             // -------------------------------------
             // Universal Pipeline keywords
@@ -214,6 +238,8 @@ Shader "PURR/Lit"
             #pragma shader_feature_local_fragment _SUBSURFACE_MASK_MAP
             #pragma shader_feature_local_fragment _MATERIAL_FEATURE_TRANSMISSION
             #pragma shader_feature_local_fragment _THICKNESSMAP
+            #pragma shader_feature_local _HEIGHTMAP
+            #pragma shader_feature_local _ _VERTEX_DISPLACEMENT _PIXEL_DISPLACEMENT
 
             // -------------------------------------
             // Universal Pipeline keywords
@@ -268,6 +294,8 @@ Shader "PURR/Lit"
             #pragma fragment ShadowPassFragment
 
             #pragma shader_feature_local _ALPHATEST_ON
+            #pragma shader_feature_local _HEIGHTMAP
+            #pragma shader_feature_local _ _VERTEX_DISPLACEMENT _PIXEL_DISPLACEMENT
 
             #pragma multi_compile_instancing
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
@@ -275,8 +303,9 @@ Shader "PURR/Lit"
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
 
+            #define PURR_LIT_SHADOW_CASTER
             #include "Packages/com.unity.render-pipelines.universal/Shaders/PURR/PurrLitInput.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/ShadowCasterPass.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/PURR/PurrLitPasses.hlsl"
             ENDHLSL
         }
 
@@ -308,6 +337,8 @@ Shader "PURR/Lit"
             #pragma shader_feature_local_fragment _MASKMAP
             #pragma shader_feature_local_fragment _EMISSIVE_COLOR_MAP
             #pragma shader_feature_local_fragment _ALPHATEST_ON
+            #pragma shader_feature_local _HEIGHTMAP
+            #pragma shader_feature_local _ _VERTEX_DISPLACEMENT _PIXEL_DISPLACEMENT
 
             // -------------------------------------
             // Universal Pipeline keywords
@@ -366,14 +397,17 @@ Shader "PURR/Lit"
             #pragma fragment DepthOnlyFragment
 
             #pragma shader_feature_local _ALPHATEST_ON
+            #pragma shader_feature_local _HEIGHTMAP
+            #pragma shader_feature_local _ _VERTEX_DISPLACEMENT _PIXEL_DISPLACEMENT
 
             #pragma multi_compile _ LOD_FADE_CROSSFADE
 
             #pragma multi_compile_instancing
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
 
+            #define PURR_LIT_DEPTH_ONLY
             #include "Packages/com.unity.render-pipelines.universal/Shaders/PURR/PurrLitInput.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/DepthOnlyPass.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/PURR/PurrLitPasses.hlsl"
             ENDHLSL
         }
 
@@ -398,6 +432,8 @@ Shader "PURR/Lit"
             #pragma shader_feature_local _ALPHATEST_ON
             #pragma shader_feature_local _DOUBLESIDED_ON
             #pragma shader_feature_local_fragment _MASKMAP // PURR Reflections: the smoothness in the normals' alpha
+            #pragma shader_feature_local _HEIGHTMAP
+            #pragma shader_feature_local _ _VERTEX_DISPLACEMENT _PIXEL_DISPLACEMENT
 
             #pragma multi_compile _ LOD_FADE_CROSSFADE
 
@@ -437,6 +473,8 @@ Shader "PURR/Lit"
             #pragma shader_feature_local _ALPHATEST_ON
             #pragma shader_feature_local _DOUBLESIDED_ON
             #pragma shader_feature_local_fragment _MASKMAP
+            #pragma shader_feature_local _HEIGHTMAP
+            #pragma shader_feature_local _ _VERTEX_DISPLACEMENT _PIXEL_DISPLACEMENT
 
             #pragma multi_compile_instancing
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
@@ -483,12 +521,22 @@ Shader "PURR/Lit"
             ColorMask RG
 
             HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex PurrMotionVectorsVertex
+            #pragma fragment PurrMotionVectorsFragment
+
             #pragma shader_feature_local _ALPHATEST_ON
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma shader_feature_local_vertex _ADD_PRECOMPUTED_VELOCITY
+            #pragma shader_feature_local _HEIGHTMAP
+            #pragma shader_feature_local _ _VERTEX_DISPLACEMENT _PIXEL_DISPLACEMENT
+
+            #pragma multi_compile_instancing
+            #include_with_pragmas "Packages/com.unity.render-pipelines.core/ShaderLibrary/FoveatedRenderingKeywords.hlsl"
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
 
             #include "Packages/com.unity.render-pipelines.universal/Shaders/PURR/PurrLitInput.hlsl"
-            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/ObjectMotionVectors.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/PURR/PurrLitMotionVectors.hlsl"
             ENDHLSL
         }
 
@@ -507,13 +555,23 @@ Shader "PURR/Lit"
             }
 
             HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex PurrMotionVectorsVertex
+            #pragma fragment PurrMotionVectorsFragment
+
             #pragma shader_feature_local _ALPHATEST_ON
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma shader_feature_local_vertex _ADD_PRECOMPUTED_VELOCITY
+            #pragma shader_feature_local _HEIGHTMAP
+            #pragma shader_feature_local _ _VERTEX_DISPLACEMENT _PIXEL_DISPLACEMENT
             #define APPLICATION_SPACE_WARP_MOTION 1
 
+            #pragma multi_compile_instancing
+            #include_with_pragmas "Packages/com.unity.render-pipelines.core/ShaderLibrary/FoveatedRenderingKeywords.hlsl"
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
+
             #include "Packages/com.unity.render-pipelines.universal/Shaders/PURR/PurrLitInput.hlsl"
-            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/ObjectMotionVectors.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/PURR/PurrLitMotionVectors.hlsl"
             ENDHLSL
         }
     }

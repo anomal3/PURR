@@ -1,6 +1,11 @@
 #ifndef UNIVERSAL_FORWARD_LIT_PASS_INCLUDED
 #define UNIVERSAL_FORWARD_LIT_PASS_INCLUDED
 
+// PURR: PURR/Lit's hooks (PurrLitInput.hlsl): an object-space normal map's normal is transformed as object space
+#ifndef PURR_NORMAL_TS_TO_WS
+#define PURR_NORMAL_TS_TO_WS(normalTS, tangentToWorld) TransformTangentToWorld(normalTS, tangentToWorld)
+#endif
+
 #include "LitInput.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrAntiFlicker.hlsl" // PURR
@@ -94,7 +99,7 @@ void InitializeInputData(Varyings input, half3 normalTS, out InputData inputData
     #if defined(_NORMALMAP) || defined(PURR_SPECIAL_BSDF) // PURR: fabric / hair need the frame without a normal map too
     inputData.tangentToWorld = tangentToWorld;
     #endif
-    inputData.normalWS = TransformTangentToWorld(normalTS, tangentToWorld);
+    inputData.normalWS = PURR_NORMAL_TS_TO_WS(normalTS, tangentToWorld); // PURR
 #else
     inputData.normalWS = input.normalWS;
 #endif
@@ -166,6 +171,11 @@ Varyings LitPassVertex(Attributes input)
     UNITY_SETUP_INSTANCE_ID(input);
     UNITY_TRANSFER_INSTANCE_ID(input, output);
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
+
+    // PURR: the mesh modification and the displacement of PURR/Lit (PurrLitInput.hlsl)
+#if defined(PURR_VERTEX_MODIFY)
+    PurrModifyVertex(input.positionOS.xyz, input.normalOS, input.tangentOS, input.texcoord);
+#endif
 
     VertexPositionInputs vertexInput = GetVertexPositionInputs(input.positionOS.xyz);
 
