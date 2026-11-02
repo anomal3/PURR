@@ -214,6 +214,14 @@ namespace UnityEngine.Rendering.Universal
             public static readonly int FoamTexture = Shader.PropertyToID("_PurrWaterFoamTexture");
             public static readonly int NormalMap = Shader.PropertyToID("_PurrWaterNormalMap");
             public static readonly int Mobile = Shader.PropertyToID("_PurrWaterMobile");
+
+            // PURR Water Decals
+            public static readonly int DecalRegion = Shader.PropertyToID("_PurrWaterDecalRegion");
+            public static readonly int DecalParams = Shader.PropertyToID("_PurrWaterDecalParams");
+            public static readonly int Deformation = Shader.PropertyToID("_PurrWaterDeformation");
+            public static readonly int DeformationSG = Shader.PropertyToID("_PurrWaterDeformationSG");
+            public static readonly int FoamRegion = Shader.PropertyToID("_PurrWaterFoamRegion");
+            public static readonly int QueryFrame = Shader.PropertyToID("_PurrWaterQueryFrame");
         }
 
         static ComputeShader s_SimulationCS, s_FFTCS;
@@ -288,6 +296,7 @@ namespace UnityEngine.Rendering.Universal
             DestroyMeshes(ref s_MobileMeshes);
             s_SimulationCS = s_FFTCS = null;
             s_LoadFailed = false;
+            PurrWaterDecalSystem.Cleanup();
             foreach (var s in PurrWaterSurface.surfaces)
             {
                 s.simulation?.Release();
@@ -382,7 +391,18 @@ namespace UnityEngine.Rendering.Universal
             mpb.SetVector(Ids.FadeA, fadeA);
             mpb.SetVector(Ids.FadeB, fadeB);
             int resolution = (int)s.simulationResolution;
-            mpb.SetVector(Ids.Sim, new Vector4(bands, resolution, s.simulationTime, maxWaveHeight));
+            // PURR Water Decals: the region's deformation and foam (black where there are none); the deformation raises
+            // the bounds (patches' culling, the underwater tests) - not the scattering
+            float deformationHeight = PurrWaterDecalSystem.MaxDeformation(s);
+            var region = s.decalRegion;
+            bool deformation = region != null && region.deformationActive;
+            bool decalFoam = region != null && region.foamActive && region.FoamBuffer != null;
+            mpb.SetVector(Ids.DecalRegion, new Vector4(s.frameRegionCenter.x, s.frameRegionCenter.y, 1f / Mathf.Max(s.frameRegionSize.x, 1e-3f), 1f / Mathf.Max(s.frameRegionSize.y, 1e-3f)));
+            mpb.SetVector(Ids.DecalParams, new Vector4(deformation ? 1f : 0f, decalFoam ? 1f : 0f, deformationHeight, 0f));
+            mpb.SetTexture(Ids.Deformation, deformation ? (Texture)region.deformation : Texture2D.blackTexture);
+            mpb.SetTexture(Ids.DeformationSG, deformation ? (Texture)region.deformationSG : Texture2D.blackTexture);
+            mpb.SetTexture(Ids.FoamRegion, decalFoam ? (Texture)region.FoamBuffer : Texture2D.blackTexture);
+            mpb.SetVector(Ids.Sim, new Vector4(bands, resolution, s.simulationTime, maxWaveHeight + deformationHeight));
 
             float scatteringWaveHeight = Mathf.Max(maxWaveHeight * PurrWaterConsts.k_ScatteringRange, PurrWaterConsts.k_MinScatteringAmplitude);
             float foamAmount = bands == 3 ? 12f * Mathf.Pow(0.8f + s.foamAmount * 0.28f, 0.25f)
@@ -429,6 +449,7 @@ namespace UnityEngine.Rendering.Universal
                 if (s_NormalMap != null)
                     mpb.SetTexture(Ids.NormalMap, s_NormalMap);
             }
+            maxWaveHeight += deformationHeight;
         }
 
         #endregion
@@ -449,6 +470,8 @@ namespace UnityEngine.Rendering.Universal
                 cmd.DrawProcedural(Matrix4x4.identity, s_MobileMaterial, 1, MeshTopology.Triangles, 3, 1);
                 cmd.GenerateMips(s_NormalMap);
             }
+            // PURR Water Decals: the atlas, the regions' deformation and foam (before the height queries read them)
+            PurrWaterDecalSystem.Render(cmd);
             foreach (var s in PurrWaterSurface.surfaces)
             {
                 if (s == null || !s.isActiveAndEnabled)
@@ -547,7 +570,17 @@ namespace UnityEngine.Rendering.Universal
                 }
                 cmd.SetComputeIntParam(cs, Ids.BandCount, bands);
                 cmd.SetComputeVectorArrayParam(cs, Ids.BandOffset, s_BandOffsets);
-                sim.DispatchQueries(cmd, cs, cs.FindKernel("EvaluateHeights"));
+                // PURR Water Decals: the deformation counts in the heights
+                int heights = cs.FindKernel("EvaluateHeights");
+                var region = s.decalRegion;
+                bool deformation = region != null && region.deformationActive;
+                Vector3 origin = s.transform.position;
+                Vector2 right = s.Right(), forward = s.Forward();
+                cmd.SetComputeVectorParam(cs, Ids.QueryFrame, new Vector4(origin.x, origin.z, deformation ? 1f : 0f, 0f));
+                cmd.SetComputeVectorParam(cs, Ids.Axes, new Vector4(right.x, right.y, forward.x, forward.y));
+                cmd.SetComputeVectorParam(cs, Ids.DecalRegion, new Vector4(s.frameRegionCenter.x, s.frameRegionCenter.y, 1f / Mathf.Max(s.frameRegionSize.x, 1e-3f), 1f / Mathf.Max(s.frameRegionSize.y, 1e-3f)));
+                cmd.SetComputeTextureParam(cs, heights, Ids.Deformation, deformation ? (Texture)region.deformation : Texture2D.blackTexture);
+                sim.DispatchQueries(cmd, cs, heights);
             }
 
             if (sim.caustics != null)

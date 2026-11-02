@@ -203,6 +203,26 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("Mobile: width (m) of the foam along the shore (where the water is shallow).")]
         public float shoreFoamWidth = 0.6f;
 
+        [Tooltip("Foam: resolution of the region the PURR Water Decals' foam accumulates in (Decal Region Size).")]
+        public WaterDecalRegionResolution foamResolution = WaterDecalRegionResolution.Resolution512;
+
+        [Tooltip("Foam: how long the decals' foam stays once injected (higher: longer).")]
+        [Range(0f, 1f)]
+        public float foamPersistenceMultiplier = 0.5f;
+
+        [Header("Deformation and Decals")]
+        [Tooltip("PURR Water Decals deform the surface (HDRP's Deformation): their heights are rendered into a texture of the decal region and displace the vertices.")]
+        public bool deformation = false;
+
+        [Tooltip("Resolution of the deformation texture over the decal region.")]
+        public WaterDecalRegionResolution deformationRes = WaterDecalRegionResolution.Resolution512;
+
+        [Tooltip("Size (m) of the region around the anchor where PURR Water Decals deform the surface and leave foam.")]
+        public Vector2 decalRegionSize = new Vector2(200f, 200f);
+
+        [Tooltip("The centre of the decal region. Empty: the main camera (the Scene view's camera outside Play Mode).")]
+        public Transform decalRegionAnchor = null;
+
         [Header("Caustics")]
         [Tooltip("High quality: the light focused by the waves on what lies under the surface.")]
         public bool caustics = true;
@@ -246,6 +266,47 @@ namespace UnityEngine.Rendering.Universal
         [NonSerialized] internal PurrWaterSimulation simulation;
         [NonSerialized] internal MaterialPropertyBlock properties;
 
+        // decal region state (PurrWaterDecalSystem)
+        [NonSerialized] internal Vector2 frameRegionCenter, frameRegionSize = new Vector2(200f, 200f);
+        [NonSerialized] internal PurrWaterDecalRegion decalRegion;
+
+        /// <summary>The resolution of the decal region's textures (HDRP's WaterSurface.WaterDecalRegionResolution).</summary>
+        public enum WaterDecalRegionResolution
+        {
+            /// <summary>256 x 256 texels over the decal region.</summary>
+            [InspectorName("Low 256")]
+            Resolution256 = 256,
+            /// <summary>512 x 512 texels over the decal region.</summary>
+            [InspectorName("Medium 512")]
+            Resolution512 = 512,
+            /// <summary>1024 x 1024 texels over the decal region.</summary>
+            [InspectorName("High 1024")]
+            Resolution1024 = 1024,
+            /// <summary>2048 x 2048 texels over the decal region.</summary>
+            [InspectorName("Very High 2048")]
+            Resolution2048 = 2048,
+        }
+
+        /// <summary>This frame's decal region: its centre (world x, z) and size (m).</summary>
+        public void GetDecalRegion(out Vector2 center, out Vector2 size)
+        {
+            center = frameRegionCenter;
+            size = frameRegionSize;
+        }
+
+        /// <summary>The deformation texture over the decal region (R: height, m), or null without deformation.</summary>
+        public Texture GetDeformationBuffer()
+        {
+            return deformation && decalRegion != null ? decalRegion.deformation : null;
+        }
+
+        /// <summary>The decals' foam over the decal region (R: surface foam, G: deep foam), or null without foam.</summary>
+        public Texture GetFoamBuffer(out Vector2 foamArea)
+        {
+            foamArea = frameRegionSize;
+            return foam && decalRegion != null ? decalRegion.FoamBuffer : null;
+        }
+
         /// <summary>The surface's water level (m): the transform's height.</summary>
         public float waterLevel => transform.position.y;
 
@@ -274,6 +335,8 @@ namespace UnityEngine.Rendering.Universal
             s_Surfaces.Remove(this);
             simulation?.Release();
             simulation = null;
+            decalRegion?.Release();
+            decalRegion = null;
         }
 
         /// <summary>The surface's settings to HDRP's preset of a kind of water (the component's menu, GameObject > Rendering > PURR Water Surface).</summary>
@@ -516,7 +579,8 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>
         /// The water surface's height (world y, m) at a world position, as rendered - waves included: exact for Mobile
         /// quality; High quality reads the GPU simulation back (a frame or two late; the first call answers the water level).
-        /// Ask every frame for floating objects.
+        /// Ask every frame for floating objects. PURR Water Decals' deformation counts on High quality (the same readback);
+        /// Mobile quality answers the waves without it.
         /// </summary>
         public float GetHeight(Vector3 positionWS)
         {

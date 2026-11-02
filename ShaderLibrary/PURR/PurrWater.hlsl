@@ -76,6 +76,50 @@ bool PurrWaterInside(float2 xz, float margin)
     return _PurrWaterOrigin.w < 0.5 || all(abs(xz) <= _PurrWaterExtent.xy + margin);
 }
 
+// ---- PURR Water Decals (PurrWaterDecalSystem): the deformation and foam of the decal region (world x, z) ----
+float4 _PurrWaterDecalRegion;  // xy: the region's centre (world x, z), zw: 1 / its size (m)
+float4 _PurrWaterDecalParams;  // x: 1 = deformation, y: 1 = decal foam, z: the decals' largest amplitude (m)
+TEXTURE2D(_PurrWaterDeformation);    // R: height (m)
+TEXTURE2D(_PurrWaterDeformationSG);  // RG: its surface gradient (dh/dx, dh/dz; world axes)
+TEXTURE2D(_PurrWaterFoamRegion);     // R: surface foam, G: deep foam
+SAMPLER(s_purr_water_linear_clamp_sampler);
+
+// the decal region's uv at a water-space position; false outside the region
+bool PurrWaterDecalUV(float2 xz, out float2 uv)
+{
+    float2 d = float2(xz.x * _PurrWaterAxes.x + xz.y * _PurrWaterAxes.z, xz.x * _PurrWaterAxes.y + xz.y * _PurrWaterAxes.w);
+    uv = (_PurrWaterOrigin.xz + d - _PurrWaterDecalRegion.xy) * _PurrWaterDecalRegion.zw + 0.5;
+    return all(uv == saturate(uv));
+}
+
+// the decals' deformation (m) at a water-space position (HDRP's EvaluateWaterDeformation)
+float PurrWaterDeformation(float2 xz)
+{
+    float2 uv;
+    if (_PurrWaterDecalParams.x < 0.5 || !PurrWaterDecalUV(xz, uv))
+        return 0.0;
+    return SAMPLE_TEXTURE2D_LOD(_PurrWaterDeformation, s_purr_water_linear_clamp_sampler, uv, 0).r;
+}
+
+// the deformation's surface gradient in water space (added to the waves')
+float2 PurrWaterDeformationGradient(float2 xz)
+{
+    float2 uv;
+    if (_PurrWaterDecalParams.x < 0.5 || !PurrWaterDecalUV(xz, uv))
+        return 0.0;
+    float2 g = SAMPLE_TEXTURE2D_LOD(_PurrWaterDeformationSG, s_purr_water_linear_clamp_sampler, uv, 0).rg;
+    return float2(dot(g, _PurrWaterAxes.xy), dot(g, _PurrWaterAxes.zw));
+}
+
+// the decals' foam: x surface, y deep (HDRP's foam region)
+float2 PurrWaterDecalFoam(float2 xz)
+{
+    float2 uv;
+    if (_PurrWaterDecalParams.y < 0.5 || !PurrWaterDecalUV(xz, uv))
+        return 0.0;
+    return saturate(SAMPLE_TEXTURE2D_LOD(_PurrWaterFoamRegion, s_purr_water_linear_clamp_sampler, uv, 0).rg);
+}
+
 // ---- High: HDRP's FFT bands ----
 float4 PurrWaterBand(int b)
 {
@@ -204,7 +248,7 @@ float PurrWaterSurfaceHeight(float3 positionWS)
 #else
     d = PurrWaterDisplacementFFT(p, 0.0);
 #endif
-    return _PurrWaterOrigin.y + d.y;
+    return _PurrWaterOrigin.y + d.y + PurrWaterDeformation(p);
 }
 
 // a world position lies in the water body (below the surface, above the volume's bottom, inside a finite extent)
