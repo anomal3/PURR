@@ -1,13 +1,10 @@
 using System;
 using UnityEngine;
 using UnityEngine.Scripting.APIUpdating;
-using UnityEngine.U2D;
 using Unity.Collections;
 
 #if UNITY_EDITOR
-using System.Linq;
 using UnityEditor;
-using UnityEditor.Rendering.Universal;
 using UnityEditor.EditorTools;
 #endif
 
@@ -19,7 +16,7 @@ namespace UnityEngine.Rendering.Universal
     [CoreRPHelpURL("2DShadows", "com.unity.render-pipelines.universal")]
     [ExecuteInEditMode]
     [DisallowMultipleComponent]
-
+    [Icon("UnityEngine/UI/Shadow Icon")]
     [AddComponentMenu("Rendering/2D/Shadow Caster 2D")]
     [MovedFrom(false, "UnityEngine.Experimental.Rendering.Universal", "com.unity.render-pipelines.universal")]
 
@@ -33,10 +30,11 @@ namespace UnityEngine.Rendering.Universal
             Version_2 = 2,
             Version_3 = 3,
             Version_4 = 4,
-            Version_5 = 5
+            Version_5 = 5,
+            Version_6 = 6,
         }
 
-        const ComponentVersions k_CurrentComponentVersion = ComponentVersions.Version_5;
+        const ComponentVersions k_CurrentComponentVersion = ComponentVersions.Version_6;
         [SerializeField] ComponentVersions m_ComponentVersion = ComponentVersions.Version_Unserialized;
 
         internal enum ShadowCastingSources
@@ -94,17 +92,32 @@ namespace UnityEngine.Rendering.Universal
         [SerializeReference] ShadowShape2DProvider m_ShadowShape2DProvider;
         [SerializeField] ShadowCastingSources m_ShadowCastingSource = (ShadowCastingSources)(-1);
 
-        [SerializeField] internal ShadowMesh2D m_ShadowMesh;
+        [SerializeReference] internal ShadowMesh2D m_ShadowMesh;
         [SerializeField] ShadowCastingOptions m_CastingOption = ShadowCastingOptions.CastShadow;
 
         [SerializeField] internal float m_PreviousTrimEdge = 0;
         [SerializeField] internal int m_PreviousEdgeProcessing;
         [SerializeField] internal int m_PreviousShadowCastingSource;
         [SerializeField] internal Component m_PreviousShadowShape2DSource = null;
+        [SerializeField] internal int m_PreviousShadowShape2DProviderHash;
+
+#if UNITY_EDITOR
+        [SerializeReference] internal Shadow2DProviderSources m_SelectionSources = new Shadow2DProviderSources();
+#endif
 
         internal ShadowCasterGroup2D m_ShadowCasterGroup = null;
         internal ShadowCasterGroup2D m_PreviousShadowCasterGroup = null;
 
+        internal bool isTransformable
+        {
+            get
+            {
+                if (m_ShadowMesh != null)
+                    return m_ShadowMesh.isTransformable;
+                else
+                    return true;  // This is the old default
+            }
+        }
 
         internal bool m_ForceShadowMeshRebuild;
 
@@ -195,9 +208,10 @@ namespace UnityEngine.Rendering.Universal
         }
 
         /// <summary>
-        /// If selfShadows is true, useRendererSilhoutte specifies that the renderer's sihouette should be considered part of the shadow. If selfShadows is false, useRendererSilhoutte specifies that the renderer's sihouette should be excluded from the shadow
+        /// This property is obsolete and no longer has any effect. Its functionality has been removed because it is no longer required.
+        /// To achieve similar behavior, add a ShadowCaster2D component to an empty parent GameObject instead.
         /// </summary>
-        [Obsolete("useRendererSilhoutte is deprecated. Use selfShadows instead. #from(2023.1)")]
+        [Obsolete("useRendererSilhouette is obsolete and no longer has any effect. To achieve similar behavior, add a ShadowCaster2D component to an empty parent GameObject. #from(2023.1)")]
         public bool useRendererSilhouette
         {
             set { m_UseRendererSilhouette = value; }
@@ -272,6 +286,10 @@ namespace UnityEngine.Rendering.Universal
 
         internal bool IsLit(Light2D light)
         {
+            // Global lights do not cast shadows
+            if (light.lightType == Light2D.LightType.Global)
+                return false;
+
             // Oddly adding and subtracting vectors is expensive here because of the new structures created...
             Vector3 deltaPos;
             deltaPos.x = light.boundingSphere.position.x - boundingSphere.position.x;
@@ -375,20 +393,8 @@ namespace UnityEngine.Rendering.Universal
 
             if (m_ShadowMesh == null)
             {
-                ShadowMesh2D newShadowMesh = new ShadowMesh2D();
-                SetShadowShape(newShadowMesh);
-                m_ShadowMesh = newShadowMesh;
+                m_ShadowMesh = new ShadowMesh2D();
             }
-#if UNITY_EDITOR
-            // This step is required in case of copy/pasting an object with a shadow caster.
-            else
-            {
-                ShadowMesh2D newShadowMesh = new ShadowMesh2D();
-                newShadowMesh.CopyFrom(m_ShadowMesh);
-                m_ShadowMesh = newShadowMesh;
-            }
-#endif
-
 #if USING_PHYSICS2D_MODULE
             else
             {
@@ -397,6 +403,18 @@ namespace UnityEngine.Rendering.Universal
                     bounds = collider.bounds;
             }
 #endif
+
+            if (m_ShadowMesh.trimEdge == ShadowMesh2D.k_TrimEdgeUninitialized)
+                SetShadowShape(m_ShadowMesh);
+        }
+
+        internal void EnsureMeshInitialized()
+        {
+            if (m_ShadowMesh == null)
+                m_ShadowMesh = new ShadowMesh2D();
+
+            if (m_ShadowMesh.trimEdge == ShadowMesh2D.k_TrimEdgeUninitialized)
+                SetShadowShape(m_ShadowMesh);
         }
 
         /// <summary>
@@ -404,7 +422,7 @@ namespace UnityEngine.Rendering.Universal
         /// </summary>
         protected void OnEnable()
         {
-            if (m_ShadowShape2DProvider != null)
+            if (m_ShadowShape2DProvider != null && m_ShadowShape2DComponent != null)
                 m_ShadowShape2DProvider.Enabled(m_ShadowShape2DComponent, m_ShadowMesh);
 
             m_ShadowCasterGroup = null;
@@ -422,7 +440,7 @@ namespace UnityEngine.Rendering.Universal
         {
             ShadowCasterGroup2DManager.RemoveFromShadowCasterGroup(this, m_ShadowCasterGroup);
 
-            if (m_ShadowShape2DProvider != null)
+            if (m_ShadowShape2DProvider != null && m_ShadowShape2DComponent != null)
                 m_ShadowShape2DProvider.Disabled(m_ShadowShape2DComponent, m_ShadowMesh);
 
 #if UNITY_EDITOR
@@ -442,6 +460,8 @@ namespace UnityEngine.Rendering.Universal
             bool rebuildMesh = LightUtility.CheckForChange((int)m_ShadowCastingSource, ref m_PreviousShadowCastingSource);
             rebuildMesh |= LightUtility.CheckForChange((int)edgeProcessing, ref m_PreviousEdgeProcessing);
             rebuildMesh |= edgeProcessing != EdgeProcessing.None && LightUtility.CheckForChange(trimEdge, ref m_PreviousTrimEdge);
+            int providerHash = m_ShadowShape2DProvider != null ? m_ShadowShape2DProvider.TypeIdentifierHash : 0;
+            rebuildMesh |= LightUtility.CheckForChange(providerHash, ref m_PreviousShadowShape2DProviderHash);
             rebuildMesh |= m_ForceShadowMeshRebuild;
 
             if (m_ShadowCastingSource == ShadowCastingSources.ShapeEditor)
@@ -489,7 +509,7 @@ namespace UnityEngine.Rendering.Universal
 
 
 #if UNITY_EDITOR
-        internal void DrawPreviewOutline(Transform t, float trimionDistance)
+        internal void DrawPreviewOutline(Matrix4x4 previewMat, float trimionDistance)
         {
             Vector3[] vertices = mesh.vertices;
             int[] triangles = mesh.triangles;
@@ -514,14 +534,9 @@ namespace UnityEngine.Rendering.Universal
                 Vector3 trimPt1 = new Vector3(pt1.x + trimionDistance * tan1.x, pt1.y + trimionDistance * tan1.y, 0);
                 Vector3 trimPt2 = new Vector3(pt2.x + trimionDistance * tan2.x, pt2.y + trimionDistance * tan2.y, 0);
 
-                bool flipX, flipY;
-                m_ShadowMesh.GetFlip(out flipX, out flipY);
-                Vector3 scale = new Vector3(t.lossyScale.x * (flipX ? -1 : 1), t.lossyScale.y * (flipY ? -1 : 1), 1);
-                Matrix4x4 mat = Matrix4x4.TRS(t.position, t.rotation, scale);
-
-                trimPt0 = mat.MultiplyPoint(trimPt0);
-                trimPt1 = mat.MultiplyPoint(trimPt1);
-                trimPt2 = mat.MultiplyPoint(trimPt2);
+                trimPt0 = previewMat.MultiplyPoint(trimPt0);
+                trimPt1 = previewMat.MultiplyPoint(trimPt1);
+                trimPt2 = previewMat.MultiplyPoint(trimPt2);
 
                 if (pt0.z == 0 && pt1.z == 0)
                     Handles.DrawAAPolyLine(4, new Vector3[] { trimPt0, trimPt1 });
@@ -536,10 +551,20 @@ namespace UnityEngine.Rendering.Universal
         {
             if (m_ShadowMesh != null && mesh != null && m_ShadowCastingSource != ShadowCastingSources.None && enabled)
             {
+
+                Matrix4x4 outlineMat = Matrix4x4.identity;
+                if (isTransformable)
+                {
+                    bool flipX, flipY;
+                    m_ShadowMesh.GetFlip(out flipX, out flipY);
+                    Vector3 scale = new Vector3(transform.lossyScale.x * (flipX ? -1 : 1), transform.lossyScale.y * (flipY ? -1 : 1), 1);
+                    outlineMat = Matrix4x4.TRS(transform.position, transform.rotation, scale);
+                }
+                
                 if (edgeProcessing == EdgeProcessing.None)
-                    DrawPreviewOutline(transform, trimEdge);
+                    DrawPreviewOutline(outlineMat, trimEdge);
                 else
-                    DrawPreviewOutline(transform, 0);
+                    DrawPreviewOutline(outlineMat, 0);
             }
         }
 
@@ -551,6 +576,7 @@ namespace UnityEngine.Rendering.Universal
             m_PreviousShadowCasterGroup = null;
             m_PreviousShadowCastingSource = -1;
             m_PreviousShadowShape2DSource = null;
+            m_PreviousShadowShape2DProviderHash = 0;
             m_PreviousTrimEdge = 0;
             m_PreviousEdgeProcessing = -1;
             m_ForceShadowMeshRebuild = true;
@@ -580,19 +606,35 @@ namespace UnityEngine.Rendering.Universal
 #if UNITY_EDITOR
         private void OnSortingLayerAdded(SortingLayer layer)
         {
-            m_ApplyToSortingLayers = m_ApplyToSortingLayers.Append(layer.id).ToArray();
+            var newArray = new int[m_ApplyToSortingLayers.Length + 1];
+            for (int i = 0; i < m_ApplyToSortingLayers.Length; i++)
+            {
+                newArray[i] = m_ApplyToSortingLayers[i];
+            }
+            newArray[m_ApplyToSortingLayers.Length] = layer.id;
+            m_ApplyToSortingLayers = newArray;
         }
 
         private void OnSortingLayerRemoved(SortingLayer layer)
         {
-            m_ApplyToSortingLayers = m_ApplyToSortingLayers.Where(x => x != layer.id && SortingLayer.IsValid(x)).ToArray();
+            var tempList = new System.Collections.Generic.List<int>();
+            foreach (var x in m_ApplyToSortingLayers)
+            {
+                if (x != layer.id && SortingLayer.IsValid(x))
+                    tempList.Add(x);
+            }
+            m_ApplyToSortingLayers = tempList.ToArray();
         }
 #endif
+
 
         /// <inheritdoc/>
         public void OnBeforeSerialize()
         {
             m_ComponentVersion = k_CurrentComponentVersion;
+
+            if (m_ShadowMesh != null)
+                m_ShadowMesh.OnBeforeSerialize();
         }
 
         /// <inheritdoc/>
@@ -617,11 +659,24 @@ namespace UnityEngine.Rendering.Universal
                 else
                     m_CastingOption = ShadowCastingOptions.NoShadow;
             }
-            if(m_ComponentVersion < ComponentVersions.Version_3)
+            if (m_ComponentVersion < ComponentVersions.Version_3)
             {
                 m_ShadowMesh = null;
                 m_ForceShadowMeshRebuild = true;
             }
+
+            if (m_ComponentVersion < ComponentVersions.Version_6)
+            {
+#if UNITY_EDITOR
+                if (m_ShadowCastingSource == ShadowCastingSources.ShapeProvider)
+                    m_SelectionSources.selectedHashCode = LightUtility.ProviderToHash(shadowShape2DProvider, shadowShape2DComponent);
+                else
+                    m_SelectionSources.selectedHashCode = (int)m_ShadowCastingSource;
+#endif
+            }
+
+            if(m_ShadowMesh != null)
+                m_ShadowMesh.OnAfterDeserialize();
         }
     }
 }

@@ -221,9 +221,9 @@ namespace UnityEditor.Rendering.Universal.ShaderGraph
             get
             {
                 if (surfaceType == SurfaceType.Transparent)
-                    return $"{RenderType.Transparent}";
+                    return $"{UnityEditor.ShaderGraph.RenderType.Transparent}";
                 else
-                    return $"{RenderType.Opaque}";
+                    return $"{UnityEditor.ShaderGraph.RenderType.Opaque}";
             }
         }
 
@@ -1368,7 +1368,7 @@ namespace UnityEditor.Rendering.Universal.ShaderGraph
                 fieldDependencies = CoreFieldDependencies.Default,
 
                 // Conditional State
-                renderStates = CoreRenderStates.ScenePicking(target),
+                renderStates = CoreRenderStates.ScenePicking2D,
                 pragmas = CorePragmas._2DDefault,
                 defines = new DefineCollection { CoreDefines.ScenePicking, { CoreKeywordDescriptors.AlphaClipThreshold, 0 } },
                 keywords = new KeywordCollection(),
@@ -1421,6 +1421,7 @@ namespace UnityEditor.Rendering.Universal.ShaderGraph
 
         public static readonly BlockFieldDescriptor[] FragmentDepthNormals = new BlockFieldDescriptor[]
         {
+            BlockFields.SurfaceDescription.Smoothness,
             BlockFields.SurfaceDescription.NormalOS,
             BlockFields.SurfaceDescription.NormalTS,
             BlockFields.SurfaceDescription.NormalWS,
@@ -1678,12 +1679,20 @@ namespace UnityEditor.Rendering.Universal.ShaderGraph
 
             return result;
         }
+
+        public static RenderStateCollection ScenePicking2D = new RenderStateCollection
+        {
+            { RenderState.Cull(Cull.Back), new FieldCondition(Fields.DoubleSided, false) },
+            { RenderState.Cull(Cull.Off), new FieldCondition(Fields.DoubleSided, true) },
+        };
     }
     #endregion
 
     #region Pragmas
     static class CorePragmas
     {
+        public static PragmaDescriptor MultiCompileAppSpacewarpTransparent => new PragmaDescriptor { value = "multi_compile _ APPLICATION_SPACE_WARP_MOTION_TRANSPARENT" };
+
         public static readonly PragmaCollection Default = new PragmaCollection
         {
             { Pragma.Target(ShaderModel.Target20) },
@@ -1711,6 +1720,7 @@ namespace UnityEditor.Rendering.Universal.ShaderGraph
         {
             { Pragma.Target(ShaderModel.Target35) },
             { Pragma.MultiCompileInstancing },
+            { MultiCompileAppSpacewarpTransparent },
             { Pragma.Vertex("vert") },
             { Pragma.Fragment("frag") },
         };
@@ -1718,6 +1728,7 @@ namespace UnityEditor.Rendering.Universal.ShaderGraph
         public static readonly PragmaCollection Forward = new PragmaCollection
         {
             { Pragma.Target(ShaderModel.Target20) },
+            { Pragma.TargetForKeyword(ShaderModel.Target45, ShaderKeywordStrings.DEPTH_AS_INPUT_ATTACHMENT_MSAA) },
             { Pragma.MultiCompileInstancing },
             { Pragma.InstancingOptions(InstancingOptions.RenderingLayer) },
             { Pragma.Vertex("vert") },
@@ -1773,6 +1784,7 @@ namespace UnityEditor.Rendering.Universal.ShaderGraph
         const string kFog = "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl";
         const string kRenderingLayers = "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl";
         const string kProbeVolumes = "Packages/com.unity.render-pipelines.universal/ShaderLibrary/ProbeVolumeVariants.hlsl";
+        const string kGbufferOutputFormat = "Packages/com.unity.render-pipelines.universal/ShaderLibrary/GBufferOutputFormat.hlsl";
 
         public static readonly IncludeCollection CorePregraph = new IncludeCollection
         {
@@ -1912,6 +1924,11 @@ namespace UnityEditor.Rendering.Universal.ShaderGraph
         public static readonly IncludeCollection LODCrossFade = new IncludeCollection
         {
             { kLODCrossFade, IncludeLocation.Pregraph }
+        };
+
+        public static readonly IncludeCollection GBufferOutputFormat = new IncludeCollection
+        {
+            { kGbufferOutputFormat, IncludeLocation.Postgraph, true }
         };
     }
     #endregion
@@ -2393,6 +2410,25 @@ namespace UnityEditor.Rendering.Universal.ShaderGraph
             definition = KeywordDefinition.MultiCompile,
             scope = KeywordScope.Global,
             stages = KeywordShaderStage.Fragment,
+        };
+
+        public static readonly KeywordDescriptor ScreenSpaceReflection = new KeywordDescriptor()
+        {
+            displayName = "Screen Space Reflection",
+            referenceName = "_SCREEN_SPACE_REFLECTION",
+            type = KeywordType.Boolean,
+            definition = KeywordDefinition.MultiCompile,
+            scope = KeywordScope.Global,
+            stages = KeywordShaderStage.Fragment,
+        };
+
+        public static readonly KeywordDescriptor WriteSmoothness = new KeywordDescriptor()
+        {
+            displayName = "Write Smoothness",
+            referenceName = "_WRITE_SMOOTHNESS",
+            type = KeywordType.Boolean,
+            definition = KeywordDefinition.MultiCompile,
+            scope = KeywordScope.Global,
         };
 
         public static readonly KeywordDescriptor UseLegacyLightmaps = new KeywordDescriptor()

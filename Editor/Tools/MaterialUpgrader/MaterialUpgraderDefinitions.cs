@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.CompilerServices;
+using UnityEditor.Rendering.Universal.ShaderGUI;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -400,14 +401,16 @@ namespace UnityEditor.Rendering.Universal
             }
             else
             {
-                RenameShader(oldShaderName, ShaderUtils.GetShaderPath(ShaderPathID.ParticlesLit),
-                    UpdateStandardSurface);
+                RenameShader(oldShaderName, ShaderUtils.GetShaderPath(ShaderPathID.ParticlesLit), UpdateStandardSurface);
                 RenameFloat("_Glossiness", "_Smoothness");
             }
 
             RenameTexture("_MainTex", "_BaseMap");
             RenameColor("_Color", "_BaseColor");
             RenameFloat("_FlipbookMode", "_FlipbookBlending");
+
+            // Forward the _EMISSION keyword state from old shader to new shader
+            TransferKeyword("_EMISSION");
         }
 
         /// <summary>
@@ -417,7 +420,9 @@ namespace UnityEditor.Rendering.Universal
         public static void UpdateStandardSurface(Material material)
         {
             UpdateSurfaceBlendModes(material);
+            ParticleGUI.SetupMaterialWithColorMode(material);
             MaterialUpgradeUtils.DisableKeywords(material);
+            FixEmissiveFlags(material);
         }
 
         /// <summary>
@@ -427,7 +432,40 @@ namespace UnityEditor.Rendering.Universal
         public static void UpdateUnlit(Material material)
         {
             UpdateSurfaceBlendModes(material);
+            ParticleGUI.SetupMaterialWithColorMode(material);
             MaterialUpgradeUtils.DisableKeywords(material);
+            FixEmissiveFlags(material);
+        }
+
+        /// <summary>
+        /// Fixes emission keyword and global illumination flags on the upgraded material.
+        /// Call this in the finalizer after the _EMISSION keyword has been forwarded.
+        /// </summary>
+        /// <param name="material">The upgraded material with the new shader.</param>
+        static void FixEmissiveFlags(Material material)
+        {
+            if (material == null)
+                return;
+
+            // If _EMISSION keyword is enabled, ensure globalIlluminationFlags are set correctly
+            if (material.IsKeywordEnabled("_EMISSION"))
+            {
+                LightingSettings lightingSettingsOrDefaultsFallback = Lightmapping.GetLightingSettingsOrDefaultsFallback();
+                MaterialGlobalIlluminationFlags materialGlobalIlluminationFlags =
+                    (lightingSettingsOrDefaultsFallback.realtimeGI ? MaterialGlobalIlluminationFlags.RealtimeEmissive :
+                    (lightingSettingsOrDefaultsFallback.bakedGI ? MaterialGlobalIlluminationFlags.BakedEmissive :
+                    MaterialGlobalIlluminationFlags.None));
+                material.globalIlluminationFlags = materialGlobalIlluminationFlags;
+            }
+
+            // Fix emission checkbox appearing enabled after conversion when it was disabled in BiRP.
+            // BiRP Particles that never had emission toggled in inspector have None flags by default,
+            // but the emission checkbox checks if flags != EmissiveIsBlack (see MaterialEditor.EmissionEnabledProperty).
+            // Set EmissiveIsBlack to match what BiRP Standard does when emission is unchecked.
+            else if (material.globalIlluminationFlags == MaterialGlobalIlluminationFlags.None)
+            {
+                material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.EmissiveIsBlack;
+            }
         }
 
         /// <summary>
@@ -462,7 +500,11 @@ namespace UnityEditor.Rendering.Universal
                     material.SetFloat("_Surface", (int)UpgradeSurfaceType.Transparent);
                     material.SetFloat("_Blend", (int)UpgradeBlendMode.Additive);
                     break;
-                case 5: // sub > none
+                case 5: // sub > transparent with Subtractive color mode
+                    material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                    material.SetFloat("_Surface", (int)UpgradeSurfaceType.Transparent);
+                    material.SetFloat("_Blend", (int)UpgradeBlendMode.Alpha);
+                    material.SetFloat("_ColorMode", 2f); // ParticleGUI.ColorMode.Subtractive
                     break;
                 case 6: // mod > multiply
                     material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
@@ -495,6 +537,71 @@ namespace UnityEditor.Rendering.Universal
             RenameShader(oldShaderName, "Universal Render Pipeline/Autodesk Interactive/AutodeskInteractive", MaterialUpgradeUtils.DisableKeywords);
         }
 
+        private bool TryGetShaderUpgrade(Material material, out Shader shader)
+        {
+            if (material == null)
+            {
+                shader = null;
+                return false;
+            }
+            if (!GraphicsSettings.TryGetRenderPipelineSettings<UniversalRenderPipelineEditorShaders>(out var settings))
+            {
+                shader = null;
+                return false;
+            }
+            shader = null;
+            var legacyRenderingMode = (LegacyRenderingMode)material.GetFloat("_Mode");
+            switch (legacyRenderingMode)
+            {
+                case LegacyRenderingMode.Opaque:
+                    shader = settings.autodeskInteractiveShader;
+                    break;
+                case LegacyRenderingMode.Cutout:
+                    shader = settings.autodeskInteractiveMaskedShader;
+                    break;
+                case LegacyRenderingMode.Fade:
+                    shader = settings.autodeskInteractiveTransparentShader;
+                    break;
+                case LegacyRenderingMode.Transparent:
+                    shader = settings.autodeskInteractiveTransparentShader;
+                    break;
+            }
+            return true;
+        }
+        /// <inheritdoc/>
+        public override void Upgrade(Material material, UpgradeFlags flags)
+        {
+            if (material == null)
+                throw new ArgumentNullException(nameof(material));
+
+            if (!TryGetShaderUpgrade(material, out var shader))
+            {
+                Debug.LogError($"Unable to find destination shader {NewShaderPath} when trying to upgrade {material.name}");
+                return;
+            }
+
+            Material newMaterial;
+            if ((flags & UpgradeFlags.CleanupNonUpgradedProperties) != 0)
+            {
+                newMaterial = new Material(shader);
+            }
+            else
+            {
+                newMaterial = UnityEngine.Object.Instantiate(material) as Material;
+                newMaterial.shader = shader;
+            }
+
+            Convert(material, newMaterial);
+
+            // Material Variants will not change the shader as is a parent only thing
+            if (material.parent == null)
+                material.shader = shader;
+
+            material.CopyPropertiesFromMaterial(newMaterial);
+            UnityEngine.Object.DestroyImmediate(newMaterial);
+
+            Finalizer?.Invoke(material);
+        }
         /// <inheritdoc/>
         public override void Convert(Material srcMaterial, Material dstMaterial)
         {
@@ -508,20 +615,24 @@ namespace UnityEditor.Rendering.Universal
             dstMaterial.SetVector("_UvOffset", srcMaterial.GetTextureOffset("_MainTex"));
             dstMaterial.SetVector("_UvTiling", srcMaterial.GetTextureScale("_MainTex"));
 
+            if (!TryGetShaderUpgrade(srcMaterial, out var shader))
+            {
+                return;
+            }
             var legacyRenderingMode = (LegacyRenderingMode)srcMaterial.GetFloat("_Mode");
             switch (legacyRenderingMode)
             {
                 case LegacyRenderingMode.Opaque:
-                    RenameShader(OldShaderPath, GraphicsSettings.GetRenderPipelineSettings<UniversalRenderPipelineEditorShaders>().autodeskInteractiveShader.name, MaterialUpgradeUtils.DisableKeywords);
                     break;
                 case LegacyRenderingMode.Cutout:
-                    RenameShader(OldShaderPath, GraphicsSettings.GetRenderPipelineSettings<UniversalRenderPipelineEditorShaders>().autodeskInteractiveMaskedShader.name, MaterialUpgradeUtils.DisableKeywords);
                     dstMaterial.SetFloat("_UseOpacityMap", .0f);
                     dstMaterial.SetFloat("_OpacityThreshold", srcMaterial.GetFloat("_Cutoff"));
                     break;
                 case LegacyRenderingMode.Fade:
+                    dstMaterial.SetFloat("_UseOpacityMap", .0f);
+                    dstMaterial.SetFloat("_Opacity", srcMaterial.GetColor("_Color").a);
+                    break;
                 case LegacyRenderingMode.Transparent:
-                    RenameShader(OldShaderPath, GraphicsSettings.GetRenderPipelineSettings<UniversalRenderPipelineEditorShaders>().autodeskInteractiveTransparentShader.name, MaterialUpgradeUtils.DisableKeywords);
                     dstMaterial.SetFloat("_UseOpacityMap", .0f);
                     dstMaterial.SetFloat("_Opacity", srcMaterial.GetColor("_Color").a);
                     break;

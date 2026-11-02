@@ -57,6 +57,8 @@ namespace UnityEngine.Rendering.Universal
             internal static readonly ProfilingSampler setEditorTarget = new ProfilingSampler($"Set Editor Target");
         }
 
+        internal string name { get; set; } 
+
         /// <summary>
         /// This setting controls if the camera editor should display the camera stack category.
         /// If your scriptable renderer is not supporting stacking this one should return 0.
@@ -132,12 +134,23 @@ namespace UnityEngine.Rendering.Universal
             /// <seealso cref="CameraRenderType"/>
             /// <seealso cref="UniversalAdditionalCameraData.cameraStack"/>
             [Obsolete("cameraStacking has been deprecated use SupportedCameraRenderTypes() in ScriptableRenderer instead. #from(2022.2) #breakingFrom(2023.1)", true)]
-            public bool cameraStacking { get; set; } = false;
+            public bool cameraStacking { get; set; } = false;            
 
             /// <summary>
             /// This setting controls if the Universal Render Pipeline asset should expose the MSAA option.
             /// </summary>
             public bool msaa { get; set; } = true;
+
+            // Keeping these internal for now to validate the API. Once these would become public, carefully decide which setters should remain internal (with public getter).
+            internal bool overlayCamera { get; set; } = false;
+            internal bool supportsHDR { get; set; } = false;
+            internal bool postProcessing { get; set; } = false;
+            internal bool upscaling { get; set; } = false;
+            internal bool gpuOcclusionCulling { get; set; } = false;
+            internal bool antiAliasing { get; set; } = false;
+            internal bool cameraOpaqueTexture { get; set; } = false;
+            internal bool cameraDepthTexture { get; set; } = false;
+            internal bool deferredLighting { get; set; } = false;
         }
 
         /// <summary>
@@ -151,6 +164,14 @@ namespace UnityEngine.Rendering.Universal
         /// Similar to https://docs.unity3d.com/ScriptReference/Camera-current.html
         /// </summary>
         internal static ScriptableRenderer current = null;
+
+#if UNITY_EDITOR
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterAssembliesLoaded)]
+        static void ResetStaticsOnLoad()
+        {
+            current = null;
+        }
+#endif
 
         internal static void SetCameraMatrices(RasterCommandBuffer cmd, UniversalCameraData cameraData, bool setInverseMatrices, bool isTargetFlipped)
         {
@@ -223,10 +244,15 @@ namespace UnityEngine.Rendering.Universal
                 cameraWidth = (float)cameraTargetSizeCopy.x;
                 cameraHeight = (float)cameraTargetSizeCopy.y;
 
-                useRenderPassEnabled = false;
-            }
+                // pixelWidth/Height is derived from xr.GetViewport() and encodes renderViewportScale (which also handles dynamic res)
+                scaledCameraTargetWidth = cameraData.pixelWidth;
+                scaledCameraTargetHeight = cameraData.pixelHeight;
 
-            if (camera.allowDynamicResolution)
+                // Multi-pass needs to set unity_StereoEyeIndex builtin param for skybox-panoramic.shader to work correctly (UUM-120719)
+                if (!cameraData.xr.singlePassEnabled)
+                    cmd.SetGlobalVector(XRBuiltinShaderConstants.unity_StereoEyeIndex, new Vector4(cameraData.xr.multipassId, 0, 0, 0));
+            }
+            else if (camera.allowDynamicResolution)
             {
                 scaledCameraTargetWidth *= ScalableBufferManager.widthScaleFactor;
                 scaledCameraTargetHeight *= ScalableBufferManager.heightScaleFactor;
@@ -237,7 +263,9 @@ namespace UnityEngine.Rendering.Universal
             float invNear = Mathf.Approximately(near, 0.0f) ? 0.0f : 1.0f / near;
             float invFar = Mathf.Approximately(far, 0.0f) ? 0.0f : 1.0f / far;
             float isOrthographic = camera.orthographic ? 1.0f : 0.0f;
-
+#if (UNITY_META_QUEST)
+            cmd.SetKeyword(ShaderGlobalKeywords.META_QUEST_ORTHO_PROJ, camera.orthographic);
+#endif
             // From http://www.humus.name/temp/Linearize%20depth.txt
             // But as depth component textures on OpenGL always return in 0..1 range (as in D3D), we have to use
             // the same constants for both D3D and OpenGL here.
@@ -287,11 +315,26 @@ namespace UnityEngine.Rendering.Universal
             cmd.SetGlobalVector(ShaderPropertyId.rtHandleScale, Vector4.one);
 
             // Calculate a bias value which corrects the mip lod selection logic when image scaling is active.
-            // We clamp this value to 0.0 or less to make sure we don't end up reducing image detail in the downsampling case.
-            float mipBias = Math.Min((float)-Math.Log(cameraWidth / scaledCameraTargetWidth, 2.0f), 0.0f);
-            // Temporal Anti-aliasing can use negative mip bias to increase texture sharpness and new information for the jitter.
-            float taaMipBias = Math.Min(cameraData.taaSettings.mipBias, 0.0f);
-            mipBias = Math.Min(mipBias, taaMipBias);
+            float mipBias;
+#if ENABLE_UPSCALER_FRAMEWORK
+            IUpscaler activeUpscaler = UniversalRenderPipeline.upscaling?.activeUpscaler;
+            if (activeUpscaler != null && activeUpscaler.isTemporal && cameraData.imageScalingMode == ImageScalingMode.Upscaling)
+            {
+                // Temporal upscaler is active - use its mip bias calculation directly, bypassing TAA settings
+                Vector2Int preRes = new Vector2Int((int)scaledCameraTargetWidth, (int)scaledCameraTargetHeight);
+                Vector2Int postRes = new Vector2Int((int)cameraWidth, (int)cameraHeight);
+                mipBias = activeUpscaler.CalculateMipBias(preRes, postRes);
+            }
+            else
+#endif
+            {
+                // Combine image scaling bias with TAA mip bias
+                // We clamp this value to 0.0 or less to make sure we don't end up reducing image detail in the downsampling case.
+                mipBias = Math.Min((float)-Math.Log(cameraWidth / scaledCameraTargetWidth, 2.0f), 0.0f);
+                // Temporal Anti-aliasing can use negative mip bias to increase texture sharpness and new information for the jitter.
+                float taaMipBias = Math.Min(cameraData.taaSettings.mipBias, 0.0f);
+                mipBias = Math.Min(mipBias, taaMipBias);
+            }
             cmd.SetGlobalVector(ShaderPropertyId.globalMipBias, new Vector2(mipBias, Mathf.Pow(2.0f, mipBias)));
 
             //Set per camera matrices.
@@ -430,6 +473,8 @@ namespace UnityEngine.Rendering.Universal
         /// <seealso cref="SupportedRenderingFeatures"/>
         public RenderingFeatures supportedRenderingFeatures { get; set; } = new RenderingFeatures();
 
+        internal virtual void UpdateSupportedRenderingFeatures() { }
+
         /// <summary>
         /// List of unsupported Graphics APIs for this renderer.The scriptable renderer framework will use the returned information
         /// to adjust things like inspectors, etc.
@@ -444,13 +489,12 @@ namespace UnityEngine.Rendering.Universal
         // Trying to access the camera target before or after might be that the pipeline texture have already been disposed.
         bool m_IsPipelineExecuting = false;
 
-        internal bool useRenderPassEnabled = false;
-
         ContextContainer m_frameData = new();
         internal ContextContainer frameData => m_frameData;
 
-        private static Plane[] s_Planes = new Plane[6];
-        private static Vector4[] s_VectorPlanes = new Vector4[6];
+        // Scratch buffers for SetPerCameraClippingPlaneProperties  to avoid per-call allocations
+        private static readonly Plane[] s_Planes = new Plane[6];
+        private static readonly Vector4[] s_VectorPlanes = new Vector4[6];
 
         /// <summary>
         /// In URP RenderGraph (likely not in Compatibility Mode), this returns if the pipeline will actually perform depth priming.
@@ -470,7 +514,7 @@ namespace UnityEngine.Rendering.Universal
         /// <seealso cref="ScriptableRendererData"/>
         public ScriptableRenderer(ScriptableRendererData data)
         {
-#if DEVELOPMENT_BUILD || UNITY_EDITOR
+#if UNITY_ENABLE_CHECKS
             DebugHandler = new DebugHandler();
 #endif
             foreach (var feature in data.rendererFeatures)
@@ -481,7 +525,6 @@ namespace UnityEngine.Rendering.Universal
                 feature.Create();
                 m_RendererFeatures.Add(feature);
             }
-            useRenderPassEnabled = data.useNativeRenderPass;
             m_ActiveRenderPassQueue.Clear();
         }
 
@@ -641,7 +684,7 @@ namespace UnityEngine.Rendering.Universal
             }
         }
 
-        internal void SetupRenderGraphCameraProperties(RenderGraph renderGraph, TextureHandle target)
+        internal void SetupRenderGraphCameraProperties(RenderGraph renderGraph, in TextureHandle target)
         {
             using (var builder = renderGraph.AddRasterRenderPass<PassData>(Profiling.setupCamera.name, out var passData,
                 Profiling.setupCamera))
@@ -707,7 +750,7 @@ namespace UnityEngine.Rendering.Universal
         /// <param name="depth"></param>
         /// <param name="gizmoSubset"></param>
         /// <param name="renderingData"></param>
-        internal void DrawRenderGraphGizmos(RenderGraph renderGraph, ContextContainer frameData, TextureHandle color, TextureHandle depth, GizmoSubset gizmoSubset)
+        internal void DrawRenderGraphGizmos(RenderGraph renderGraph, ContextContainer frameData, in TextureHandle color, in TextureHandle depth, GizmoSubset gizmoSubset)
         {
 #if UNITY_EDITOR
             UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
@@ -721,7 +764,8 @@ namespace UnityEngine.Rendering.Universal
                 Profiling.drawGizmos))
             {
                 builder.UseTexture(color, AccessFlags.Write);
-                builder.UseTexture(depth, AccessFlags.ReadWrite);
+                if (depth.IsValid())
+                    builder.UseTexture(depth, AccessFlags.ReadWrite);
 
                 passData.gizmoRenderList = renderGraph.CreateGizmoRendererList(cameraData.camera, gizmoSubset);
                 passData.color = color;
@@ -733,7 +777,10 @@ namespace UnityEngine.Rendering.Universal
                 {
                     using (new ProfilingScope(rgContext.cmd, Profiling.drawGizmos))
                     {
-                        rgContext.cmd.SetRenderTarget(data.color, data.depth);
+                        if (data.depth.IsValid())
+                            rgContext.cmd.SetRenderTarget(data.color, data.depth);
+                        else
+                            rgContext.cmd.SetRenderTarget(data.color);
                         rgContext.cmd.DrawRendererList(data.gizmoRenderList);
                     }
                 });
@@ -746,7 +793,7 @@ namespace UnityEngine.Rendering.Universal
             public RendererListHandle wireOverlayList;
         };
 
-        internal void DrawRenderGraphWireOverlay(RenderGraph renderGraph, ContextContainer frameData, TextureHandle color)
+        internal void DrawRenderGraphWireOverlay(RenderGraph renderGraph, ContextContainer frameData, in TextureHandle color)
         {
 #if UNITY_EDITOR
             UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
@@ -791,14 +838,16 @@ namespace UnityEngine.Rendering.Universal
             // Must be configured during the recording timeline before adding other XR intermediate passes.
             cameraData.xrUniversal.canFoveateIntermediatePasses = !PlatformAutoDetect.isXRMobile || isDefaultXRViewport;
 
-            using (var builder = renderGraph.AddRasterRenderPass<BeginXRPassData>("BeginXRRendering", out var passData,
+            // Since cmd.ConfigureFoveatedRendering will dispatch a compute shader we run into issues if it happens inside native render pass (especially true for DX12)
+            // As a workaround we use unsafe pass here
+            using (var builder = renderGraph.AddUnsafePass<BeginXRPassData>("BeginXRRendering", out var passData,
                 Profiling.beginXRRendering))
             {
                 passData.cameraData = cameraData;
 
                 builder.AllowGlobalStateModification(true);
 
-                builder.SetRenderFunc((BeginXRPassData data, RasterGraphContext context) =>
+                builder.SetRenderFunc((BeginXRPassData data, UnsafeGraphContext context) =>
                 {
                     if (data.cameraData.xr.enabled)
                     {
@@ -838,8 +887,8 @@ namespace UnityEngine.Rendering.Universal
 
                 builder.AllowGlobalStateModification(true);
 
-                // Apply MultiviewRenderRegionsCompatible flag only for the first pass in multipass
-                if (cameraData.xr.multipassId == 0)
+                // Multiview render regions are incompatible with the inner (foveal) pass in Quad View
+                if (!cameraData.xr.isQuadViewInnerPass)
                 {
                     builder.SetExtendedFeatureFlags(ExtendedFeatureFlags.MultiviewRenderRegionsCompatible);
                 }
@@ -901,7 +950,7 @@ namespace UnityEngine.Rendering.Universal
         /// <param name="renderingData"></param>
         internal void RecordRenderGraph(RenderGraph renderGraph, ScriptableRenderContext context)
         {
-            using (new ProfilingScope(ProfilingSampler.Get(URPProfileId.RecordRenderGraph)))
+            using (new ProfilingScope(URPProfilingSamplers.RecordRenderGraph))
             {
                 OnBeginRenderGraphFrame();
 
@@ -1004,6 +1053,7 @@ namespace UnityEngine.Rendering.Universal
         /// <param name="cameraData">The Camera data.</param>
         /// <returns>A clear flag that tells if color and/or depth should be cleared.</returns>
         /// <seealso cref="CameraData"/>
+        [Obsolete("GetCameraClearFlag is no longer used and will be removed. #from(6000.6)", false)]
         protected static ClearFlag GetCameraClearFlag(ref CameraData cameraData)
         {
             var universalCameraData = cameraData.universalCameraData;
@@ -1016,6 +1066,7 @@ namespace UnityEngine.Rendering.Universal
         /// <param name="cameraData">The Camera data.</param>
         /// <returns>A clear flag that tells if color and/or depth should be cleared.</returns>
         /// <seealso cref="CameraData"/>
+        [Obsolete("GetCameraClearFlag is no longer used and will be removed. #from(6000.6)", false)]
         protected static ClearFlag GetCameraClearFlag(UniversalCameraData cameraData)
         {
             var cameraClearFlags = cameraData.camera.clearFlags;
@@ -1140,7 +1191,10 @@ namespace UnityEngine.Rendering.Universal
             cmd.SetKeyword(ShaderGlobalKeywords.LinearToSRGBConversion, false);
             cmd.SetKeyword(ShaderGlobalKeywords.LightLayers, false);
             cmd.SetKeyword(ShaderGlobalKeywords.ScreenSpaceOcclusion, false);
-            cmd.SetGlobalVector(ScreenSpaceAmbientOcclusionPass.s_AmbientOcclusionParamID, Vector4.zero);
+            cmd.SetGlobalVector(SSAOUtils.ShaderConstants._AmbientOcclusionParam, Vector4.zero);
+#if URP_SCREEN_SPACE_REFLECTION
+            cmd.SetGlobalVector(ScreenSpaceReflectionPass.ShaderConstants._ReflectionParam, Vector4.zero);
+#endif
         }
 
         // Scene filtering is enabled when in prefab editing mode
@@ -1174,28 +1228,36 @@ namespace UnityEngine.Rendering.Universal
             }
         }
 
-        private protected int AdjustAndGetScreenMSAASamples(RenderGraph renderGraph, bool useIntermediateColorTarget)
+        // Tells the pipeline this camera needs the real back buffer (the OS surface, not
+        // resourceData.backBuffer) multisampled. The pipeline keeps it single-sampled on frames where no
+        // camera needs MSAA, to save bandwidth.
+        //
+        // Contract: any renderer that renders multisampled content directly into the real back buffer must
+        // call this while rendering, or the pipeline may request a single-sampled surface and that content
+        // is silently rendered without MSAA.
+        private protected void ReportRealBackbufferMSAA(UniversalCameraData cameraData, bool requiresIntermediateAttachments)
         {
-            // In the editor (ConfigureTargetTexture in PlayModeView.cs) and many platforms, the system render target is always allocated without MSAA
-            if (!SystemInfo.supportsMultisampledBackBuffer) return 1;
+            if (NeedsRealBackbufferMSAA(cameraData, this, requiresIntermediateAttachments))
+                (RenderPipelineManager.currentPipeline as UniversalRenderPipeline)?.RequireRealBackbufferMSAA();
+        }
 
-            // For mobile platforms, when URP main rendering is done to an intermediate target and NRP enabled
-            // we disable multisampling for the system render target as a bandwidth optimization
-            // doing so, we avoid storing costly MSAA samples back to system memory for nothing
-            bool canOptimizeScreenMSAASamples = UniversalRenderPipeline.canOptimizeScreenMSAASamples
-                                                && useIntermediateColorTarget
-                                                && renderGraph.nativeRenderPassesEnabled
-                                                && Screen.msaaSamples > 1;
+        // True when this camera renders multisampled content into the real back buffer, so the surface must
+        // be multisampled. The tile-only case is the subtle one: there the back buffer shares a native render
+        // pass with the MSAA intermediate attachments, so it must match their sample count even though it
+        // isn't rendered to directly.
+        static bool NeedsRealBackbufferMSAA(UniversalCameraData cameraData, ScriptableRenderer renderer, bool requiresIntermediateAttachments)
+        {
+#if ENABLE_VR && ENABLE_XR_MODULE
+            if (cameraData.xr.enabled)
+                return false;
+#endif
+            if (cameraData.targetTexture != null)
+                return false;
+            if (!(renderer.supportedRenderingFeatures.msaa && cameraData.camera.allowMSAA))
+                return false;
 
-            if (canOptimizeScreenMSAASamples)
-            {
-                Screen.SetMSAASamples(1);
-            }
-
-            // iOS and macOS corner case
-            bool screenAPIHasOneFrameDelay = (Application.platform == RuntimePlatform.OSXPlayer || Application.platform == RuntimePlatform.IPhonePlayer);
-
-            return screenAPIHasOneFrameDelay ? Mathf.Max(UniversalRenderPipeline.startFrameScreenMSAASamples, 1) : Mathf.Max(Screen.msaaSamples, 1);
+            bool tileOnlyMode = renderer is UniversalRenderer { useTileOnlyMode: true };
+            return tileOnlyMode || !requiresIntermediateAttachments;
         }
 
         internal static void SortStable(List<ScriptableRenderPass> list)

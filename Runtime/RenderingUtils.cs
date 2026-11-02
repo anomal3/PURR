@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using UnityEngine.Experimental.Rendering;
+using UnityEngine.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
@@ -14,7 +15,7 @@ namespace UnityEngine.Rendering.Universal
     /// </summary>
     public static class RenderingUtils
     {
-        static List<ShaderTagId> m_LegacyShaderPassNames = new List<ShaderTagId>
+        static readonly ShaderTagId[] s_LegacyShaderPassNames =
         {
             new ShaderTagId("Always"),
             new ShaderTagId("ForwardBase"),
@@ -24,7 +25,7 @@ namespace UnityEngine.Rendering.Universal
             new ShaderTagId("VertexLM"),
         };
 
-        static AttachmentDescriptor s_EmptyAttachment = new AttachmentDescriptor(GraphicsFormat.None);
+        static readonly AttachmentDescriptor s_EmptyAttachment = new AttachmentDescriptor(GraphicsFormat.None);
         internal static AttachmentDescriptor emptyAttachment
         {
             get
@@ -32,6 +33,17 @@ namespace UnityEngine.Rendering.Universal
                 return s_EmptyAttachment;
             }
         }
+
+#if UNITY_EDITOR
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterAssembliesLoaded)]
+        static void ResetStaticsOnLoad()
+        {
+            CoreUtils.Destroy(s_FullscreenMesh);
+            s_FullscreenMesh = null;
+            CoreUtils.Destroy(s_ErrorMaterial);
+            s_ErrorMaterial = null;
+        }
+#endif
 
         static Mesh s_FullscreenMesh = null;
 
@@ -89,9 +101,51 @@ namespace UnityEngine.Rendering.Universal
                 //     deviceType == GraphicsDeviceType.PlayStation4 || deviceType == GraphicsDeviceType.PlayStation5 || deviceType == GraphicsDeviceType.XboxOne);
             }
         }
+        
+        // Persistent CBUFFERs exist on C# side as Graphics/ComputeBuffer and are filled with SetData(), unlike transient CBUFFERs that have no real existence on C# side
+        internal static bool usePersistentConstantBuffer
+        {
+            get
+            {
+                // - On GLES3 non-WebGL, CBs are disabled (not even transient, see LIGHT_SHADOWS_NO_CBUFFER) due to Adreno perf issues with large CBs
+                // - On WebGL, CBs remains temporarily transient due to a graphics buffer bug
+                // - On WebGPU, CBs remains temporarily transient due to the current problematic need to explicitly bind CBUFFERs even when not used
+                // - Everywhere else we use the persistent CB path for optimal performance at shader setup on native engine side.
+                return SystemInfo.graphicsDeviceType != GraphicsDeviceType.OpenGLES3 && SystemInfo.graphicsDeviceType != GraphicsDeviceType.WebGPU;
+            }
+        }
 
         internal static bool SupportsLightLayers(GraphicsDeviceType type)
         {
+            return true;
+        }
+
+        /// <summary>
+        /// Returns true if the given ScriptableRenderPassInput requirements are compatible with Tile-Only Mode on the Universal Renderer.
+        /// Reusable for any ScriptableRenderPass.
+        /// </summary>
+        /// <param name="requirements">The pass input requirements.</param>
+        /// <param name="renderPassEvent">The event at which the pass runs. When only Depth (or Motion) is requested without Normal, a pass before or at BeforeRenderingOpaques gets a prepass instead of a depth copy, so it remains compatible.</param>
+        /// <remarks>
+        /// This method mirrors how the render pipeline fulfills pass input requirements. Keep it in sync with pipeline behavior:
+        /// <list type="bullet">
+        /// <item><b>Color:</b> The pipeline adds a copy color pass and exposes the result as a global texture. That store/load cannot stay on tile and triggers Tile-Only validation.</item>
+        /// <item><b>Depth without Normal:</b> The pipeline fulfills depth-only by adding a depth copy pass when the pass runs after opaque. When the pass runs at or before BeforeRenderingOpaques, the pipeline adds a prepass instead, which is compatible.</item>
+        /// <item><b>Motion without Normal:</b> Motion implies depth; same as Depth without Normal with respect to prepass vs copy and renderPassEvent.</item>
+        /// </list>
+        /// When adding or changing requirements or pipeline behavior, update this method and the corresponding editor validation (e.g. FullScreenPassRendererFeatureEditor) so they stay consistent.
+        /// </remarks>
+        internal static bool IsCompatibleWithTileOnlyMode(ScriptableRenderPassInput requirements, RenderPassEvent renderPassEvent)
+        {
+            if ((requirements & ScriptableRenderPassInput.Color) != ScriptableRenderPassInput.None)
+                return false;
+            // Depth without Normal: pipeline uses a depth copy when the pass runs after opaque; when pass is before or at opaque, pipeline adds a prepass instead (compatible).
+            if ((requirements & ScriptableRenderPassInput.Depth) != ScriptableRenderPassInput.None && (requirements & ScriptableRenderPassInput.Normal) == ScriptableRenderPassInput.None
+                && renderPassEvent > RenderPassEvent.BeforeRenderingOpaques)
+                return false;
+            if ((requirements & ScriptableRenderPassInput.Motion) != ScriptableRenderPassInput.None && (requirements & ScriptableRenderPassInput.Normal) == ScriptableRenderPassInput.None
+                && renderPassEvent > RenderPassEvent.BeforeRenderingOpaques)
+                return false;
             return true;
         }
 
@@ -180,25 +234,25 @@ namespace UnityEngine.Rendering.Universal
 
         // This is used to render materials that contain built-in shader passes not compatible with URP.
         // It will render those legacy passes with error/pink shader.
-        [Conditional("DEVELOPMENT_BUILD"), Conditional("UNITY_EDITOR")]
+        [Conditional("UNITY_ENABLE_CHECKS")]
         internal static void CreateRendererParamsObjectsWithError(ref CullingResults cullResults, Camera camera, FilteringSettings filterSettings, SortingCriteria sortFlags, ref RendererListParams param)
         {
             SortingSettings sortingSettings = new SortingSettings(camera) { criteria = sortFlags };
-            DrawingSettings errorSettings = new DrawingSettings(m_LegacyShaderPassNames[0], sortingSettings)
+            DrawingSettings errorSettings = new DrawingSettings(s_LegacyShaderPassNames[0], sortingSettings)
             {
                 perObjectData = PerObjectData.None,
                 overrideMaterial = errorMaterial,
                 overrideMaterialPassIndex = 0
             };
-            for (int i = 1; i < m_LegacyShaderPassNames.Count; ++i)
-                errorSettings.SetShaderPassName(i, m_LegacyShaderPassNames[i]);
-
+            for (int i = 1; i < s_LegacyShaderPassNames.Length; ++i)
+                errorSettings.SetShaderPassName(i, s_LegacyShaderPassNames[i]);
+            
             param = new RendererListParams(cullResults, errorSettings, filterSettings);
         }
 
         // This is used to render materials that contain built-in shader passes not compatible with URP.
         // It will render those legacy passes with error/pink shader.
-        [Conditional("DEVELOPMENT_BUILD"), Conditional("UNITY_EDITOR")]
+        [Conditional("UNITY_ENABLE_CHECKS")]
         internal static void CreateRendererListObjectsWithError(RenderGraph renderGraph, ref CullingResults cullResults, Camera camera, FilteringSettings filterSettings, SortingCriteria sortFlags, ref RendererListHandle rl)
         {
             // TODO: When importing project, AssetPreviewUpdater::CreatePreviewForAsset will be called multiple times.
@@ -215,14 +269,14 @@ namespace UnityEngine.Rendering.Universal
             rl = renderGraph.CreateRendererList(param);
         }
 
-        [Conditional("DEVELOPMENT_BUILD"), Conditional("UNITY_EDITOR")]
+        [Conditional("UNITY_ENABLE_CHECKS")]
         internal static void DrawRendererListObjectsWithError(RasterCommandBuffer cmd, ref RendererList rl)
         {
             cmd.DrawRendererList(rl);
         }
 
-        static ShaderTagId[] s_ShaderTagValues = new ShaderTagId[1];
-        static RenderStateBlock[] s_RenderStateBlocks = new RenderStateBlock[1];
+        static readonly ShaderTagId[] s_ShaderTagValues = new ShaderTagId[1];
+        static readonly RenderStateBlock[] s_RenderStateBlocks = new RenderStateBlock[1];
         // Create a RendererList using a RenderStateBlock override is quite common so we have this optimized utility function for it
         internal static void CreateRendererListWithRenderStateBlock(RenderGraph renderGraph, ref CullingResults cullResults, DrawingSettings ds, FilteringSettings fs, RenderStateBlock rsb, ref RendererListHandle rl)
         {
@@ -240,11 +294,11 @@ namespace UnityEngine.Rendering.Universal
         }
 
         // Caches render texture format support. SystemInfo.SupportsRenderTextureFormat allocates memory due to boxing.
-        static Dictionary<RenderTextureFormat, bool> m_RenderTextureFormatSupport = new Dictionary<RenderTextureFormat, bool>();
+        static readonly Dictionary<RenderTextureFormat, bool> s_RenderTextureFormatSupport = new Dictionary<RenderTextureFormat, bool>();
 
         internal static void ClearSystemInfoCache()
         {
-            m_RenderTextureFormatSupport.Clear();
+            s_RenderTextureFormatSupport.Clear();
         }
 
         /// <summary>
@@ -255,10 +309,10 @@ namespace UnityEngine.Rendering.Universal
         /// <returns>Returns true if the graphics card supports the given <c>RenderTextureFormat</c></returns>
         public static bool SupportsRenderTextureFormat(RenderTextureFormat format)
         {
-            if (!m_RenderTextureFormatSupport.TryGetValue(format, out var support))
+            if (!s_RenderTextureFormatSupport.TryGetValue(format, out var support))
             {
                 support = SystemInfo.SupportsRenderTextureFormat(format);
-                m_RenderTextureFormatSupport.Add(format, support);
+                s_RenderTextureFormatSupport.Add(format, support);
             }
 
             return support;
@@ -286,6 +340,22 @@ namespace UnityEngine.Rendering.Universal
 
             // Should we also check if the format has stencil and check stencil resolve capability only in that case?
             return SystemInfo.supportsMultisampleResolveDepth && SystemInfo.supportsMultisampleResolveStencil;
+        }
+
+        internal static bool ShouldDepthAttachmentBindMS()
+        {
+            bool canResolveDepth = RenderingUtils.MultisampleDepthResolveSupported();
+            var canSampleMSAADepth = SystemInfo.supportsMultisampledTextures != 0;
+
+            // If we aren't using hardware depth resolves and we have MSAA, we need to resolve depth manually by binding as an MSAA texture.
+            bool bindMS = !canResolveDepth && canSampleMSAADepth;
+
+            // binding MS surfaces is not supported by the GLES backend, and it won't be fixed after investigating
+            // the high performance impact of potential fixes, which would make it more expensive than depth prepass (fogbugz 1339401 for more info)
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.OpenGLES3)
+                bindMS = false;
+
+            return bindMS; 
         }
 
         /// <summary>
@@ -700,17 +770,23 @@ namespace UnityEngine.Rendering.Universal
             UniversalCameraData cameraData, UniversalLightData lightData, SortingCriteria sortingCriteria)
         {
             Camera camera = cameraData.camera;
+            CullingSplitMask mask = CullingSplitMask.DrawAll;
+
+            if (cameraData.xr.enabled)
+                mask = cameraData.xr.isQuadViewInnerPass ? CullingSplitMask.DrawSplitOnly : CullingSplitMask.DrawCullingOnly;
+
             SortingSettings sortingSettings = new SortingSettings(camera) { criteria = sortingCriteria };
             DrawingSettings settings = new DrawingSettings(shaderTagId, sortingSettings)
             {
                 perObjectData = renderingData.perObjectData,
                 mainLightIndex = lightData.mainLightIndex,
-                enableDynamicBatching = renderingData.supportsDynamicBatching,
 
                 // Disable instancing for preview cameras. This is consistent with the built-in forward renderer. Also fixes case 1127324.
                 enableInstancing = camera.cameraType != CameraType.Preview,
                 // stencil-based LOD doesn't support native render pass for now.
                 lodCrossFadeStencilMask = renderingData.stencilLodCrossFadeEnabled ? (int)UniversalRendererStencilRef.CrossFadeStencilRef_All : 0,
+
+                splitMask = mask
             };
             return settings;
         }
@@ -793,10 +869,96 @@ namespace UnityEngine.Rendering.Universal
         {
             RTHandle srcRTHandle = source;
             Vector2 scale = srcRTHandle is { useScaling: true } ? new Vector2(srcRTHandle.rtHandleProperties.rtHandleScale.x, srcRTHandle.rtHandleProperties.rtHandleScale.y) : Vector2.one;
+
             var yflip = renderGraphContext.GetTextureUVOrigin(in source) != renderGraphContext.GetTextureUVOrigin(in destination);
+
             Vector4 scaleBias = yflip ? new Vector4(scale.x, -scale.y, 0, scale.y) : new Vector4(scale.x, scale.y, 0, 0);
 
             return scaleBias;
+        }
+
+        /// <summary>
+        /// Returns the TextureUVOrigin of the real backbuffer for the current graphics API. In modern graphics APIs like
+        /// Vulkan or Metal, this will return TopLeft. For OpenGL, WebGL, GLES, this will return BottomLeft.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static TextureUVOrigin GetRealBackBufferUVOrientation()
+        {
+            return SystemInfo.graphicsUVStartsAtTop ? TextureUVOrigin.TopLeft : TextureUVOrigin.BottomLeft;
+        }
+
+        /// <summary>
+        /// Returns the TextureUVOrigin of the UniversalResourceData.backBuffer. This resource is not always the real backbuffer.
+        /// To get the TextureUVOrigin of the real backbuffer, use GetRealBackBufferUVOrientation().
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static TextureUVOrigin GetBackBufferUVOrientation(UniversalCameraData cameraData)
+        {
+            // Backbuffer orientation is used for either the actual backbuffer (not a texture), or in XR for the eye texture.
+            bool useRealBackbufferOrientation = !cameraData.isSceneViewCamera && !cameraData.isPreviewCamera && cameraData.targetTexture == null;
+            return useRealBackbufferOrientation ? RenderingUtils.GetRealBackBufferUVOrientation() : TextureUVOrigin.BottomLeft;
+        }
+        /// <summary>
+        /// Returns the TextureUVOrigin of the camera targets. These include the intermediate textures (UniversalResourceData.cameraColor, cameraDepth),
+        /// the Gbuffers (UniversalResourceData.gbuffer) and any copy of those. Since these are all textures, they normally are all using the
+        /// Unity texture convention of BottomLeft. However, in the On-Tile Renderer, these can adopt the backbuffer UV orientation. 
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static TextureUVOrigin GetCameraTargetsUVOrientation(UniversalCameraData cameraData)
+        {
+            var universalRenderer = cameraData.renderer as UniversalRenderer;
+            bool onTileRenderer = (universalRenderer == null) ? false : universalRenderer.useTileOnlyMode;
+
+            if (onTileRenderer)
+            {
+                // The On-Tile renderer guarantees that the backbuffer orientation is propagated to
+                // the camera targets.
+                return GetBackBufferUVOrientation(cameraData);
+            }
+            else
+            {
+                return TextureUVOrigin.BottomLeft;
+            }
+        }
+
+        /// <summary>
+        /// Computes the inverse view-projection matrix for a given texture UV origin.
+        /// This is critical for passes that reconstruct world positions from depth textures.
+        ///
+        /// THE PROBLEM:
+        /// Many rendering passes (ScreenSpaceShadows, SSAO, SSR, etc.) need to reconstruct world positions from screen-space depth.
+        /// The reconstruction process uses screen UVs [0,1] and depth to build clip-space coordinates [-1,1], then transforms
+        /// them to world space using the inverse view-projection matrix (unity_MatrixInvVP).
+        ///
+        /// However, the Y-axis direction in clip space depends on the texture's UV origin:
+        /// - BottomLeft (standard texture): UV(0,0) is bottom-left → clip(-1,-1) is bottom-left → Y increases upward
+        /// - TopLeft (backbuffer on modern APIs): UV(0,0) is top-left → clip(-1,+1) is top-left → Y increases downward
+        ///
+        /// The inverse VP matrix encodes this Y-flip assumption via _ProjectionParams.x. If the matrix was computed for TopLeft
+        /// but you're reconstructing from a BottomLeft depth texture, the Y-coordinate is inverted, resulting in incorrect
+        /// world positions (and thus wrong shadow lookups, SSAO samples, etc.).
+        ///
+        /// WHEN IT BREAKS:
+        /// - Tile-Only Mode: The active render target can be TopLeft (backbuffer), so unity_MatrixInvVP is set for TopLeft.
+        ///   But cameraDepthTexture is always BottomLeft (intermediate texture). Mismatch → broken.
+        /// - Direct-to-backbuffer: Similar issue when rendering directly to a TopLeft backbuffer but sampling BottomLeft depth.
+        /// - After prepass: Camera properties are restored for the active target, overwriting the matrix that was correct
+        ///   during the prepass.
+        ///
+        /// THE FIX:
+        /// Query the texture's actual UV origin (via GetTextureUVOrigin) and compute the inverse VP matrix that matches
+        /// how that texture was rendered. This ensures the reconstruction math is consistent with the source data.
+        /// </summary>
+        /// <param name="textureUVOrigin">The UV origin of the texture (typically from GetTextureUVOrigin)</param>
+        /// <param name="cameraData">Camera data containing view and projection matrices</param>
+        /// <returns>The inverse view-projection matrix matching the texture orientation</returns>
+        internal static Matrix4x4 ComputeInverseViewProjectionMatrix(TextureUVOrigin textureUVOrigin, UniversalCameraData cameraData)
+        {
+            bool isFlipped = (textureUVOrigin == TextureUVOrigin.BottomLeft);
+            Matrix4x4 projection = cameraData.GetGPUProjectionMatrix(isFlipped);
+            Matrix4x4 view = cameraData.GetViewMatrix();
+            Matrix4x4 viewProj = CoreMatrixUtils.MultiplyProjectionMatrix(projection, view, cameraData.camera.orthographic);
+            return Matrix4x4.Inverse(viewProj);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

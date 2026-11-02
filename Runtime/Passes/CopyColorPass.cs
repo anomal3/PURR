@@ -30,7 +30,7 @@ namespace UnityEngine.Rendering.Universal.Internal
         /// <seealso cref="Downsampling"/>
         public CopyColorPass(RenderPassEvent evt, Material samplingMaterial, Material copyColorMaterial = null, string customPassName = null)
         {
-            profilingSampler = customPassName != null ? new ProfilingSampler(customPassName) : ProfilingSampler.Get(URPProfileId.CopyColor);
+            profilingSampler = customPassName != null ? new ProfilingSampler(customPassName) : URPProfilingSamplers.CopyColor;
 
 
             m_SamplingMaterial = samplingMaterial;
@@ -186,9 +186,7 @@ namespace UnityEngine.Rendering.Universal.Internal
 
         private void RenderInternal(RenderGraph renderGraph, in TextureHandle destination, in TextureHandle source, bool useProceduralBlit)
         {
-            bool isES3 = SystemInfo.graphicsDeviceType == GraphicsDeviceType.OpenGLES3;
-
-            if (m_DownsamplingMethod != Downsampling.None || isES3)
+            if (m_DownsamplingMethod != Downsampling.None)
             {
                 AddDownsampleAndCopyColorRenderPass(renderGraph, destination, source, useProceduralBlit, k_DownsampleAndCopyPassName);
             }

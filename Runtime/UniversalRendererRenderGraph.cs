@@ -1,7 +1,11 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using Unity.Scripting.LifecycleManagement;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
+using UnityEngine.Rendering.RenderGraphModule.Util;
 using UnityEngine.Rendering.Universal.Internal;
 
 namespace UnityEngine.Rendering.Universal
@@ -168,15 +172,15 @@ namespace UnityEngine.Rendering.Universal
         // TODO RENDERGRAPH: Once all cameras will run in a single RenderGraph we should remove all RTHandles and use per frame RG textures.
         // We use 2 camera color handles so we can handle the edge case when a pass might want to read and write the same target.
         // This is not allowed so we just swap the current target, this keeps camera stacking working and avoids an extra blit pass.
-        private static RTHandle[] s_RenderGraphCameraColorHandles = new RTHandle[]
-        {
-            null, null
-        };
 
-        private static RTHandle s_RenderGraphCameraDepthHandle;
-        private static int s_CurrentColorHandle = 0;
-        private static RTHandle s_RenderGraphDebugTextureHandle;
-        private static RTHandle s_OffscreenUIColorHandle;
+        // All static variables for this class are cleaned up in CleanupRenderGraphResources(), which is called when render pipeline
+        // is disposed (when entering/exiting play mode). Therefore they are marked with [NoAutoStaticsCleanup] to mute analyzer warnings about them.
+        [NoAutoStaticsCleanup] static readonly RTHandle[] s_RenderGraphCameraColorHandles = { null, null };
+        [NoAutoStaticsCleanup] static RTHandle s_RenderGraphCameraDepthHandle;
+        [NoAutoStaticsCleanup] static int s_CurrentColorHandle = 0;
+        [NoAutoStaticsCleanup] static RTHandle s_RenderGraphDebugTextureHandle;
+        [NoAutoStaticsCleanup] static RTHandle s_OffscreenUIColorHandle;
+        [NoAutoStaticsCleanup] static bool s_RequiresIntermediateAttachments;
 
         private RTHandle currentRenderGraphCameraColorHandle
         {
@@ -223,11 +227,19 @@ namespace UnityEngine.Rendering.Universal
         private void CleanupRenderGraphResources()
         {
             s_RenderGraphCameraColorHandles[0]?.Release();
+            s_RenderGraphCameraColorHandles[0] = null;
             s_RenderGraphCameraColorHandles[1]?.Release();
+            s_RenderGraphCameraColorHandles[1] = null;
             s_RenderGraphCameraDepthHandle?.Release();
+            s_RenderGraphCameraDepthHandle = null;
 
             s_RenderGraphDebugTextureHandle?.Release();
+            s_RenderGraphDebugTextureHandle = null;
             s_OffscreenUIColorHandle?.Release();
+            s_OffscreenUIColorHandle = null;
+
+            s_RequiresIntermediateAttachments = false;
+            s_CurrentColorHandle = 0;
         }
 
         /// <summary>
@@ -286,6 +298,17 @@ namespace UnityEngine.Rendering.Universal
             rgDesc.useDynamicScale = desc.useDynamicScale;
             rgDesc.useDynamicScaleExplicit = desc.useDynamicScaleExplicit;
             rgDesc.vrUsage = desc.vrUsage;
+            rgDesc.useMipMap = desc.useMipMap;
+            rgDesc.autoGenerateMips = desc.autoGenerateMips;
+        }
+
+        // True if dimensions, msaa samples and slices match. If false, then the attachments cannot be used in the same native render pass.
+        internal static bool HasMatchingAttachmentProperties(in RenderTargetInfo rtInfo, in TextureDesc texDesc)
+        {
+            return Mathf.Max(rtInfo.msaaSamples, 1) == Mathf.Max((int)texDesc.msaaSamples, 1)
+                && rtInfo.width == texDesc.width
+                && rtInfo.height == texDesc.height
+                && rtInfo.volumeDepth == texDesc.slices;
         }
 
         internal static TextureHandle CreateRenderGraphTexture(RenderGraph renderGraph, in TextureDesc desc, string name, bool clear, Color clearColor,
@@ -302,14 +325,17 @@ namespace UnityEngine.Rendering.Universal
             return renderGraph.CreateTexture(outDesc);
         }
 
-        bool RequiresIntermediateAttachments(UniversalCameraData cameraData, in RenderPassInputSummary renderPassInputs, bool requireCopyFromDepth, bool applyPostProcessing)
+        bool RequiresIntermediateAttachments(UniversalCameraData cameraData, in RenderPassInputSummary renderPassInputs, bool requireCopyFromDepth, bool applyPostProcessing, bool overlayUIRequiresComposition)
         {
             var requireColorTexture = HasActiveRenderFeatures(rendererFeatures) && m_IntermediateTextureMode == IntermediateTextureMode.Always;
             requireColorTexture |= HasPassesRequiringIntermediateTexture(activeRenderPassQueue);
             requireColorTexture |= RequiresIntermediateColorTexture(cameraData, in renderPassInputs, usesDeferredLighting, applyPostProcessing);
+            requireColorTexture |= overlayUIRequiresComposition;
+
+            bool requestedDepthHistory = (cameraData.historyManager == null) ? false : cameraData.historyManager.IsAccessRequested<RawDepthHistory>();
 
             // Intermediate texture has different yflip state than backbuffer. In case we use intermediate texture, we must use both color and depth together.
-            return (requireColorTexture || requireCopyFromDepth);
+            return requireColorTexture || requireCopyFromDepth || requestedDepthHistory;
         }
 
         // Gather history render requests and manage camera history texture life-time.
@@ -320,13 +346,11 @@ namespace UnityEngine.Rendering.Universal
             if (cameraData != null && cameraData.historyManager != null)
             {
                 // XR multipass renders the frame twice, avoid updating camera history twice.
-                bool xrMultipassEnabled = false;
-                int multipassId = 0;
+                bool isNewFrame = true;
 #if ENABLE_VR && ENABLE_XR_MODULE
-                xrMultipassEnabled = cameraData.xr.enabled && !cameraData.xr.singlePassEnabled;
-                multipassId = cameraData.xr.multipassId;
+                if (cameraData.xr.enabled)
+                    isNewFrame = cameraData.xr.isFirstCameraPass;
 #endif
-                bool isNewFrame = !xrMultipassEnabled || (multipassId == 0);
 
                 if (isNewFrame)
                 {
@@ -353,6 +377,7 @@ namespace UnityEngine.Rendering.Universal
         const string _SingleCameraTargetAttachmentName = "_CameraTargetAttachment";
         const string _CameraDepthAttachmentName = "_CameraDepthAttachment";
 
+
         void CreateRenderGraphCameraRenderTargets(RenderGraph renderGraph, bool isCameraTargetOffscreenDepth, bool requireIntermediateAttachments, bool depthTextureIsDepthFormat)
         {
             UniversalResourceData resourceData = frameData.Get<UniversalResourceData>();
@@ -364,7 +389,7 @@ namespace UnityEngine.Rendering.Universal
             SetupTargetHandles(cameraData);
 
             // Gather render pass history requests and update history textures.
-            UpdateCameraHistory(cameraData);          
+            UpdateCameraHistory(cameraData);
 
             // Import backbuffers to Render Graph
             ImportBackBuffers(renderGraph, cameraData, clearCameraParams.clearValue, isCameraTargetOffscreenDepth);
@@ -378,6 +403,9 @@ namespace UnityEngine.Rendering.Universal
 
             if (requireIntermediateAttachments)
             {
+                Debug.Assert(!useTileOnlyMode || HasMatchingAttachmentProperties(cameraData.backbufferColor, cameraDescriptor),
+                    "Tile-only mode requires intermediate textures to be compatible with the backbuffer (matching MSAA, width, height).");
+
                 cameraDescriptor.format = cameraData.cameraTargetDescriptor.graphicsFormat;
 
                 if (!isCameraTargetOffscreenDepth)
@@ -509,7 +537,6 @@ namespace UnityEngine.Rendering.Universal
             m_ForwardLights.SetupRenderGraphLights(renderGraph, renderingData, cameraData, lightData);
             if (usesDeferredLighting)
             {
-                m_DeferredLights.UseFramebufferFetch = renderGraph.nativeRenderPassesEnabled;
                 m_DeferredLights.SetupRenderGraphLights(renderGraph, cameraData, lightData);
             }
         }
@@ -534,7 +561,7 @@ namespace UnityEngine.Rendering.Universal
                     var colorHistory = history.GetHistoryForWrite<RawColorHistory>();
                     if (colorHistory != null)
                     {
-                        colorHistory.Update(ref cameraData.cameraTargetDescriptor, xrMultipassEnabled);
+                        colorHistory.Update(cameraData, xrMultipassEnabled);
                         if (colorHistory.GetCurrentTexture(multipassId) != null)
                         {
                             var colorHistoryTarget = renderGraph.ImportTexture(colorHistory.GetCurrentTexture(multipassId));
@@ -544,25 +571,12 @@ namespace UnityEngine.Rendering.Universal
                     }
                 }
 
-                if (history.IsAccessRequested<RawDepthHistory>() && resourceData.cameraDepth.IsValid())
+                if (history.IsAccessRequested<RawDepthHistory>() && resourceData.cameraDepth.IsValid() && CanCopyDepth(cameraData))
                 {
                     var depthHistory = history.GetHistoryForWrite<RawDepthHistory>();
                     if (depthHistory != null)
                     {
-                        if (m_HistoryRawDepthCopyPass.CopyToDepth == false)
-                        {
-                            // Fall back to R32_Float if depth copy is disabled.
-                            var tempColorDepthDesc = cameraData.cameraTargetDescriptor;
-                            tempColorDepthDesc.graphicsFormat = GraphicsFormat.R32_SFloat;
-                            tempColorDepthDesc.depthStencilFormat = GraphicsFormat.None;
-                            depthHistory.Update(ref tempColorDepthDesc, xrMultipassEnabled);
-                        }
-                        else
-                        {
-                            var tempColorDepthDesc = cameraData.cameraTargetDescriptor;
-                            tempColorDepthDesc.graphicsFormat = GraphicsFormat.None;
-                            depthHistory.Update(ref tempColorDepthDesc, xrMultipassEnabled);
-                        }
+                        depthHistory.Update(cameraData, xrMultipassEnabled);
 
                         if (depthHistory.GetCurrentTexture(multipassId) != null)
                         {
@@ -576,6 +590,36 @@ namespace UnityEngine.Rendering.Universal
             }
         }
 
+        // Copy internal color buffer before transparents into the history.
+        private void RenderBeforeTransparentsColorHistory(RenderGraph renderGraph, UniversalCameraData cameraData, UniversalResourceData resourceData)
+        {
+            if (cameraData != null && cameraData.historyManager != null && resourceData != null)
+            {
+                UniversalCameraHistory history = cameraData.historyManager;
+
+                bool xrMultipassEnabled = false;
+                int multipassId = 0;
+#if ENABLE_VR && ENABLE_XR_MODULE
+                xrMultipassEnabled = cameraData.xr.enabled && !cameraData.xr.singlePassEnabled;
+                multipassId = cameraData.xr.multipassId;
+#endif
+
+                if (history.IsAccessRequested<BeforeTransparentsColorHistory>() && resourceData.cameraColor.IsValid())
+                {
+                    var colorHistory = history.GetHistoryForWrite<BeforeTransparentsColorHistory>();
+                    if (colorHistory != null)
+                    {
+                        colorHistory.Update(cameraData, xrMultipassEnabled);
+                        if (colorHistory.GetCurrentTexture(multipassId) != null)
+                        {
+                            var colorHistoryTarget = renderGraph.ImportTexture(colorHistory.GetCurrentTexture(multipassId));
+                            m_HistoryBeforeTransparentsColorCopyPass.RenderToExistingTexture(renderGraph, frameData, colorHistoryTarget, resourceData.cameraColor, Downsampling.None);
+                        }
+                    }
+                }
+            }
+        }
+
         /// <summary>
         /// Called before recording the render graph. Can be used to initialize resources.
         /// </summary>
@@ -583,18 +627,16 @@ namespace UnityEngine.Rendering.Universal
         {
             UniversalResourceData resourceData = frameData.Get<UniversalResourceData>();
             resourceData.InitFrame();
+            m_ValidationHandler.OnBeginRenderGraphFrame();
         }
 
         internal override void OnRecordRenderGraph(RenderGraph renderGraph, ScriptableRenderContext context)
         {
             UniversalResourceData resourceData = frameData.Get<UniversalResourceData>();
-
             UniversalRenderingData renderingData = frameData.Get<UniversalRenderingData>();
             UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
             UniversalLightData lightData = frameData.Get<UniversalLightData>();
             UniversalPostProcessingData postProcessingData = frameData.Get<UniversalPostProcessingData>();
-
-            useRenderPassEnabled = renderGraph.nativeRenderPassesEnabled;
 
             MotionVectorRenderPass.SetRenderGraphMotionVectorGlobalMatrices(renderGraph, cameraData);
 
@@ -603,28 +645,38 @@ namespace UnityEngine.Rendering.Universal
             SetupRenderingLayers(cameraData.cameraTargetDescriptor.msaaSamples);
 
             bool isCameraTargetOffscreenDepth = cameraData.camera.targetTexture != null && cameraData.camera.targetTexture.format == RenderTextureFormat.Depth;
+            bool applyPostProcessing = cameraData.postProcessEnabled && this.postProcessEnabled;
 
-            RenderPassInputSummary renderPassInputs = GetRenderPassInputs(cameraData.IsTemporalAAEnabled(), postProcessingData.isEnabled, cameraData.isSceneViewCamera, m_RenderingLayerProvidesByDepthNormalPass, activeRenderPassQueue, m_MotionVectorPass);
+            m_DrawOverlayUIPass.Setup(cameraData);
 
-            bool applyPostProcessing = cameraData.postProcessEnabled && m_PostProcess != null;
-            bool requireDepthTexture = RequireDepthTexture(cameraData, in renderPassInputs, applyPostProcessing);
-            bool requirePrepassForTextures = RequirePrepassForTextures(cameraData, renderPassInputs, requireDepthTexture);
+            //First get the input requirements for the the ScriptableRenderPasses. These are all user passes plus potentially some that URP adds.
+            RenderPassInputSummary renderPassInputs = GetRenderPassInputs(activeRenderPassQueue);
+            //Then add all the requirements of internal features that are not implemented as ScriptableRenderPass's. After this call we have a complete view on the render pass input requirements for the entire frame.
+            AddRequirementsOfInternalFeatures(ref renderPassInputs, cameraData, applyPostProcessing, m_RenderingLayerProvidesByDepthNormalPass, m_MotionVectorPass, m_CopyDepthMode);
 
-            useDepthPriming = IsDepthPrimingEnabledRenderGraph(cameraData, renderPassInputs, m_DepthPrimingMode, requireDepthTexture, requirePrepassForTextures, usesDeferredLighting);
+            bool requirePrepassForTextures = RequirePrepassForTextures(cameraData, in renderPassInputs);
+
+            useDepthPriming = IsDepthPrimingEnabledRenderGraph(cameraData, in renderPassInputs, m_DepthPrimingMode, requirePrepassForTextures, usesDeferredLighting);
 
             bool requirePrepass = requirePrepassForTextures || useDepthPriming;
 
-            // Only use a depth format when we do a prepass directly the cameraDepthTexture. If we do depth priming (ie, prepass to the activeCameraDepth), we don't do a prepass to the texture. Instead, we do a copy from the primed attachment.
+            // Only use a depth format when we do a prepass directly to the cameraDepthTexture, or if R32F color format is not supported. If we do depth priming (ie, prepass to the activeCameraDepth), we don't do a prepass to the texture. Instead, we do a copy from the primed attachment.
             bool prepassToCameraDepthTexture = requirePrepassForTextures && !usesDeferredLighting && !useDepthPriming;
-            bool depthTextureIsDepthFormat = prepassToCameraDepthTexture;
-            bool requireCopyFromDepth = requireDepthTexture && !prepassToCameraDepthTexture;
+            bool depthTextureIsDepthFormat = prepassToCameraDepthTexture || !PlatformAutoDetect.hasRenderToR32F;
+            bool requireCopyFromDepth = renderPassInputs.requiresDepthTexture && !prepassToCameraDepthTexture;
 
             // We configure this for the first camera of the stack and overlay camera will reuse create color/depth var
             // to pick the correct target, as if there is an intermediate texture, overlay cam should use them
             if (cameraData.renderType == CameraRenderType.Base)
-                s_RequiresIntermediateAttachments = RequiresIntermediateAttachments(cameraData, in renderPassInputs, requireCopyFromDepth, applyPostProcessing);
+                s_RequiresIntermediateAttachments = RequiresIntermediateAttachments(cameraData, in renderPassInputs, requireCopyFromDepth, applyPostProcessing, m_DrawOverlayUIPass.RequiresComposition());
+
+            // Report this camera's real back buffer MSAA need to the pipeline.
+            ReportRealBackbufferMSAA(cameraData, s_RequiresIntermediateAttachments);
 
             CreateRenderGraphCameraRenderTargets(renderGraph, isCameraTargetOffscreenDepth, s_RequiresIntermediateAttachments, depthTextureIsDepthFormat);
+
+            m_ValidationHandler.active = cameraData.cameraType == CameraType.Game;
+            m_ValidationHandler.OnBeforeRendering(renderGraph, resourceData);
 
             if (DebugHandler != null)
                 DebugHandler.Setup(renderGraph, cameraData.isPreviewCamera);
@@ -636,7 +688,6 @@ namespace UnityEngine.Rendering.Universal
 #if VISUAL_EFFECT_GRAPH_0_0_1_OR_NEWER
             ProcessVFXCameraCommand(renderGraph);
 #endif
-            cameraData.renderer.useDepthPriming = useDepthPriming;
 
             if (isCameraTargetOffscreenDepth)
             {
@@ -648,7 +699,7 @@ namespace UnityEngine.Rendering.Universal
 
             BeginRenderGraphXRRendering(renderGraph);
 
-            OnMainRendering(renderGraph, context, renderPassInputs, requirePrepass, requireDepthTexture);
+            OnMainRendering(renderGraph, context, in renderPassInputs, requirePrepass);
 
             OnAfterRendering(renderGraph, applyPostProcessing);
 
@@ -682,6 +733,9 @@ namespace UnityEngine.Rendering.Universal
         {
             get
             {
+                if (!supportedRenderingFeatures.gpuOcclusionCulling)
+                    return false;
+
                 // UUM-82677: GRD GPU Occlusion Culling on Vulkan breaks rendering on some mobile GPUs
                 //
                 // We currently disable gpu occlusion culling when running on Qualcomm GPUs due to suspected driver issues.
@@ -699,13 +753,8 @@ namespace UnityEngine.Rendering.Universal
             }
         }
 
-        private static bool s_RequiresIntermediateAttachments;
-
         private void OnOffscreenDepthTextureRendering(RenderGraph renderGraph, ScriptableRenderContext context, UniversalResourceData resourceData, UniversalCameraData cameraData)
         {
-            if (!renderGraph.nativeRenderPassesEnabled)
-                ClearTargetsPass.Render(renderGraph, resourceData.activeColorTexture, resourceData.backBufferDepth, RTClearFlags.Depth, cameraData.backgroundColor);
-
             UniversalRenderingData renderingData = frameData.Get<UniversalRenderingData>();
             UniversalLightData lightData = frameData.Get<UniversalLightData>();
             UniversalShadowData shadowData = frameData.Get<UniversalShadowData>();
@@ -747,13 +796,29 @@ namespace UnityEngine.Rendering.Universal
             if (m_MainLightShadowCasterPass.Setup(renderingData, cameraData, lightData, shadowData))
             {
                 renderShadows = true;
-                resourceData.mainShadowsTexture = m_MainLightShadowCasterPass.Render(renderGraph, frameData);
+#if ENABLE_VR && ENABLE_XR_MODULE
+                if (shadowData.useCachedShadowMap)
+                {
+                    resourceData.mainShadowsTexture = m_MainLightShadowCasterPass.FetchShadowMapAndSetParameters(renderGraph, frameData);
+                }
+                else
+#endif
+                {
+                    resourceData.mainShadowsTexture = m_MainLightShadowCasterPass.Render(renderGraph, frameData);
+                }
             }
 
             if (m_AdditionalLightsShadowCasterPass.Setup(renderingData, cameraData, lightData, shadowData))
             {
                 renderShadows = true;
-                resourceData.additionalShadowsTexture = m_AdditionalLightsShadowCasterPass.Render(renderGraph, frameData);
+#if ENABLE_VR && ENABLE_XR_MODULE
+                if (shadowData.useCachedShadowMap)
+                {
+                    resourceData.additionalShadowsTexture = m_AdditionalLightsShadowCasterPass.FetchShadowMapAndSetParameters(renderGraph, frameData);
+                }
+                else
+#endif
+                    resourceData.additionalShadowsTexture = m_AdditionalLightsShadowCasterPass.Render(renderGraph, frameData);
             }
 
             // The camera need to be setup again after the shadows since those passes override some settings
@@ -763,7 +828,7 @@ namespace UnityEngine.Rendering.Universal
 
             RecordCustomRenderGraphPasses(renderGraph, RenderPassEvent.AfterRenderingShadows);
 
-            bool requiredColorGradingLutPass = cameraData.postProcessEnabled && m_PostProcess != null;
+            bool requiredColorGradingLutPass = cameraData.postProcessEnabled && this.postProcessEnabled;
             if (requiredColorGradingLutPass)
             {
                 m_ColorGradingLutPassRenderGraph.RecordRenderGraph(renderGraph, frameData);
@@ -849,10 +914,12 @@ namespace UnityEngine.Rendering.Universal
         // This produces a set of partial depth & normal buffers that must be completed by the gbuffer pass later in the frame.
         // This allows us to produce complete depth & normals data before lighting takes place, but it isn't valid when custom
         // passes require this data before the gbuffer pass finishes.
-        private static bool AllowPartialDepthNormalsPrepass(bool isDeferred, RenderPassEvent requiresDepthNormalEvent, bool useDepthPriming)
+        private static bool AllowPartialDepthNormalsPrepass(bool isDeferred, RenderPassInputSummary renderPassInputSummary, bool useDepthPriming)
         {
-            return isDeferred && ((RenderPassEvent.AfterRenderingGbuffer <= requiresDepthNormalEvent) &&
-                                  (requiresDepthNormalEvent <= RenderPassEvent.BeforeRenderingOpaques)) && !useDepthPriming;
+            bool requiresDepthAfterGbuffer = RenderPassEvent.AfterRenderingGbuffer <= renderPassInputSummary.requiresDepthTextureEarliestEvent;
+            bool requiresNormalAfterGbuffer = RenderPassEvent.AfterRenderingGbuffer <= renderPassInputSummary.requiresNormalTextureEarliestEvent;
+
+            return isDeferred && requiresDepthAfterGbuffer && requiresNormalAfterGbuffer && !useDepthPriming;
         }
 
         // Enumeration of possible positions within the frame where the depth copy can occur
@@ -871,15 +938,6 @@ namespace UnityEngine.Rendering.Universal
             None
         }
 
-        // Enumeration of possible positions within the frame where the color copy pass can be scheduled
-        private enum ColorCopySchedule
-        {
-            AfterSkybox,
-
-            // None is always the last value so we can easily check if the color has already been copied in the current frame via comparison
-            None
-        }
-
         /// <summary>
         /// Calculates where the depth copy pass should be scheduled within the frame.
         /// This function is only intended to be called in cases where we've determined that an explicit depth copy pass is required.
@@ -888,65 +946,47 @@ namespace UnityEngine.Rendering.Universal
         /// <param name="earliestDepthReadEvent">The earliest render pass event in the frame that reads from the depth texture</param>
         /// <param name="hasFullPrepass">True if we've determined that the current frame will include a full prepass</param>
         /// <returns>The position within the frame where the depth copy pass should be executed</returns>
-        private DepthCopySchedule CalculateDepthCopySchedule(RenderPassEvent earliestDepthReadEvent, bool hasFullPrepass)
+        static private DepthCopySchedule CalculateDepthCopySchedule(RenderPassEvent earliestDepthReadEvent, bool hasFullPrepass)
         {
             DepthCopySchedule schedule;
 
-            if ((earliestDepthReadEvent < RenderPassEvent.AfterRenderingOpaques) || (m_CopyDepthMode == CopyDepthMode.ForcePrepass))
+            if(earliestDepthReadEvent < RenderPassEvent.AfterRenderingGbuffer)
             {
-                // The forward path never needs to copy depth this early in the frame unless we're using depth priming.
-                Debug.Assert(usesDeferredLighting || useDepthPriming);
+                // If we have a full prepass, we can copy depth immediately after since a full prepass guarantees complete depth data.
+                schedule = DepthCopySchedule.AfterPrepass;
 
-                if (hasFullPrepass)
-                {
-                    // If we have a full prepass, we can copy depth immediately after since a full prepass guarantees complete depth data.
-                    schedule = DepthCopySchedule.AfterPrepass;
-                }
-                else
-                {
-                    // If we have a partial prepass (or no prepass), we must finish rendering the gbuffer before complete depth data is available.
-                    schedule = DepthCopySchedule.AfterGBuffer;
-
-                    // Make sure we aren't scheduling the depth copy later than the event reading depth.
-                    // The only way this could happen is if we executed a partial prepass in a case where we should have done a full prepass.
-                    Debug.Assert(earliestDepthReadEvent >= RenderPassEvent.AfterRenderingGbuffer);
-                }
+                // Make sure we aren't scheduling the depth copy later than the event reading depth.
+                // The only way this could happen is if we executed a partial prepass in a case where we should have done a full prepass.
+                Debug.Assert(hasFullPrepass, "Doing a partial prepass when the full depth data is needed before 'AfterRenderingGBuffer'");
             }
-            else if ((earliestDepthReadEvent < RenderPassEvent.AfterRenderingTransparents) || (m_CopyDepthMode == CopyDepthMode.AfterOpaques))
+            else if ((earliestDepthReadEvent < RenderPassEvent.AfterRenderingOpaques))
             {
-                if (earliestDepthReadEvent < RenderPassEvent.AfterRenderingSkybox)
-                    schedule = DepthCopySchedule.AfterOpaques;
-                else
-                    schedule = DepthCopySchedule.AfterSkybox;
+                // If we have a partial prepass (or no prepass), we must finish rendering the gbuffer before complete depth data is available.
+                schedule = DepthCopySchedule.AfterGBuffer;
             }
-            else if ((earliestDepthReadEvent < RenderPassEvent.BeforeRenderingPostProcessing) || (m_CopyDepthMode == CopyDepthMode.AfterTransparents))
+            else if (earliestDepthReadEvent < RenderPassEvent.AfterRenderingSkybox)
             {
-                schedule = DepthCopySchedule.AfterTransparents;
+                schedule = DepthCopySchedule.AfterOpaques;
+            }
+            else if ((earliestDepthReadEvent < RenderPassEvent.AfterRenderingTransparents))
+            {
+                schedule = DepthCopySchedule.AfterSkybox;
             }
             else
             {
-                // If we hit this case, there's a case we didn't handle properly in the scheduling logic.
-                Debug.Assert(false);
-
-                schedule = DepthCopySchedule.None;
+                schedule = DepthCopySchedule.AfterTransparents;
             }
 
             return schedule;
         }
 
-        private struct TextureCopySchedules
-        {
-            internal DepthCopySchedule depth;
-            internal ColorCopySchedule color;
-        }
-
-        private TextureCopySchedules CalculateTextureCopySchedules(UniversalCameraData cameraData, in RenderPassInputSummary renderPassInputs, bool isDeferred, bool requiresDepthPrepass, bool hasFullPrepass, bool requireDepthTexture)
+        private DepthCopySchedule CalculateDepthCopySchedules(UniversalCameraData cameraData, in RenderPassInputSummary renderPassInputs, bool isDeferred, bool requiresDepthPrepass, bool hasFullPrepass)
         {
             // Assume the depth texture is unused and no copy is needed until we determine otherwise
             DepthCopySchedule depth = DepthCopySchedule.None;
 
             // If the depth texture is read during the frame, determine when the copy should occur
-            if (requireDepthTexture)
+            if (renderPassInputs.requiresDepthTexture)
             {
                 //The prepass will render directly to the depthTexture when not using depth priming. Therefore we don't need a copy in that case.
                 bool depthTextureRequiresCopy = isDeferred || (!requiresDepthPrepass || useDepthPriming);
@@ -954,19 +994,7 @@ namespace UnityEngine.Rendering.Universal
                 depth = depthTextureRequiresCopy ? CalculateDepthCopySchedule(renderPassInputs.requiresDepthTextureEarliestEvent, hasFullPrepass)
                                                  : DepthCopySchedule.DuringPrepass;
             }
-
-            bool requiresColorCopyPass = cameraData.requiresOpaqueTexture || renderPassInputs.requiresColorTexture;
-
-            // Schedule a color copy pass if required
-            ColorCopySchedule color = requiresColorCopyPass ? ColorCopySchedule.AfterSkybox
-                                                            : ColorCopySchedule.None;
-
-            TextureCopySchedules schedules;
-
-            schedules.depth = depth;
-            schedules.color = color;
-
-            return schedules;
+            return depth;
         }
 
         private void CopyDepthToDepthTexture(RenderGraph renderGraph, UniversalResourceData resourceData)
@@ -987,21 +1015,13 @@ namespace UnityEngine.Rendering.Universal
                 RenderMotionVectors(renderGraph, resourceData);
         }
 
-        private void OnMainRendering(RenderGraph renderGraph, ScriptableRenderContext context, in RenderPassInputSummary renderPassInputs, bool requiresPrepass, bool requireDepthTexture)
+        private void OnMainRendering(RenderGraph renderGraph, ScriptableRenderContext context, in RenderPassInputSummary renderPassInputs, bool requiresPrepass)
         {
             UniversalRenderingData renderingData = frameData.Get<UniversalRenderingData>();
             UniversalResourceData resourceData = frameData.Get<UniversalResourceData>();
             UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
             UniversalLightData lightData = frameData.Get<UniversalLightData>();
             UniversalPostProcessingData postProcessingData = frameData.Get<UniversalPostProcessingData>();
-
-            if (!renderGraph.nativeRenderPassesEnabled)
-            {
-                RTClearFlags clearFlags = (RTClearFlags) GetCameraClearFlag(cameraData);
-
-                if (clearFlags != RTClearFlags.None)
-                    ClearTargetsPass.Render(renderGraph, resourceData.activeColorTexture, resourceData.activeDepthTexture, clearFlags, cameraData.backgroundColor);
-            }
 
             if (renderingData.stencilLodCrossFadeEnabled)
                 m_StencilCrossFadeRenderPass.Render(renderGraph, context, resourceData.activeDepthTexture);
@@ -1014,15 +1034,15 @@ namespace UnityEngine.Rendering.Universal
             // The depth prepass is considered "full" (renders the entire scene, not a partial subset), when we either:
             // - Have a depth only prepass (URP always renders the full scene in depth only mode)
             // - Have a depth normals prepass that does not allow the partial prepass optimization
-            bool hasFullPrepass = isDepthOnlyPrepass || (isDepthNormalPrepass && !AllowPartialDepthNormalsPrepass(usesDeferredLighting, renderPassInputs.requiresDepthNormalAtEvent, useDepthPriming));
+            bool hasFullPrepass = isDepthOnlyPrepass || (isDepthNormalPrepass && !AllowPartialDepthNormalsPrepass(usesDeferredLighting, renderPassInputs, useDepthPriming));
 
-            TextureCopySchedules copySchedules = CalculateTextureCopySchedules(cameraData, renderPassInputs, usesDeferredLighting, requiresPrepass, hasFullPrepass, requireDepthTexture);
+            var depthCopySchedule = CalculateDepthCopySchedules(cameraData, renderPassInputs, usesDeferredLighting, requiresPrepass, hasFullPrepass);
 
             // Decide if & when to use GPU Occlusion Culling.
             // In deferred, do it during gbuffer laydown unless we are forced to do a *full* prepass by a render pass.
             // In forward, if there's a depth prepass, we prefer to do it there, otherwise we do it during the opaque pass.
-            bool requiresDepthAfterGbuffer = RenderPassEvent.AfterRenderingGbuffer <= renderPassInputs.requiresDepthNormalAtEvent
-                                             && renderPassInputs.requiresDepthNormalAtEvent <= RenderPassEvent.BeforeRenderingOpaques;
+            bool requiresDepthAfterGbuffer = RenderPassEvent.AfterRenderingGbuffer <= renderPassInputs.requiresDepthTextureEarliestEvent
+                                             && renderPassInputs.requiresDepthTextureEarliestEvent <= RenderPassEvent.BeforeRenderingOpaques;
             bool occlusionTestDuringPrepass = requiresPrepass && (!usesDeferredLighting || !requiresDepthAfterGbuffer);
 
             OccluderPass occluderPass = OccluderPass.None;
@@ -1120,9 +1140,9 @@ namespace UnityEngine.Rendering.Universal
             // After the prepass completes, we should copy depth if necessary and also render motion vectors. (they're expected to be available whenever depth is)
             // In the case where depth is rendered as part of the prepass and no copy is necessary, we still need to render motion vectors here to ensure they're available
             // with depth before any user passes are executed.
-            if (copySchedules.depth == DepthCopySchedule.AfterPrepass)
+            if (depthCopySchedule == DepthCopySchedule.AfterPrepass)
                 ExecuteScheduledDepthCopyWithMotion(renderGraph, resourceData, renderPassInputs.requiresMotionVectors);
-            else if ((copySchedules.depth == DepthCopySchedule.DuringPrepass) && renderPassInputs.requiresMotionVectors)
+            else if ((depthCopySchedule == DepthCopySchedule.DuringPrepass) && renderPassInputs.requiresMotionVectors)
                 RenderMotionVectors(renderGraph, resourceData);
 
             RecordCustomRenderGraphPasses(renderGraph, RenderPassEvent.AfterRenderingPrePasses);
@@ -1136,16 +1156,12 @@ namespace UnityEngine.Rendering.Universal
             {
                 m_DeferredLights.Setup(m_AdditionalLightsShadowCasterPass);
 
-                // We need to be sure there are no custom passes in between GBuffer/Deferred passes, if there are - we disable fb fetch just to be safe`
-                m_DeferredLights.UseFramebufferFetch = renderGraph.nativeRenderPassesEnabled;
-                m_DeferredLights.HasNormalPrepass = isDepthNormalPrepass;
-                m_DeferredLights.HasDepthPrepass = requiresPrepass;
                 m_DeferredLights.ResolveMixedLightingMode(lightData);
                 // Once the mixed lighting mode has been discovered, we know how many MRTs we need for the gbuffer.
                 // Subtractive mixed lighting requires shadowMask output, which is actually used to store unity_ProbesOcclusion values.
-                m_DeferredLights.CreateGbufferResourcesRenderGraph(renderGraph, resourceData);
-                resourceData.gBuffer = m_DeferredLights.GbufferTextureHandles;
+                m_DeferredLights.CreateGbufferTextures(renderGraph, resourceData, isDepthNormalPrepass);
 
+                m_ValidationHandler.OnBeforeGBuffers(renderGraph, resourceData);
 
                 RecordCustomRenderGraphPasses(renderGraph, RenderPassEvent.BeforeRenderingGbuffer);
 
@@ -1166,7 +1182,7 @@ namespace UnityEngine.Rendering.Universal
 	                // When we have a partial depth normals prepass, we must wait until the gbuffer pass to set global textures.
 	                // In this case, the incoming global texture data is incomplete and the gbuffer pass is required to complete it.
 	                bool setGlobalTextures = isDepthNormalPrepass && !hasFullPrepass;
-                    m_GBufferPass.Render(renderGraph, frameData, resourceData.activeColorTexture, resourceData.activeDepthTexture, setGlobalTextures, batchLayerMask);
+                    m_GBufferPass.Render(renderGraph, frameData, setGlobalTextures, batchLayerMask);
 
                     if (needsOccluderUpdate)
                     {
@@ -1181,14 +1197,12 @@ namespace UnityEngine.Rendering.Universal
                 // In addition to regularly scheduled depth copies here, we also need to copy depth when native render passes aren't available.
                 // This is required because deferred lighting must read depth as a texture, but it must also bind depth as a depth write attachment at the same time.
                 // When native render passes are available, we write depth into an internal gbuffer slice and read via framebuffer fetch so a depth copy is no longer required.
-                if (copySchedules.depth == DepthCopySchedule.AfterGBuffer)
+                if (depthCopySchedule == DepthCopySchedule.AfterGBuffer)
                     ExecuteScheduledDepthCopyWithMotion(renderGraph, resourceData, renderPassInputs.requiresMotionVectors);
-                else if (!renderGraph.nativeRenderPassesEnabled)
-                    CopyDepthToDepthTexture(renderGraph, resourceData);
 
                 RecordCustomRenderGraphPasses(renderGraph, RenderPassEvent.AfterRenderingGbuffer, RenderPassEvent.BeforeRenderingDeferredLights);
 
-                m_DeferredPass.Render(renderGraph, frameData, resourceData.activeColorTexture, resourceData.activeDepthTexture, resourceData.gBuffer);
+                m_DeferredPass.RecordRenderGraph(renderGraph, frameData);
 
                 RecordCustomRenderGraphPasses(renderGraph, RenderPassEvent.AfterRenderingDeferredLights, RenderPassEvent.BeforeRenderingOpaques);
 
@@ -1252,7 +1266,7 @@ namespace UnityEngine.Rendering.Universal
                 }
             }
 
-            if (copySchedules.depth == DepthCopySchedule.AfterOpaques)
+            if (depthCopySchedule == DepthCopySchedule.AfterOpaques)
                 RecordCustomPassesWithDepthCopyAndMotion(renderGraph, resourceData, renderPassInputs.requiresDepthTextureEarliestEvent, RenderPassEvent.AfterRenderingOpaques, renderPassInputs.requiresMotionVectors);
             else
                 RecordCustomRenderGraphPasses(renderGraph, RenderPassEvent.AfterRenderingOpaques);
@@ -1267,12 +1281,12 @@ namespace UnityEngine.Rendering.Universal
                     m_DrawSkyboxPass.Render(renderGraph, frameData, context, resourceData.activeColorTexture, resourceData.activeDepthTexture, skyboxMaterial);
             }
 
-            if (copySchedules.depth == DepthCopySchedule.AfterSkybox)
+            if (depthCopySchedule == DepthCopySchedule.AfterSkybox)
                 ExecuteScheduledDepthCopyWithMotion(renderGraph, resourceData, renderPassInputs.requiresMotionVectors);
 
             RecordCustomRenderGraphPasses(renderGraph, RenderPassEvent.AfterRenderingSkybox);
 
-            if (copySchedules.color == ColorCopySchedule.AfterSkybox)
+            if (renderPassInputs.requiresColorTexture)
             {
                 TextureHandle cameraColor = resourceData.cameraColor;
                 Debug.Assert(cameraColor.IsValid());
@@ -1292,11 +1306,17 @@ namespace UnityEngine.Rendering.Universal
             }
 #endif
 
-            // TODO RENDERGRAPH: bind _CameraOpaqueTexture, _CameraDepthTexture in transparent pass?
+            RenderBeforeTransparentsColorHistory(renderGraph, cameraData, resourceData);
+
 #if ENABLE_ADAPTIVE_PERFORMANCE
             if (needTransparencyPass)
 #endif
             {
+#if URP_SCREEN_SPACE_REFLECTION
+                var ssrSettings = VolumeManager.instance.stack.GetComponent<ScreenSpaceReflectionVolumeSettings>();
+                m_RenderTransparentForwardPass.shouldTransparentsReceiveSSR = ssrSettings.ShouldRenderTransparents();
+#endif
+
                 m_RenderTransparentForwardPass.m_ShouldTransparentsReceiveShadows = !m_TransparentSettingsPass.Setup();
                 m_RenderTransparentForwardPass.Render(
                     renderGraph,
@@ -1307,7 +1327,7 @@ namespace UnityEngine.Rendering.Universal
                     resourceData.additionalShadowsTexture);
             }
 
-            if (copySchedules.depth == DepthCopySchedule.AfterTransparents)
+            if (depthCopySchedule == DepthCopySchedule.AfterTransparents)
                 RecordCustomPassesWithDepthCopyAndMotion(renderGraph, resourceData, renderPassInputs.requiresDepthTextureEarliestEvent, RenderPassEvent.AfterRenderingTransparents, renderPassInputs.requiresMotionVectors);
             else
                 RecordCustomRenderGraphPasses(renderGraph, RenderPassEvent.AfterRenderingTransparents);
@@ -1364,8 +1384,13 @@ namespace UnityEngine.Rendering.Universal
             RecordCustomRenderGraphPasses(renderGraph, RenderPassEvent.BeforeRenderingPostProcessing);
 
             // There's at least a camera in the camera stack that applies post-processing
-            bool anyPostProcessing = postProcessingData.isEnabled && m_PostProcess != null;
+            bool anyPostProcessing = postProcessingData.isEnabled && this.postProcessEnabled;
 
+#if ENABLE_UPSCALER_FRAMEWORK
+            bool fsr1Enabled = cameraData.resolvedUpscalerHash == UniversalRenderPipeline.k_UpscalerHash_FSR1;
+#else
+            bool fsr1Enabled = cameraData.upscalingFilter == ImageUpscalingFilter.FSR;
+#endif
             // When FXAA or scaling is active, we must perform an additional pass at the end of the frame for the following reasons:
             // 1. FXAA expects to be the last shader running on the image before it's presented to the screen. Since users are allowed
             //    to add additional render passes after post processing occurs, we can't run FXAA until all of those passes complete as well.
@@ -1374,7 +1399,7 @@ namespace UnityEngine.Rendering.Universal
             // 3. TAA sharpening using standalone RCAS pass is required. (When upscaling is not enabled).
             bool applyFinalPostProcessing = anyPostProcessing && cameraData.resolveFinalTarget &&
                                             ((cameraData.antialiasing == AntialiasingMode.FastApproximateAntialiasing) ||
-                                             ((cameraData.imageScalingMode == ImageScalingMode.Upscaling) && (cameraData.upscalingFilter == ImageUpscalingFilter.FSR)) ||
+                                             ((cameraData.imageScalingMode == ImageScalingMode.Upscaling) && fsr1Enabled) ||
                                              (cameraData.IsTemporalAAEnabled() && cameraData.taaSettings.contrastAdaptiveSharpening > 0.0f));
             bool hasCaptureActions = cameraData.captureActions != null && cameraData.resolveFinalTarget;
 
@@ -1410,7 +1435,7 @@ namespace UnityEngine.Rendering.Universal
 
             if (applyPostProcessing)
             {
-                bool isTargetBackbuffer = cameraData.resolveFinalTarget && !applyFinalPostProcessing && !hasPassesAfterPostProcessing && !hasCaptureActions;
+                bool isTargetBackbuffer = cameraData.resolveFinalTarget && !applyFinalPostProcessing && !hasPassesAfterPostProcessing && !hasCaptureActions && !m_DrawOverlayUIPass.RequiresComposition();
                 var isSingleCamera = cameraData.resolveFinalTarget && cameraData.renderType == CameraRenderType.Base;
 
                 if (isTargetBackbuffer)
@@ -1438,7 +1463,7 @@ namespace UnityEngine.Rendering.Universal
                     SetupAfterPostRenderGraphFinalPassDebug(renderGraph, frameData);
             }
 
-            //We already checked the passes so we can skip here if there are none as a small optimization 
+            //We already checked the passes so we can skip here if there are none as a small optimization
             if (hasPassesAfterPostProcessing)
                 RecordCustomRenderGraphPasses(renderGraph, RenderPassEvent.AfterRenderingPostProcessing);
 
@@ -1450,6 +1475,12 @@ namespace UnityEngine.Rendering.Universal
                 m_CapturePass.RecordRenderGraph(renderGraph, frameData);
             }
 
+            // Composite needs cameraColor, so blit it into the overlay buffer before RenderFinalPostProcessing
+            // swaps cameraColor to the backbuffer. Skipped once the active target is already the backbuffer.
+            bool renderOverlayComposite = m_DrawOverlayUIPass.RequiresComposition() && !resourceData.isActiveTargetBackBuffer;
+            if (renderOverlayComposite)
+                m_DrawOverlayUIPass.BlitCameraColorToOverlayCompositeBuffer(renderGraph, resourceData, cameraData.pixelRect, cameraDepthAttachmentFormat);
+
             if (applyFinalPostProcessing)
             {
                 //Will swap the active camera targets to backbuffer (resourceData.SwitchActiveTexturesToBackbuffer)
@@ -1460,10 +1491,12 @@ namespace UnityEngine.Rendering.Universal
             //Checking resourceData.isActiveTargetBackBuffer is a robust way to check if this has happened, by our own code or by the user.
             if (!resourceData.isActiveTargetBackBuffer && cameraData.resolveFinalTarget)
             {
+                Debug.Assert(!useTileOnlyMode, "Adding the final blit pass when Tile-Only Mode is on. This is not valid and will throw an exception. Likely, an On-Tile Feature has requested the intermediate textures but did not correctly copy the data to the backbuffer.");
+
                 debugHandler?.UpdateShaderGlobalPropertiesForFinalValidationPass(renderGraph, cameraData, !resolveToDebugScreen);
 
                 //Will swap the active camera targets to backbuffer (resourceData.SwitchActiveTexturesToBackbuffer)
-                m_FinalBlitPass.RecordRenderGraph(renderGraph, frameData);                
+                m_FinalBlitPass.RecordRenderGraph(renderGraph, frameData);
             }
 
             RecordCustomRenderGraphPasses(renderGraph, RenderPassEvent.AfterRendering);
@@ -1474,7 +1507,37 @@ namespace UnityEngine.Rendering.Universal
             bool outputToHDR = cameraData.isHDROutputActive;
             if (shouldRenderUI && !outputToHDR)
             {
-                m_DrawOverlayUIPass.RenderOverlay(renderGraph, frameData, resourceData.activeColorTexture, resourceData.activeDepthTexture);
+                var color = resourceData.activeColorTexture;
+                var cameraDepth = resourceData.cameraDepth;
+
+                TextureHandle depth;
+
+                if (cameraDepth.IsValid() && SystemInfo.supportsBackbufferInMultipleRenderTargets)
+                {
+                    var backbufferInfo = renderGraph.GetRenderTargetInfo(resourceData.backBufferDepth);
+                    var cameraDepthDesc = renderGraph.GetTextureDesc(in cameraDepth);
+
+                    // Using the cameraDepth avoids switching the depth target, that would break the native render pass.
+                    bool isDynamicScaled = cameraDepthDesc.useDynamicScale && IsScalableBufferManagerUsed(cameraData);
+                    depth = (!isDynamicScaled && HasMatchingAttachmentProperties(backbufferInfo, cameraDepthDesc)) ? cameraDepth : resourceData.activeDepthTexture;
+                }
+                else
+                {
+                    depth = resourceData.activeDepthTexture;
+                }
+
+                if (renderOverlayComposite)
+                {
+                    m_DrawOverlayUIPass.RenderOverlayUIToolkitAndUGUIComposite(renderGraph, frameData, in color);
+                }
+                else
+                {
+                    m_DrawOverlayUIPass.RenderOverlayUIToolkitAndUGUI(renderGraph, frameData, in color, in depth);
+                }
+
+                // IMGUI uses an Unsafe pass and is therefore not supported by the on-tile renderer.
+                if(!(useTileOnlyMode && cameraData.cameraType == CameraType.Game))
+                    m_DrawOverlayUIPass.RenderOverlayIMGUI(renderGraph, frameData, in color, in depth);
             }
 
 #if ENABLE_VR && ENABLE_XR_MODULE
@@ -1484,7 +1547,6 @@ namespace UnityEngine.Rendering.Universal
                 if (!xrDepthTargetResolved && cameraData.xr.copyDepth)
                 {
                     m_XRCopyDepthPass.CopyToDepthXR = true;
-                    m_XRCopyDepthPass.MsaaSamples = 1;
                     m_XRCopyDepthPass.Render(renderGraph, frameData, resourceData.backBufferDepth, resourceData.cameraDepth, bindAsCameraDepth: false, "XR Depth Copy");
                 }
             }
@@ -1510,8 +1572,6 @@ namespace UnityEngine.Rendering.Universal
                 bool backbufferDepthRequired = (cameraData.isSceneViewCamera || cameraData.isPreviewCamera || UnityEditor.Handles.ShouldRenderGizmos());
                 if (s_RequiresIntermediateAttachments && backbufferDepthRequired)
                 {
-                    m_FinalDepthCopyPass.MsaaSamples = 0;
-                    m_FinalDepthCopyPass.CopyToBackbuffer = cameraData.isGameCamera;
                     m_FinalDepthCopyPass.Render(renderGraph, frameData, resourceData.backBufferDepth, resourceData.cameraDepth, false, "Final Depth Copy");
                 }
 #endif
@@ -1524,25 +1584,18 @@ namespace UnityEngine.Rendering.Universal
         }
 
         //Require Depth Prepass for depth, normals or layer texture
-        bool RequirePrepassForTextures(UniversalCameraData cameraData, in RenderPassInputSummary renderPassInputs, bool requireDepthTexture)
+        bool RequirePrepassForTextures(UniversalCameraData cameraData, in RenderPassInputSummary renderPassInputs)
         {
-            bool requiresDepthTexturePrepass = requireDepthTexture && !CanCopyDepth(cameraData);
-            requiresDepthTexturePrepass |= cameraData.requiresDepthTexture && m_CopyDepthMode == CopyDepthMode.ForcePrepass;
-            requiresDepthTexturePrepass |= renderPassInputs.requiresDepthPrepass;
+            bool requiresDepthTexturePrepass = renderPassInputs.requiresDepthTexture && !CanCopyDepth(cameraData);
+
+            // A depth prepass is always required when normals are needed because URP's forward passes don't support rendering into the normals texture
+            // If depth is needed without normals, we only need a prepass when the event consuming depth occurs before opaque rendering is completed.
+            requiresDepthTexturePrepass |= renderPassInputs.requiresNormalsTexture;
+            requiresDepthTexturePrepass |= (renderPassInputs.requiresDepthTexture && renderPassInputs.requiresDepthTextureEarliestEvent < RenderPassEvent.AfterRenderingOpaques);
+
             requiresDepthTexturePrepass |= DebugHandlerRequireDepthPass(cameraData);
-            requiresDepthTexturePrepass |= renderPassInputs.requiresNormalsTexture; // This must be checked explicitly because some features inject normal requirements later in the frame
+
             return requiresDepthTexturePrepass;
-        }
-
-        //Check if _CameraDepthTexture (the copy) is required. This is not the depth attachment (ie, the intermediate texture).
-        static bool RequireDepthTexture(UniversalCameraData cameraData, in RenderPassInputSummary renderPassInputs, bool applyPostProcessing)
-        {
-            bool requiresDepthTexture = cameraData.requiresDepthTexture || renderPassInputs.requiresDepthTexture;
-            bool cameraHasPostProcessingWithDepth = applyPostProcessing && cameraData.postProcessingRequiresDepthTexture;
-
-            var createDepthTexture = requiresDepthTexture || cameraHasPostProcessingWithDepth;
-
-            return createDepthTexture;
         }
 
         /// <summary>
@@ -1552,7 +1605,7 @@ namespace UnityEngine.Rendering.Universal
         /// to ensure that the pipeline will actually do depth priming.
         /// When this is true then we are sure that after RenderPassEvent.AfterRenderingPrePasses the currentCameraDepth has been primed with the full depth.
         /// </summary>
-        static bool IsDepthPrimingEnabledRenderGraph(UniversalCameraData cameraData, in RenderPassInputSummary renderPassInputs, DepthPrimingMode depthPrimingMode, bool requireDepthTexture, bool requirePrepassForTextures, bool usesDeferredLighting)
+        static bool IsDepthPrimingEnabledRenderGraph(UniversalCameraData cameraData, in RenderPassInputSummary renderPassInputs, DepthPrimingMode depthPrimingMode, bool requirePrepassForTextures, bool usesDeferredLighting)
         {
 #if UNITY_EDITOR
             // We need to disable depth-priming for DrawCameraMode.Wireframe, since depth-priming forces ZTest to Equal
@@ -1567,7 +1620,7 @@ namespace UnityEngine.Rendering.Universal
                 }
             }
 #endif
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_ENABLE_CHECKS
             if (cameraData.renderer.DebugHandler is { IsDepthPrimingCompatible: false })
                 return false;
 #endif
@@ -1582,7 +1635,7 @@ namespace UnityEngine.Rendering.Universal
             // However, some platforms don't support this copy (like GLES when MSAA is on). When a copy is not supported we turn off priming so the prepass will target the cameraDepthTexture, avoiding the copy.
             // Note: From Unity 2021 to Unity 6.3, depth priming was disabled in renders for reflections probes as a brute-force bugfix for artefacts appearing in reflection probes when screen space shadows are enabled.
             // Depth priming has now been restored in reflection probe renders. Please consider a more targeted fix if issues with screen space shadows resurface again. (See UUM-99152 and UUM-12397)
-            if (requireDepthTexture && !CanCopyDepth(cameraData))
+            if (renderPassInputs.requiresDepthTexture && !CanCopyDepth(cameraData))
                 return false;
 
             // Depth Priming causes rendering errors with WebGL and WebGPU on Apple Arm64 GPUs.
@@ -1626,13 +1679,23 @@ namespace UnityEngine.Rendering.Universal
             // We cannot use directly !cameraData.rendersOverlayUI but this is similar logic
             bool isNativeUIOverlayRenderingAfterURP = !SupportedRenderingFeatures.active.rendersUIOverlay && cameraData.resolveToScreen;
             bool isNativeRenderingAfterURP = UnityEngine.Rendering.Watermark.IsVisible() || isNativeUIOverlayRenderingAfterURP;
-            // If MSAA > 1, no extra native rendering after SRP and we target the BB directly (!m_RequiresIntermediateAttachments)
-            // then we can discard MSAA buffers and only resolve, otherwise we must store and resolve
-            bool noStoreOnlyResolveBBColor = !s_RequiresIntermediateAttachments && !isNativeRenderingAfterURP && (cameraData.cameraTargetDescriptor.msaaSamples > 1);
 
-            //Backbuffer orientation is used for either the actual backbuffer (not a texture), or in XR for the eye texture.
-            bool useActualBackbufferOrienation = !cameraData.isSceneViewCamera && !cameraData.isPreviewCamera && cameraData.targetTexture == null;
-            TextureUVOrigin backbufferTextureUVOrigin = useActualBackbufferOrienation ? (SystemInfo.graphicsUVStartsAtTop ? TextureUVOrigin.TopLeft : TextureUVOrigin.BottomLeft) : TextureUVOrigin.BottomLeft;
+            // If MSAA > 1, no extra native rendering after SRP and we target the BB directly
+            // then we can discard MSAA buffers and only resolve, otherwise we must store and resolve.
+            // To target the BB directly, either we don't render to the intermediate textures, or we render with the on-tile renderer.
+            // The on-tile renderer guarantees a single native render pass for the draw passes to the backbuffer, even though
+            // it potentially uses the intermediate textures as temporary attachments inside of the NRP.
+            bool intermediateTexturesAreSampledAsTextures = s_RequiresIntermediateAttachments && !useTileOnlyMode;
+
+            // RenderGraph can't derive the size of BuiltinRenderTextureType / RenderTexture-backed RTHandles
+            // through the RenderTargetIdentifier wrapper chain, so we provide it via RenderTargetInfo.
+            // Backbuffer info was built once in CreateBackbufferInfo / UpdateCameraData (XR).
+            RenderTargetInfo importInfo = cameraData.backbufferColor;
+            RenderTargetInfo importInfoDepth = cameraData.backbufferDepth;
+
+            bool noStoreOnlyResolveBBColor = !intermediateTexturesAreSampledAsTextures && !isNativeRenderingAfterURP && (importInfo.msaaSamples > 1);
+
+            TextureUVOrigin backbufferTextureUVOrigin = RenderingUtils.GetBackBufferUVOrientation(cameraData);
 
             ImportResourceParams importBackbufferColorParams = new ImportResourceParams();
             importBackbufferColorParams.clearOnFirstUse = clearBackbufferOnFirstUse;
@@ -1659,82 +1722,6 @@ namespace UnityEngine.Rendering.Universal
             }
 #endif
 
-            // For BuiltinRenderTextureType wrapping RTHandles RenderGraph can't know what they are so we have to pass it in.
-            RenderTargetInfo importInfo = new RenderTargetInfo();
-            RenderTargetInfo importInfoDepth = new RenderTargetInfo();
-
-            bool isBuiltInTexture = (cameraData.targetTexture == null);
-
-#if ENABLE_VR && ENABLE_XR_MODULE
-            if (cameraData.xr.enabled)
-            {
-                isBuiltInTexture = false;
-            }
-#endif
-            // So the render target we pass into render graph is
-            // RTHandles(RenderTargetIdentifier(BuiltinRenderTextureType.CameraTarget))
-            // or
-            // RTHandles(RenderTargetIdentifier(RenderTexture(cameraData.targetTexture)))
-            //
-            // Because of the RenderTargetIdentifier in the "wrapper chain" the graph can't know
-            // the size of the passed in textures so we need to provide it for the graph.
-            // The amount of texture handle wrappers and their subtleties is probably something to be investigated.
-            if (isBuiltInTexture)
-            {
-                // Backbuffer is the final render target, we obtain its number of MSAA samples through Screen API
-                // in some cases we disable multisampling for optimization purpose
-                int numSamples = AdjustAndGetScreenMSAASamples(renderGraph, s_RequiresIntermediateAttachments);
-
-                //BuiltinRenderTextureType.CameraTarget so this is either system render target or camera.targetTexture if non null
-                //NOTE: Careful what you use here as many of the properties bake-in the camera rect so for example
-                //cameraData.cameraTargetDescriptor.width is the width of the rectangle but not the actual render target
-                //same with cameraData.camera.pixelWidth
-                importInfo.width = Screen.width;
-                importInfo.height = Screen.height;
-                importInfo.volumeDepth = 1;
-                importInfo.msaaSamples = numSamples;
-                importInfo.format = cameraData.cameraTargetDescriptor.graphicsFormat;
-
-                importInfoDepth = importInfo;
-                importInfoDepth.format = cameraData.cameraTargetDescriptor.depthStencilFormat;
-            }
-            else
-            {
-#if ENABLE_VR && ENABLE_XR_MODULE
-                if (cameraData.xr.enabled)
-                {
-                    importInfo.width = cameraData.xr.renderTargetDesc.width;
-                    importInfo.height = cameraData.xr.renderTargetDesc.height;
-                    importInfo.volumeDepth = cameraData.xr.renderTargetDesc.volumeDepth;
-                    importInfo.msaaSamples = cameraData.xr.renderTargetDesc.msaaSamples;
-                    importInfo.format = cameraData.xr.renderTargetDesc.graphicsFormat;
-                    if (!PlatformRequiresExplicitMsaaResolve())
-                        importInfo.bindMS = importInfo.msaaSamples > 1;
-
-                    importInfoDepth = importInfo;
-                    importInfoDepth.format = cameraData.xr.renderTargetDesc.depthStencilFormat;
-                }
-                else
-#endif
-                {
-                    importInfo.width = cameraData.targetTexture.width;
-                    importInfo.height = cameraData.targetTexture.height;
-                    importInfo.volumeDepth = cameraData.targetTexture.volumeDepth;
-                    importInfo.msaaSamples = cameraData.targetTexture.antiAliasing;
-                    importInfo.format = cameraData.targetTexture.graphicsFormat;
-
-                    importInfoDepth = importInfo;
-                    importInfoDepth.format = cameraData.targetTexture.depthStencilFormat;
-                }
-
-                // We let users know that a depth format is required for correct usage, but we fallback to the old default depth format behaviour to avoid regressions
-                if (importInfoDepth.format == GraphicsFormat.None)
-                {
-                    importInfoDepth.format = SystemInfo.GetGraphicsFormat(DefaultFormat.DepthStencil);
-                    Debug.LogWarning("In the render graph API, the output Render Texture must have a depth buffer. When you select a Render Texture in any camera's Output Texture property, the Depth Stencil Format property of the texture must be set to a value other than None.");
-                }
-            }
-
             if (!isCameraTargetOffscreenDepth)
                 resourceData.backBufferColor = renderGraph.ImportTexture(m_TargetColorHandle, importInfo, importBackbufferColorParams);
 
@@ -1750,6 +1737,7 @@ namespace UnityEngine.Rendering.Universal
             desc.autoGenerateMips = false;
             desc.filterMode = FilterMode.Bilinear;
             desc.wrapMode = TextureWrapMode.Clamp;
+            desc.bindTextureMS = useTileOnlyMode && desc.msaaSamples != MSAASamples.None; //Needed for GLES fallback
 
             // When there's a single camera setup, there's no need to do the double buffer technique with attachment A/B, in order to save memory allocation
             // and simplify the workflow by using a RenderGraph texture directly.
@@ -1791,15 +1779,9 @@ namespace UnityEngine.Rendering.Universal
             desc.autoGenerateMips = false;
 
             bool hasMSAA = desc.msaaSamples != MSAASamples.None;
-            bool resolveDepth = RenderingUtils.MultisampleDepthResolveSupported() && renderGraph.nativeRenderPassesEnabled;
 
             // If we aren't using hardware depth resolves and we have MSAA, we need to resolve depth manually by binding as an MSAA texture.
-            desc.bindTextureMS = !resolveDepth && hasMSAA;
-
-            // binding MS surfaces is not supported by the GLES backend, and it won't be fixed after investigating
-            // the high performance impact of potential fixes, which would make it more expensive than depth prepass (fogbugz 1339401 for more info)
-            if (IsGLESDevice())
-                desc.bindTextureMS = false;
+            desc.bindTextureMS = hasMSAA && RenderingUtils.ShouldDepthAttachmentBindMS();
 
             desc.format = cameraDepthAttachmentFormat;
             desc.filterMode = FilterMode.Point;
@@ -1833,17 +1815,6 @@ namespace UnityEngine.Rendering.Universal
             }
 
             resourceData.activeDepthID = UniversalResourceData.ActiveID.Camera;
-
-            // Configure the copy depth pass based on the allocated depth texture
-            m_CopyDepthPass.MsaaSamples = (int) desc.msaaSamples;
-            m_CopyDepthPass.CopyToDepth = depthTextureIsDepthFormat;
-
-            var copyResolvedDepth = !desc.bindTextureMS;
-            m_CopyDepthPass.m_CopyResolvedDepth = copyResolvedDepth;
-
-#if ENABLE_VR && ENABLE_XR_MODULE
-            m_XRCopyDepthPass.m_CopyResolvedDepth = copyResolvedDepth;
-#endif
         }
 
         void CreateCameraDepthCopyTexture(RenderGraph renderGraph, TextureDesc descriptor, bool isDepthTexture, Color clearColor)
@@ -1852,7 +1823,7 @@ namespace UnityEngine.Rendering.Universal
 
             var depthDescriptor = descriptor;
             depthDescriptor.msaaSamples = MSAASamples.None;// Depth-Only pass don't use MSAA
-                       
+
 
             if (isDepthTexture)
             {
@@ -1894,7 +1865,7 @@ namespace UnityEngine.Rendering.Universal
                 DepthNormalOnlyPass.k_CameraNormalsTextureName : DeferredLights.k_GBufferNames[m_DeferredLights.GBufferNormalSmoothnessIndex];
             descriptor.format = !usesDeferredLighting ?
                 DepthNormalOnlyPass.GetGraphicsFormat() : m_DeferredLights.GetGBufferFormat(m_DeferredLights.GBufferNormalSmoothnessIndex);
-            resourceData.cameraNormalsTexture = CreateRenderGraphTexture(renderGraph, descriptor, normalsName, true, Color.black);
+            resourceData.cameraNormalsTexture = CreateRenderGraphTexture(renderGraph, descriptor, normalsName, true, Color.clear);
         }
 
         void CreateRenderingLayersTexture(RenderGraph renderGraph, TextureDesc descriptor)
@@ -1907,7 +1878,7 @@ namespace UnityEngine.Rendering.Universal
 
                 // TODO RENDERGRAPH: deferred optimization
                 if (usesDeferredLighting && m_DeferredLights.UseRenderingLayers)
-                    m_RenderingLayersTextureName = DeferredLights.k_GBufferNames[m_DeferredLights.GBufferRenderingLayers];
+                    m_RenderingLayersTextureName = DeferredLights.k_GBufferNames[m_DeferredLights.GBufferRenderingLayersIndex];
 
                 if (!m_RenderingLayerProvidesRenderObjectPass)
                     descriptor.msaaSamples = MSAASamples.None;// Depth-Only pass don't use MSAA
@@ -1916,7 +1887,7 @@ namespace UnityEngine.Rendering.Universal
                 // Shader code outputs normals in signed format to be compatible with deferred gbuffer layout.
                 // Deferred gbuffer format is signed so that normals can be blended for terrain geometry.
                 if (usesDeferredLighting && m_RequiresRenderingLayer)
-                    descriptor.format = m_DeferredLights.GetGBufferFormat(m_DeferredLights.GBufferRenderingLayers); // the one used by the gbuffer.
+                    descriptor.format = m_DeferredLights.GetGBufferFormat(m_DeferredLights.GBufferRenderingLayersIndex); // the one used by the gbuffer.
                 else
                     descriptor.format = RenderingLayerUtils.GetFormat(m_RenderingLayersMaskSize);
 
@@ -1927,9 +1898,16 @@ namespace UnityEngine.Rendering.Universal
         void CreateOffscreenUITexture(RenderGraph renderGraph, TextureDesc descriptor)
         {
             UniversalResourceData resourceData = frameData.Get<UniversalResourceData>();
+            UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
             DrawScreenSpaceUIPass.ConfigureOffscreenUITextureDesc(ref descriptor);
             RenderingUtils.ReAllocateHandleIfNeeded(ref s_OffscreenUIColorHandle, descriptor, name: "_OverlayUITexture");
-            resourceData.overlayUITexture = renderGraph.ImportTexture(s_OffscreenUIColorHandle);
+
+            // Clear the texture to avoid stale data from previous frames
+            ImportResourceParams importParams = new ImportResourceParams();
+            importParams.clearOnFirstUse = cameraData.rendersOffscreenUI;
+            importParams.clearColor = Color.clear;
+            importParams.discardOnLastUse = false;
+            resourceData.overlayUITexture = renderGraph.ImportTexture(s_OffscreenUIColorHandle, importParams);
         }
 
         void DepthNormalPrepassRender(RenderGraph renderGraph, RenderPassInputSummary renderPassInputs, in TextureHandle depthTarget, uint batchLayerMask, bool setGlobalDepth, bool setGlobalTextures, bool partialPass)
@@ -1948,14 +1926,14 @@ namespace UnityEngine.Rendering.Universal
 
             m_DepthNormalPrepass.Render(renderGraph, frameData, resourceData.cameraNormalsTexture, in depthTarget, resourceData.renderingLayersTexture, batchLayerMask, setGlobalDepth, setGlobalTextures, partialPass);
 
-            if (m_RequiresRenderingLayer)
+            if (m_RenderingLayerProvidesByDepthNormalPass)
                 SetRenderingLayersGlobalTextures(renderGraph);
         }
     }
 
     static class RenderGraphUtils
     {
-        static private ProfilingSampler s_SetGlobalTextureProfilingSampler = new ProfilingSampler("Set Global Texture");
+        static private readonly ProfilingSampler s_SetGlobalTextureProfilingSampler = new ProfilingSampler("Set Global Texture");
 
         internal const int GBufferSize = 7;
         internal const int DBufferSize = 3;
@@ -1999,7 +1977,7 @@ namespace UnityEngine.Rendering.Universal
     }
     class ClearTargetsPass
     {
-        static private ProfilingSampler s_ClearProfilingSampler = new ProfilingSampler("Clear Targets");
+        static private readonly ProfilingSampler s_ClearProfilingSampler = new ProfilingSampler("Clear Targets");
 
         private class PassData
         {

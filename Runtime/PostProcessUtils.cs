@@ -14,8 +14,9 @@ namespace UnityEngine.Rendering.Universal
         /// </summary>
         /// <param name="shader">Shader used for the material</param>
         /// <param name="passName">Pass name for error messages.</param>
-        /// <returns>A new Material instance using the provided shader. Null if the shader is not supported.</returns>
-        internal static Material LoadShader(Shader shader, string passName = "")
+        /// <param name="logLevel">LogType for the message if the shader is not supported.</param>
+        /// <returns>A new Material instance using the provided shader. Null if the shader is not supported or it's missing.</returns>
+        internal static Material LoadShader(Shader shader, string passName = "", LogType logLevel = LogType.Warning)
         {
             if (shader == null)
             {
@@ -24,7 +25,7 @@ namespace UnityEngine.Rendering.Universal
             }
             else if (!shader.isSupported)
             {
-                Debug.LogWarning($"Shader '{shader.name}' is not supported (in '{passName}'). PostProcessing render passes will not execute.");
+                Debug.unityLogger.Log(logLevel, $"Shader '{shader.name}' is not supported or has been stripped from the build (in '{passName}'). PostProcessing render passes will not execute.");
                 return null;
             }
 
@@ -34,6 +35,7 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>
         /// Creates a texture compatible with post-processing effects.
         /// </summary>
+
         /// <param name="renderGraph">RenderGraph that creates the texture.</param>
         /// <param name="source">Source texture for the texture descriptor.</param>
         /// <param name="name">Texture name.</param>
@@ -167,7 +169,7 @@ namespace UnityEngine.Rendering.Universal
         /// <param name="settings">The Film Grain settings. </param>
         /// <param name="camera">The camera using the dithering effect.</param>
         /// <param name="material">The material used with the dithering effect.</param>
-        [System.Obsolete("This method is obsolete. Use ConfigureFilmGrain override that takes camera pixel width and height instead. #from(2021.1)")]
+        [System.Obsolete("This method is obsolete. Film Grain shader parameters are configured internally by the render passes. #from(2021.1)")]
         public static void ConfigureFilmGrain(PostProcessData data, FilmGrain settings, Camera camera, Material material)
         {
             ConfigureFilmGrain(data, settings, camera.pixelWidth, camera.pixelHeight, material);
@@ -176,20 +178,24 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>
         /// Configures the Film grain shader parameters.
         /// </summary>
-        /// <param name="data">The <c>PostProcessData</c> resources to use.</param>
+        /// <param name="data">The <c>PostProcessData</c> resources to use (unused).</param>
         /// <param name="settings">The Film Grain settings. </param>
         /// <param name="cameraPixelWidth">The camera pixel width.</param>
         /// <param name="cameraPixelHeight">The camera pixel height.</param>
         /// <param name="material">The material used with the dithering effect.</param>
+        [System.Obsolete("This method is obsolete. Film Grain shader parameters are configured internally by the render passes. #from(6000.6)")]
         public static void ConfigureFilmGrain(PostProcessData data, FilmGrain settings, int cameraPixelWidth, int cameraPixelHeight, Material material)
         {
-            var texture = settings.texture.value;
-
+            Texture2D[] filmGrainTextures = null;
             if (settings.type.value != FilmGrainLookup.Custom)
-                texture = data.textures.filmGrainTex[(int)settings.type.value];
+            {
+                GraphicsSettings.TryGetRenderPipelineSettings<UniversalRenderPipelineFilmGrainResources>(out var filmGrainResources);
+                filmGrainTextures = filmGrainResources?.textures;
+            }
 
+            UberPostProcessPass.FilmGrainParams.CalcFilmGrainParams(settings, filmGrainTextures, out Texture texture, out Vector2 grainParams);
             var tilingParams = CalcNoiseTextureTilingParams(texture, cameraPixelWidth, cameraPixelHeight, GetRandomOffset2D());
-            ConfigureFilmGrainMaterial(material, texture, new Vector2(settings.intensity.value * 4f, settings.response.value), tilingParams);
+            ConfigureFilmGrainMaterial(material, texture, grainParams, tilingParams);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -240,20 +246,13 @@ namespace UnityEngine.Rendering.Universal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool IsFsrEnabled(UniversalCameraData cameraData)
         {
-            return ((cameraData.imageScalingMode == ImageScalingMode.Upscaling) && (cameraData.upscalingFilter == ImageUpscalingFilter.FSR));
-        }
-
-        // TODO: Should these methods be in UniversalCameraData?
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool IsTaaSharpeningEnabled(UniversalCameraData cameraData)
-        {
-            return (cameraData.IsTemporalAAEnabled() && cameraData.taaSettings.contrastAdaptiveSharpening > 0.0f) && !IsFsrEnabled(cameraData) && !cameraData.IsSTPEnabled() &&
+            return ((cameraData.imageScalingMode == ImageScalingMode.Upscaling) &&
 #if ENABLE_UPSCALER_FRAMEWORK
-                cameraData.upscalingFilter != ImageUpscalingFilter.IUpscaler
+                (cameraData.resolvedUpscalerHash == UniversalRenderPipeline.k_UpscalerHash_FSR1)
 #else
-                true
+                (cameraData.upscalingFilter == ImageUpscalingFilter.FSR)
 #endif
-                ;
+            );
         }
 
 #region HDR Output
@@ -278,12 +277,38 @@ namespace UnityEngine.Rendering.Universal
         }
 #endregion
 
+#if ENABLE_VR && ENABLE_XR_MODULE
+        /// <summary>
+        /// Configures UV remapping for Quad View multi-resolution rendering in XR.
+        /// Sets shader parameters for screen-space effects to align with inner view coordinates.
+        /// </summary>
+        /// <param name="material">The material to configure.</param>
+        /// <param name="xrPass">The XR pass containing UV scale/offset parameters.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void SetupXRUVRemapping(Material material, XRPass xrPass)
+        {
+            material.SetVector(ShaderConstants._Quad_View_Uv_Remap_scalesXR, xrPass.uvScales);
+            material.SetVector(ShaderConstants._Quad_View_Uv_Remap_offsetsXR, xrPass.uvOffsets);
+        }
+#endif
+
 #region Blit
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static Vector4 CalcShaderSourceSize(float width, float height, RenderTexture rt)
         {
             if (rt != null && rt.useDynamicScale)
+            {
+                width *= ScalableBufferManager.widthScaleFactor;
+                height *= ScalableBufferManager.heightScaleFactor;
+            }
+            return new Vector4(width, height, 1.0f / width, 1.0f / height);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static Vector4 CalcShaderSourceSize(float width, float height, bool useDynamicScale)
+        {
+            if (useDynamicScale)
             {
                 width *= ScalableBufferManager.widthScaleFactor;
                 height *= ScalableBufferManager.heightScaleFactor;
@@ -302,6 +327,14 @@ namespace UnityEngine.Rendering.Universal
             cmd.SetGlobalVector(ShaderConstants._SourceSize, CalcShaderSourceSize(width, height, rt));
         }
 
+        /// <summary>
+        /// Sets the global shader _SourceSize vector from width, height and dynamic scale flag. Use this when no texture/RTHandle is available (e.g. in Render Graph to avoid UseTexture on camera color).
+        /// </summary>
+        internal static void SetGlobalShaderSourceSize(RasterCommandBuffer cmd, float width, float height, bool useDynamicScale)
+        {
+            cmd.SetGlobalVector(ShaderConstants._SourceSize, CalcShaderSourceSize(width, height, useDynamicScale));
+        }
+
         internal static void SetGlobalShaderSourceSize(CommandBuffer cmd, float width, float height, RenderTexture rt)
         {
             SetGlobalShaderSourceSize(CommandBufferHelpers.GetRasterCommandBuffer(cmd), width, height, rt);
@@ -317,7 +350,7 @@ namespace UnityEngine.Rendering.Universal
             SetGlobalShaderSourceSize(CommandBufferHelpers.GetRasterCommandBuffer(cmd), source);
         }
 
-        internal static void ScaleViewport(RasterCommandBuffer cmd, RTHandle dest, UniversalCameraData cameraData, bool isFinalPass)
+        internal static void ScaleViewport(RasterCommandBuffer cmd, RTHandle dest, UniversalCameraData cameraData, bool isActiveTargetBackBuffer)
         {
             RenderTargetIdentifier cameraTarget = BuiltinRenderTextureType.CameraTarget;
 #if ENABLE_VR && ENABLE_XR_MODULE
@@ -326,7 +359,7 @@ namespace UnityEngine.Rendering.Universal
 #endif
             if (dest.nameID == cameraTarget || cameraData.targetTexture != null)
             {
-                if (!isFinalPass || !cameraData.resolveFinalTarget)
+                if (!isActiveTargetBackBuffer)
                 {
                     // Inside the camera stack the target is the shared intermediate target, which can be scaled with render scale.
                     // camera.pixelRect is the viewport of the final target in pixels, so it cannot be used for the intermediate target.
@@ -350,19 +383,19 @@ namespace UnityEngine.Rendering.Universal
             }
         }
 
-        internal static void ScaleViewportAndBlit(RasterGraphContext context, in TextureHandle sourceTexture, in TextureHandle destTexture, UniversalCameraData cameraData, Material material, bool isFinalPass)
+        internal static void ScaleViewportAndBlit(RasterGraphContext context, in TextureHandle sourceTexture, in TextureHandle destTexture, UniversalCameraData cameraData, Material material, bool isActiveTargetBackBuffer)
         {
             Vector4 scaleBias = RenderingUtils.GetFinalBlitScaleBias(context, sourceTexture, destTexture);
-            ScaleViewport(context.cmd, destTexture, cameraData, isFinalPass);
+            ScaleViewport(context.cmd, destTexture, cameraData, isActiveTargetBackBuffer);
 
             Blitter.BlitTexture(context.cmd, sourceTexture, scaleBias, material, 0);
         }
 
-        internal static void ScaleViewportAndDrawVisibilityMesh(RasterGraphContext context, in TextureHandle sourceTexture, in TextureHandle destTexture, UniversalCameraData cameraData, Material material, bool isFinalPass)
+        internal static void ScaleViewportAndDrawVisibilityMesh(RasterGraphContext context, in TextureHandle sourceTexture, in TextureHandle destTexture, UniversalCameraData cameraData, Material material, bool isActiveTargetBackBuffer)
         {
 #if ENABLE_VR && ENABLE_XR_MODULE
             Vector4 scaleBias = RenderingUtils.GetFinalBlitScaleBias(context, sourceTexture, destTexture);
-            ScaleViewport(context.cmd, destTexture, cameraData, isFinalPass);
+            ScaleViewport(context.cmd, destTexture, cameraData, isActiveTargetBackBuffer);
 
             // Set property block for blit shader
             MaterialPropertyBlock xrPropertyBlock = XRSystemUniversal.GetMaterialPropertyBlock();
@@ -382,6 +415,9 @@ namespace UnityEngine.Rendering.Universal
 
             public static readonly int _BlueNoise_Texture = Shader.PropertyToID("_BlueNoise_Texture");
             public static readonly int _Dithering_Params = Shader.PropertyToID("_Dithering_Params");
+
+            public static readonly int _Quad_View_Uv_Remap_scalesXR = Shader.PropertyToID("_Quad_View_Uv_Remap_scalesXR");
+            public static readonly int _Quad_View_Uv_Remap_offsetsXR = Shader.PropertyToID("_Quad_View_Uv_Remap_offsetsXR");
 
             public static readonly int _SourceSize = Shader.PropertyToID("_SourceSize");
         }
