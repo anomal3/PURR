@@ -117,6 +117,7 @@ namespace UnityEngine.Rendering.Universal
             AddFogPass(universal, ref renderingData);
             AddWaterPasses(universal, ref renderingData);
             AddGIScreenPass(universal, ref renderingData);
+            PurrDistortionPass.AddTo(universal, ref renderingData); // PURR Distortion
         }
 
         // PURR GI at half resolution for the forward opaque lighting (deferred: the lighting keeps its per-pixel lookup), with
@@ -471,6 +472,7 @@ namespace UnityEngine.Rendering.Universal
             PurrWaterPass.Cleanup();
             PurrUnderwaterPass.Cleanup();
             PurrWaterDropsPass.Cleanup();
+            PurrDistortionPass.Cleanup(); // PURR Distortion
         }
 
         // PURR Water: the water surfaces after PURR Fog (same event, enqueued after it), the underwater view before

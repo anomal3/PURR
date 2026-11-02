@@ -187,6 +187,9 @@ namespace UnityEngine.Rendering.Universal
         [SerializeField, InspectorName("PURR Water Decals")]
         [Tooltip("HDRP's water decals: PURR Water Decal components deform the PURR Water Surfaces with Deformation on and leave foam on those with Foam on, in a region around the main camera (the surface's Decal Region Size). Off: no decal is rendered and the surfaces keep their waves only.")]
         bool m_WaterDecals = true;
+        [SerializeField, InspectorName("PURR Distortion")]
+        [Tooltip("HDRP's distortion: transparent materials with Distortion on (PURR/Unlit, PURR/Lit; HDRP's DistortionVectors pass) draw screen offsets and a blur amount into a distortion buffer after the transparent objects, then the camera's colour is shifted by them, blurred from its mips where the blur asks for it (heat haze, shock waves, refraction of glass). Game and Scene view cameras, no MSAA or XR. ~0.15 ms at 1080p every frame (the colour copy, its mips and the full-screen pass), even with no distortion on screen. Off: distortion materials draw nothing.")]
+        bool m_Distortion = true;
 
         #endregion
 
@@ -209,6 +212,8 @@ namespace UnityEngine.Rendering.Universal
 
         /// <summary>PURR Water Decals deform the water surfaces and leave foam on them.</summary>
         public bool waterDecals { get => m_WaterDecals; set => this.SetValueAndNotify(ref m_WaterDecals, value); }
+        /// <summary>HDRP's distortion: the DistortionVectors pass of transparent materials applied to the camera's colour.</summary>
+        public bool distortion { get => m_Distortion; set => this.SetValueAndNotify(ref m_Distortion, value); }
 
         /// <summary>The main light's shadow resolved per pixel (provider + cascades + contact shadows).</summary>
         public bool sunShadows { get => m_SunShadows; set => this.SetValueAndNotify(ref m_SunShadows, value); }
@@ -326,6 +331,7 @@ namespace UnityEngine.Rendering.Universal
             m_TemporalAA = false, m_TaaBeforeDepthOfField = false, m_Fog = false, m_VolumetricClouds = false, m_SubsurfaceScattering = false, m_PlanarReflections = false, m_LightRadiusSpecular = false, m_HorizonOcclusion = 0f,
             m_BackFaceShadowing = 0f, m_MultiBounceAO = false, m_Skinning = false, m_GIHalfResolution = false, m_SunAngularDiameter = 0f,
             m_RayTracing = false, m_Water = false, m_Underwater = false, m_WaterDrops = false, m_WaterDecals = false,
+            m_Distortion = false, // PURR Distortion
         };
 
         /// <summary>

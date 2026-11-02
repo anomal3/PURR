@@ -64,6 +64,27 @@ Shader "PURR/Lit"
         [HideInInspector] _EmissiveIntensityUnit("Emissive Mode", Float) = 0
         [HideInInspector] [ToggleUI] _UseEmissiveIntensity("Use Emissive Intensity", Int) = 0
 
+        // PURR Distortion: HDRP Lit's distortion (transparent; the DistortionVectors pass, ShaderLibrary/PURR/PurrDistortion.hlsl)
+        _DistortionVectorMap("Distortion Vector Map", 2D) = "black" {}
+        [ToggleUI] _DistortionEnable("Enable Distortion", Float) = 0.0
+        [ToggleUI] _DistortionOnly("Distortion Only", Float) = 0.0
+        [ToggleUI] _DistortionDepthTest("Distortion Depth Test Enable", Float) = 1.0
+        [Enum(Add, 0, Multiply, 1, Replace, 2)] _DistortionBlendMode("Distortion Blend Mode", Int) = 0
+        [HideInInspector] _DistortionSrcBlend("Distortion Blend Src", Int) = 1
+        [HideInInspector] _DistortionDstBlend("Distortion Blend Dst", Int) = 1
+        [HideInInspector] _DistortionBlurSrcBlend("Distortion Blur Blend Src", Int) = 1
+        [HideInInspector] _DistortionBlurDstBlend("Distortion Blur Blend Dst", Int) = 1
+        [HideInInspector] _DistortionBlurBlendOp("Distortion Blur Blend Op", Int) = 0
+        [HideInInspector] _DistortionBlurBlendMode("Distortion Blur Blend Mode", Int) = 0
+        _DistortionScale("Distortion Scale", Float) = 1
+        _DistortionVectorScale("Distortion Vector Scale", Float) = 2
+        _DistortionVectorBias("Distortion Vector Bias", Float) = -1
+        _DistortionBlurScale("Distortion Blur Scale", Float) = 1
+        _DistortionBlurRemapMin("Distortion Blur Remap Min", Float) = 0.0
+        _DistortionBlurRemapMax("Distortion Blur Remap Max", Float) = 1.0
+        [ToggleUI] _DistortionVertexColor("Distortion Vertex Color Alpha", Float) = 0.0
+        [HideInInspector] _ZTestModeDistortion("_ZTestModeDistortion", Int) = 4
+
         // surface options
         [HideInInspector] _SurfaceType("Surface Type", Float) = 0
         [HideInInspector] _BlendMode("Blend Mode", Float) = 0
@@ -514,6 +535,31 @@ Shader "PURR/Lit"
 
             #include "Packages/com.unity.render-pipelines.universal/Shaders/PURR/PurrLitInput.hlsl"
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/ObjectMotionVectors.hlsl"
+            ENDHLSL
+        }
+
+        // PURR Distortion: HDRP's DistortionVectors pass - the screen offset and blur into PURR Distortion's buffer
+        // (transparent materials with Distortion on; the depth test is the shader's own, _DistortionDepthTest)
+        Pass
+        {
+            Name "DistortionVectors"
+            Tags { "LightMode" = "DistortionVectors" }
+
+            Blend [_DistortionSrcBlend] [_DistortionDstBlend], [_DistortionBlurSrcBlend] [_DistortionBlurDstBlend]
+            BlendOp Add, [_DistortionBlurBlendOp]
+            ZTest Always
+            ZWrite Off
+            Cull[_CullMode]
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex PurrDistortionVert
+            #pragma fragment PurrDistortionFrag
+            #pragma shader_feature_local_fragment _ALPHATEST_ON
+            #pragma multi_compile_instancing
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/PURR/PurrLitInput.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrDistortion.hlsl"
             ENDHLSL
         }
     }
