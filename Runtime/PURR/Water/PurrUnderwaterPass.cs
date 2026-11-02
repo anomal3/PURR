@@ -131,7 +131,7 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>Remembers whether a camera is under water; true when it just came out (the drops).</summary>
         internal static bool Surfaced(Camera camera, bool underwater)
         {
-            int id = camera.GetInstanceID();
+            int id = camera.GetHashCode();
             s_CameraUnderwater.TryGetValue(id, out bool was);
             s_CameraUnderwater[id] = underwater;
             return was && !underwater;

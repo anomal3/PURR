@@ -3,8 +3,6 @@
     "rootNamespace": "VGeo",
     "references": [
         "Unity.RenderPipelines.Core.Runtime",
-        "Unity.RenderPipelines.HighDefinition.Runtime",
-        "Unity.RenderPipelines.HighDefinition.Config.Runtime",
         "Unity.RenderPipelines.Universal.Runtime",
         "Unity.Mathematics",
         "Unity.Collections",
@@ -18,7 +16,6 @@
     "autoReferenced": true,
     "defineConstraints": [],
     "versionDefines": [
-        { "name": "com.unity.render-pipelines.high-definition", "expression": "17.0.0", "define": "VGEO_HDRP" },
         { "name": "com.unity.render-pipelines.universal", "expression": "17.0.0", "define": "VGEO_URP" },
         { "name": "com.unity.modules.xr", "expression": "1.0.0", "define": "ENABLE_XR_MODULE" }
     ],

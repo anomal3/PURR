@@ -128,7 +128,7 @@ namespace UnityEngine.Rendering.Universal
 
         public void Dispose()
         {
-            m_DecalEntityManager.Dispose();
+            m_DecalEntityManager?.Dispose();
             m_DecalEntityManager = null;
             m_ReferenceCounter = 0;
 
@@ -178,11 +178,11 @@ namespace UnityEngine.Rendering.Universal
     [SupportedOnRenderer(typeof(UniversalRendererData))]
     [DisallowMultipleRendererFeature("Decal")]
     [Tooltip("With this Renderer Feature, Unity can project specific Materials (decals) onto other objects in the Scene.")]
-    [URPHelpURL("renderer-feature-decal")]
+    [URPHelpURL("urp/renderer-feature-decal")]
     [Icon("Packages/com.unity.render-pipelines.core/Editor/Icons/Processed/DecalProjector Icon.asset")]
     public partial class DecalRendererFeature : ScriptableRendererFeature
     {
-        private static SharedDecalEntityManager sharedDecalEntityManager { get; } = new SharedDecalEntityManager();
+        private static SharedDecalEntityManager sharedDecalEntityManager = new SharedDecalEntityManager();
 
         [SerializeField]
         private DecalSettings m_Settings = new DecalSettings();
@@ -432,7 +432,7 @@ namespace UnityEngine.Rendering.Universal
                     {
                         // the RenderPassEvent needs to be RenderPassEvent.AfterRenderingPrePasses + 1, so we are sure that if depth priming is enabled
                         // this copy happens after the primed depth is copied, so the depth texture is available
-                        m_CopyDepthPass = new DBufferCopyDepthPass(RenderPassEvent.AfterRenderingPrePasses + 1, rendererShaders.copyDepthPS, false, !universalRenderer.usesDeferredLighting);
+                        m_CopyDepthPass = new DBufferCopyDepthPass(RenderPassEvent.AfterRenderingPrePasses + 1, rendererShaders.copyDepthPS, false);
                         m_DecalDrawDBufferSystem = new DecalDrawDBufferSystem(m_DecalEntityManager);
 
                         m_DBufferRenderPass = new DBufferRenderPass(m_DBufferClearMaterial, m_DBufferSettings, m_DecalDrawDBufferSystem, m_Settings.decalLayers);
@@ -509,20 +509,6 @@ namespace UnityEngine.Rendering.Universal
                 m_DecalCreateDrawCallSystem.Execute();
             }
 
-            if (m_Technique == DecalTechnique.DBuffer)
-            {
-                var universalRenderer = renderer as UniversalRenderer;
-                if (universalRenderer.usesDeferredLighting)
-                {
-                    m_CopyDepthPass.CopyToDepth = false;
-                }
-                else
-                {
-                    m_CopyDepthPass.CopyToDepth = true;
-                    m_CopyDepthPass.MsaaSamples = 1;
-                }
-            }
-
             switch (m_Technique)
             {
                 case DecalTechnique.ScreenSpace:
@@ -571,5 +557,14 @@ namespace UnityEngine.Rendering.Universal
             }
 #endif
         }
+
+#if UNITY_EDITOR
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStaticsOnLoad()
+        {
+            sharedDecalEntityManager?.Dispose();
+            sharedDecalEntityManager = new SharedDecalEntityManager();
+        }
+#endif
     }
 }

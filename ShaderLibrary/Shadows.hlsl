@@ -233,6 +233,10 @@ half SampleScreenSpaceShadowmap(float4 shadowCoord)
     // The stereo transform has to happen after the manual perspective divide
     shadowCoord.xy = UnityStereoTransformScreenSpaceTex(shadowCoord.xy);
 
+#if defined(UNITY_PRETRANSFORM_TO_DISPLAY_ORIENTATION)
+    shadowCoord.xy = RemovePretransformRotation(shadowCoord.xy);
+#endif
+
 #if defined(UNITY_STEREO_INSTANCING_ENABLED) || defined(UNITY_STEREO_MULTIVIEW_ENABLED)
     half attenuation = SAMPLE_TEXTURE2D_ARRAY(_ScreenSpaceShadowmapTexture, sampler_PointClamp, shadowCoord.xy, unity_StereoEyeIndex).x;
 #else
@@ -386,6 +390,11 @@ half MainLightRealtimeShadow(float4 shadowCoord, half4 shadowParams, ShadowSampl
         return half(1.0);
     #endif
 
+#if (UNITY_PLATFORM_META_QUEST) // Avoid shadowmap lookup if coordinates are outside of the shadowmap.
+    if (shadowCoord.z < 0.0 || any(saturate(shadowCoord.xy) != shadowCoord.xy))
+        return half(1.0);
+#endif
+    
     #if defined(_MAIN_LIGHT_SHADOWS_SCREEN) && !defined(_SURFACE_TYPE_TRANSPARENT)
         return SampleScreenSpaceShadowmap(shadowCoord);
     #else

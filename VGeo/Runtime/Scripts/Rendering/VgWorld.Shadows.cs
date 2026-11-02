@@ -406,9 +406,7 @@ namespace VGeo
                 return "first frame (after-depth pass not seen yet)";
             if (!seen)
                 return "after-depth pass did not run on the camera's last frame";
-#pragma warning disable 618
-            var light = Resources.InstanceIDToObject(ctx.viewID.GetInstanceID()) as Light;
-#pragma warning restore 618
+            var light = ViewObject(ctx) as Light;
             if (light == null)
                 return "light not found";
 #if VGEO_HDRP
@@ -427,17 +425,13 @@ namespace VGeo
 #if VGEO_HDRP
             if (ctx.viewType != BatchCullingViewType.Light)
                 return false;
-#pragma warning disable 618
-            var light = Resources.InstanceIDToObject(ctx.viewID.GetInstanceID()) as Light;
-#pragma warning restore 618
+            var light = ViewObject(ctx) as Light;
             return light != null && light.TryGetComponent<HDAdditionalLightData>(out var hd) && hd.effectiveShadowUpdateMode != ShadowUpdateMode.EveryFrame;
 #elif VGEO_URP
             // PURR's shadow cache: a still light's maps are drawn once and reused from other camera positions
             if (ctx.viewType != BatchCullingViewType.Light)
                 return false;
-#pragma warning disable 618
-            var light = Resources.InstanceIDToObject(ctx.viewID.GetInstanceID()) as Light;
-#pragma warning restore 618
+            var light = ViewObject(ctx) as Light;
             return UnityEngine.Rendering.Universal.PurrShadowCache.IsCached(light);
 #else
             return false;

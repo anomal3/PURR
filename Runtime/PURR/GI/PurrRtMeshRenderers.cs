@@ -71,12 +71,12 @@ namespace UnityEngine.Rendering.Universal
                 var m = r.localToWorldMatrix;
                 unchecked
                 {
-                    int h = r.GetInstanceID();
-                    h = h * 31 + mesh.GetInstanceID();
+                    int h = r.GetHashCode();
+                    h = h * 31 + mesh.GetHashCode();
                     h = h * 31 + m.GetHashCode();
                     r.GetSharedMaterials(m_Materials);
                     foreach (var mat in m_Materials)
-                        h = h * 31 + (mat != null ? mat.GetInstanceID() : 0);
+                        h = h * 31 + (mat != null ? mat.GetHashCode() : 0);
                     hash += (h * -1640531535) ^ (h >> 15);
                 }
             }

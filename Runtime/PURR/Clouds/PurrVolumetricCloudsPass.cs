@@ -242,8 +242,8 @@ namespace UnityEngine.Rendering.Universal
             hash.Append(Mathf.Floor(v.x / 500f));
             hash.Append(Mathf.Floor(v.y / 500f));
             hash.Append(Mathf.Floor(v.z / 500f));
-            hash.Append(s_SkyConstants.lut != null ? s_SkyConstants.lut.GetInstanceID() : 0);
-            hash.Append(s_SkyConstants.mapTexture != null ? s_SkyConstants.mapTexture.GetInstanceID() : 0);
+            hash.Append(s_SkyConstants.lut != null ? s_SkyConstants.lut.GetHashCode() : 0);
+            hash.Append(s_SkyConstants.mapTexture != null ? s_SkyConstants.mapTexture.GetHashCode() : 0);
             hash.Append(s.sunLightDimmer.value);
         }
 

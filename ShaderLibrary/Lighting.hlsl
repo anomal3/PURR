@@ -54,22 +54,34 @@ half3 LightingPhysicallyBased(BRDFData brdfData, BRDFData brdfDataClearCoat,
     // PURR: fabric / hair (PurrFabricHair.hlsl)
     return PurrSpecialBSDF(brdfData, lightColor, lightDirectionWS, lightAttenuation, normalWS, viewDirectionWS);
 #endif
+#if (UNITY_PLATFORM_META_QUEST)
+    half NdotL = dot(normalWS, lightDirectionWS);
+#else
     half NdotL = saturate(dot(normalWS, lightDirectionWS));
-    half3 radiance = lightColor * (lightAttenuation * NdotL);
+#endif
 
-    half3 brdf = brdfData.diffuse;
+#if (UNITY_PLATFORM_META_QUEST)
+    [branch]
+    if (NdotL > 0.0)
+    {    
+        half3 radiance = lightColor * (lightAttenuation * saturate(NdotL));
+#else
+        half3 radiance = lightColor * (lightAttenuation * NdotL);
+#endif
+        half3 brdf = brdfData.diffuse;
 #if defined(PURR_SPLIT_DIFFUSE)
-    purrSplitDiffuse += brdfData.diffuse * radiance;
+        purrSplitDiffuse += brdfData.diffuse * radiance;
 #endif
 #ifndef _SPECULARHIGHLIGHTS_OFF
-    [branch] if (!specularHighlightsOff)
-    {
-        brdf += brdfData.specular * DirectBRDFSpecular(brdfData, normalWS, lightDirectionWS, viewDirectionWS);
+        [branch]
+        if (!specularHighlightsOff)
+        {
+            brdf += brdfData.specular * DirectBRDFSpecular(brdfData, normalWS, lightDirectionWS, viewDirectionWS);
 
 #if defined(_CLEARCOAT) || defined(_CLEARCOATMAP)
-        // Clear coat evaluates the specular a second timw and has some common terms with the base specular.
-        // We rely on the compiler to merge these and compute them only once.
-        half brdfCoat = kDielectricSpec.r * DirectBRDFSpecular(brdfDataClearCoat, normalWS, lightDirectionWS, viewDirectionWS);
+            // Clear coat evaluates the specular a second time and has some common terms with the base specular.
+            // We rely on the compiler to merge these and compute them only once.
+            half brdfCoat = kDielectricSpec.r * DirectBRDFSpecular(brdfDataClearCoat, normalWS, lightDirectionWS, viewDirectionWS);
 
             // Mix clear coat and base layer using khronos glTF recommended formula
             // https://github.com/KhronosGroup/glTF/blob/master/extensions/2.0/Khronos/KHR_materials_clearcoat/README.md
@@ -79,12 +91,15 @@ half3 LightingPhysicallyBased(BRDFData brdfData, BRDFData brdfDataClearCoat,
             // It is matching fresnel used in the GI/Env, so should produce a consistent clear coat blend (env vs. direct)
             half coatFresnel = kDielectricSpec.x + kDielectricSpec.a * Pow4(1.0 - NoV);
 
-        brdf = brdf * (1.0 - clearCoatMask * coatFresnel) + brdfCoat * clearCoatMask;
+            brdf = brdf * (1.0 - clearCoatMask * coatFresnel) + brdfCoat * clearCoatMask;
 #endif // _CLEARCOAT
-    }
+        }
 #endif // _SPECULARHIGHLIGHTS_OFF
-
-    return brdf * radiance;
+        return brdf * radiance;
+#if (UNITY_PLATFORM_META_QUEST)
+    }
+#endif
+    return 0.0;
 }
 
 // PURR: Light Radius Specular - a lamp's sphere (Light.shapeRadius) seen from the surface widens the GGX lobe by half the
@@ -164,8 +179,13 @@ half3 VertexLighting(float3 positionWS, half3 normalWS)
     if (IsMatchingLightLayer(light.layerMask, meshRenderingLayers))
 #endif
     {
-        half3 lightColor = light.color * light.distanceAttenuation;
-        vertexLightColor += LightingLambert(lightColor, light.direction, normalWS);
+#if defined(UNITY_PLATFORM_META_QUEST)
+        if(light.distanceAttenuation > 0.0)
+#endif
+        {
+            half3 lightColor = light.color * light.distanceAttenuation;
+            vertexLightColor += LightingLambert(lightColor, light.direction, normalWS);
+        }
     }
 
     LIGHT_LOOP_END
@@ -407,6 +427,14 @@ half4 UniversalFragmentPBR(InputData inputData, SurfaceData surfaceData)
     half4 shadowMask = CalculateShadowMask(inputData);
     AmbientOcclusionFactor aoFactor = CreateAmbientOcclusionFactor(inputData, surfaceData);
     uint meshRenderingLayers = GetMeshRenderingLayer();
+
+#if (UNITY_PLATFORM_META_QUEST)
+    if (dot(GetMainLight().direction, inputData.normalWS) <= 0.0)
+    {
+        inputData.shadowCoord.z = -1; // Force outside of shadowmap
+    }
+#endif
+    
     Light mainLight = GetMainLight(inputData, shadowMask, aoFactor);
     half3 mainTransmission = PURR_TRANSMISSION_MAIN(mainLight); // PURR
     mainLight.shadowAttenuation *= PurrLightFacing(inputData.tangentToWorld[2], mainLight.direction); // PURR
@@ -463,6 +491,9 @@ half4 UniversalFragmentPBR(InputData inputData, SurfaceData surfaceData)
         if (IsMatchingLightLayer(light.layerMask, meshRenderingLayers))
 #endif
         {
+#if defined(UNITY_PLATFORM_META_QUEST)
+            if(light.distanceAttenuation > 0.0)
+#endif
             lightingData.additionalLightsColor += LightingPhysicallyBased(brdfData, brdfDataClearCoat, light,
                                                                           inputData.normalWS, inputData.viewDirectionWS,
                                                                           surfaceData.clearCoatMask, specularHighlightsOff) + transmission;
@@ -477,7 +508,7 @@ half4 UniversalFragmentPBR(InputData inputData, SurfaceData surfaceData)
     #endif
     #endif
 
-#if REAL_IS_HALF
+#if REAL_IS_HALF && !defined(UNITY_PLATFORM_META_QUEST) // This is platform specific change targeting performance only
     // Clamp any half.inf+ to HALF_MAX
     return min(CalculateFinalColor(lightingData, surfaceData.alpha), HALF_MAX);
 #else
@@ -560,6 +591,9 @@ half4 UniversalFragmentBlinnPhong(InputData inputData, SurfaceData surfaceData)
         if (IsMatchingLightLayer(light.layerMask, meshRenderingLayers))
 #endif
         {
+#if defined(UNITY_PLATFORM_META_QUEST)
+            if(light.distanceAttenuation > 0.0)
+#endif
             lightingData.additionalLightsColor += CalculateBlinnPhong(light, inputData, surfaceData);
         }
     LIGHT_LOOP_END

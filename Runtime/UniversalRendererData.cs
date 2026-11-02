@@ -105,7 +105,7 @@ namespace UnityEngine.Rendering.Universal
     /// Class containing resources needed for the <c>UniversalRenderer</c>.
     /// </summary>
     [Serializable, ReloadGroup, ExcludeFromPreset]
-    [URPHelpURL("urp-universal-renderer")]
+    [URPHelpURL("urp/urp-universal-renderer")]
     public partial class UniversalRendererData : ScriptableRendererData, ISerializationCallbackReceiver
     {
 #if UNITY_EDITOR
@@ -153,7 +153,8 @@ namespace UnityEngine.Rendering.Universal
         [SerializeField]
         bool m_AccurateGbufferNormals = false;
 
-        [SerializeField] IntermediateTextureMode m_IntermediateTextureMode = IntermediateTextureMode.Always;
+        [SerializeField] IntermediateTextureMode m_IntermediateTextureMode = IntermediateTextureMode.Auto;
+        [SerializeField] bool m_TileOnlyMode = false;
 
         /// <inheritdoc/>
         protected override ScriptableRenderer Create()
@@ -343,6 +344,24 @@ namespace UnityEngine.Rendering.Universal
             {
                 SetDirty();
                 m_IntermediateTextureMode = value;
+            }
+        }
+
+        /// <summary>
+        /// Tile-Only Mode restricts render passes to avoid memory load/store of main camera targets, keeping them in on‑chip tile memory.
+        /// It activates additional RenderGaph validation. Some features may be disabled or fall back. See docs for details.
+        /// This is a potential GPU performance optimization on Tile-Based GPU architectures.
+        /// </summary>
+        public bool tileOnlyMode
+        {
+            get => m_TileOnlyMode;
+            set
+            {
+                if (m_TileOnlyMode == value)
+                    return;
+
+                SetDirty();
+                m_TileOnlyMode = value;
             }
         }
 

@@ -6,7 +6,7 @@ namespace UnityEngine.Rendering.Universal
 {
     internal sealed class DepthOfFieldBokehPostProcessPass : PostProcessPass
     {
-        public const string k_TargetName = "_DoFTarget";
+        public const string k_TargetName = "CameraColorDepthOfFieldBokeh";
         const int k_DownSample = 2;
 
         Material m_Material;
@@ -19,14 +19,11 @@ namespace UnityEngine.Rendering.Universal
         float m_BokehMaxRadius;
         float m_BokehRcpAspect;
 
-        bool m_UseFastSRGBLinearConversion;
-
         public DepthOfFieldBokehPostProcessPass(Shader shader)
         {
             this.renderPassEvent = RenderPassEvent.AfterRenderingPostProcessing - 1;
-            this.profilingSampler = null;
-
-            m_Material = PostProcessUtils.LoadShader(shader, passName);
+            this.profilingSampler = URPProfilingSamplers.BokehDepthOfField;
+            m_Material = PostProcessUtils.LoadShader(shader, passName, logLevel: LogType.Log);
             m_IsValid = m_Material != null;
         }
 
@@ -36,23 +33,10 @@ namespace UnityEngine.Rendering.Universal
             m_IsValid = false;
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Setup(bool useFastSRGBLinearConversion)
-        {
-            m_UseFastSRGBLinearConversion = useFastSRGBLinearConversion;
-        }
-
         private class DoFBokehPassData
         {
             internal Material material;
 
-            // Setup
-            internal Vector4[] bokehKernel;
-            internal int downSample;
-            internal float uvMargin;
-            internal Vector4 cocParams;
-            internal bool useFastSRGBLinearConversion;
-            internal bool enableAlphaOutput;
             // Inputs
             internal TextureHandle sourceTexture;
             internal TextureHandle depthTexture;
@@ -63,6 +47,13 @@ namespace UnityEngine.Rendering.Universal
             internal TextureHandle pongTexture;
             // Output texture
             internal TextureHandle destinationTexture;
+            // Setup
+            internal Vector4[] bokehKernel;
+            internal Vector4 cocParams;
+            internal int downSample;
+            internal float uvMargin;
+            internal bool useFastSRGBLinearConversion;
+            internal bool enableAlphaOutput;
         };
 
         public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
@@ -70,10 +61,16 @@ namespace UnityEngine.Rendering.Universal
             if (!m_IsValid)
                 return;
 
-            UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
-            UniversalResourceData resourceData = frameData.Get<UniversalResourceData>();
-
             var depthOfField = volumeStack.GetComponent<DepthOfField>();
+            if (!depthOfField.IsActive() || depthOfField.mode.value != DepthOfFieldMode.Bokeh)
+                return;
+
+            var cameraData = frameData.Get<UniversalCameraData>();
+            if (cameraData.isSceneViewCamera)
+                return;
+
+            var postProcessingData = frameData.Get<UniversalPostProcessingData>();
+            var resourceData = frameData.Get<UniversalResourceData>();
 
             var sourceTexture = resourceData.cameraColor;
             var destinationTexture = PostProcessUtils.CreateCompatibleTexture(renderGraph, sourceTexture, k_TargetName, true, FilterMode.Bilinear);
@@ -90,7 +87,7 @@ namespace UnityEngine.Rendering.Universal
             var pongTextureDesc = PostProcessUtils.GetCompatibleDescriptor(srcDesc, wh, hh, Experimental.Rendering.GraphicsFormat.R16G16B16A16_SFloat);
             var pongTexture = PostProcessUtils.CreateCompatibleTexture(renderGraph, pongTextureDesc, "_PongTexture", true, FilterMode.Bilinear);
 
-            using (var builder = renderGraph.AddUnsafePass<DoFBokehPassData>("Depth of Field - Bokeh", out var passData))
+            using (var builder = renderGraph.AddUnsafePass<DoFBokehPassData>(passName, out var passData, profilingSampler))
             {
                 // Setup
                 // "A Lens and Aperture Camera Model for Synthetic Image Generation" [Potmesil81]
@@ -120,7 +117,7 @@ namespace UnityEngine.Rendering.Universal
                 passData.downSample = k_DownSample;
                 passData.uvMargin = uvMargin;
                 passData.cocParams = new Vector4(P, maxCoC, maxRadius, rcpAspect);
-                passData.useFastSRGBLinearConversion = m_UseFastSRGBLinearConversion;
+                passData.useFastSRGBLinearConversion = postProcessingData.useFastSRGBLinearConversion;
                 passData.enableAlphaOutput = cameraData.isAlphaOutputEnabled;
 
                 // Inputs
@@ -153,7 +150,7 @@ namespace UnityEngine.Rendering.Universal
                     RTHandle dst = data.destinationTexture;
 
                     // Setup
-                    using (new ProfilingScope(ProfilingSampler.Get(URPProfileId.RG_SetupDoF)))
+                    using (new ProfilingScope(URPProfilingSamplers.SetupDoF))
                     {
                         Vector4 sourceSize = PostProcessUtils.CalcShaderSourceSize(data.sourceTexture);
 
@@ -168,33 +165,33 @@ namespace UnityEngine.Rendering.Universal
                     }
 
                     // Compute CoC
-                    using (new ProfilingScope(ProfilingSampler.Get(URPProfileId.RG_DOFComputeCOC)))
+                    using (new ProfilingScope(URPProfilingSamplers.DOFComputeCOC))
                     {
                         dofMat.SetTexture(ShaderConstants._CameraDepthTextureID, data.depthTexture);
                         Blitter.BlitCameraTexture(cmd, sourceTextureHdl, data.fullCoCTexture, dofMat, ShaderPass.k_ComputeCoc);
                     }
 
                     // Downscale and Prefilter Color + CoC
-                    using (new ProfilingScope(ProfilingSampler.Get(URPProfileId.RG_DOFDownscalePrefilter)))
+                    using (new ProfilingScope(URPProfilingSamplers.DOFDownscalePrefilter))
                     {
                         dofMat.SetTexture(ShaderConstants._FullCoCTexture, data.fullCoCTexture);
                         Blitter.BlitCameraTexture(cmd, sourceTextureHdl, data.pingTexture, dofMat, ShaderPass.k_DownscalePrefilter);
                     }
 
                     // Blur
-                    using (new ProfilingScope(ProfilingSampler.Get(URPProfileId.RG_DOFBlurBokeh)))
+                    using (new ProfilingScope(URPProfilingSamplers.DOFBlurBokeh))
                     {
                         Blitter.BlitCameraTexture(cmd, data.pingTexture, data.pongTexture, dofMat, ShaderPass.k_Blur);
                     }
 
                     // Post Filtering
-                    using (new ProfilingScope(ProfilingSampler.Get(URPProfileId.RG_DOFPostFilter)))
+                    using (new ProfilingScope(URPProfilingSamplers.DOFPostFilter))
                     {
                         Blitter.BlitCameraTexture(cmd, data.pongTexture, data.pingTexture, dofMat, ShaderPass.k_PostFilter);
                     }
 
                     // Composite
-                    using (new ProfilingScope(ProfilingSampler.Get(URPProfileId.RG_DOFComposite)))
+                    using (new ProfilingScope(URPProfilingSamplers.DOFComposite))
                     {
                         dofMat.SetTexture(ShaderConstants._DofTexture, data.pingTexture);
                         Blitter.BlitCameraTexture(cmd, sourceTextureHdl, dst, dofMat, ShaderPass.k_Composite);

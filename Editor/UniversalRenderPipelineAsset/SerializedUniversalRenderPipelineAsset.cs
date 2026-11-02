@@ -5,9 +5,7 @@ namespace UnityEditor.Rendering.Universal
 {
     internal class SerializedUniversalRenderPipelineAsset
     {
-        public SerializedProperty rendererDataProp { get; }
-        public SerializedProperty defaultRendererProp { get; }
-
+        public SerializedProperty rendererDatas { get; }
         public SerializedProperty requireDepthTextureProp { get; }
         public SerializedProperty requireOpaqueTextureProp { get; }
         public SerializedProperty opaqueDownsamplingProp { get; }
@@ -22,7 +20,7 @@ namespace UnityEditor.Rendering.Universal
         public SerializedProperty renderScale { get; }
         public SerializedProperty upscalingFilter { get; }
 #if ENABLE_UPSCALER_FRAMEWORK
-        public SerializedProperty iUpscalerName { get; }
+        public SerializedProperty selectedUpscalerName { get; }
 
         public SerializedProperty upscalerOptions { get; }
 #endif
@@ -73,6 +71,7 @@ namespace UnityEditor.Rendering.Universal
         public SerializedProperty conservativeEnclosingSphereProp { get; }
 
         public SerializedProperty srpBatcher { get; }
+        // Deprecated: Retained for serialized data compatibility and will be removed in a future release.
         public SerializedProperty supportsDynamicBatching { get; }
         public SerializedProperty mixedLightingSupportedProp { get; }
         public SerializedProperty useRenderingLayers { get; }
@@ -90,6 +89,8 @@ namespace UnityEditor.Rendering.Universal
 
         public SerializedProperty gpuResidentDrawerMode { get; }
         public SerializedProperty smallMeshScreenPercentage { get; }
+
+        public SerializedProperty shadowSmallMeshScreenPercentages { get; }
         public SerializedProperty gpuResidentDrawerEnableOcclusionCullingInCameras { get; }
 
 #if ENABLE_ADAPTIVE_PERFORMANCE
@@ -105,6 +106,8 @@ namespace UnityEditor.Rendering.Universal
             asset = serializedObject.targetObject as UniversalRenderPipelineAsset;
             this.serializedObject = serializedObject;
 
+            rendererDatas = serializedObject.FindProperty("m_RendererDataList");
+
             requireDepthTextureProp = serializedObject.FindProperty("m_RequireDepthTexture");
             requireOpaqueTextureProp = serializedObject.FindProperty("m_RequireOpaqueTexture");
             opaqueDownsamplingProp = serializedObject.FindProperty("m_OpaqueDownsampling");
@@ -118,7 +121,7 @@ namespace UnityEditor.Rendering.Universal
             renderScale = serializedObject.FindProperty("m_RenderScale");
             upscalingFilter = serializedObject.FindProperty("m_UpscalingFilter");
 #if ENABLE_UPSCALER_FRAMEWORK
-            iUpscalerName = serializedObject.FindProperty("m_IUpscalerName");
+            selectedUpscalerName = serializedObject.FindProperty("m_SelectedUpscalerName");
             upscalerOptions = serializedObject.FindProperty("m_UpscalerOptions");
 #endif
             fsrOverrideSharpness = serializedObject.FindProperty("m_FsrOverrideSharpness");
@@ -189,6 +192,7 @@ namespace UnityEditor.Rendering.Universal
 
             gpuResidentDrawerMode = serializedObject.FindProperty("m_GPUResidentDrawerMode");
             smallMeshScreenPercentage = serializedObject.FindProperty("m_SmallMeshScreenPercentage");
+            shadowSmallMeshScreenPercentages = serializedObject.FindProperty("m_ShadowSmallMeshScreenPercentages");
             gpuResidentDrawerEnableOcclusionCullingInCameras = serializedObject.FindProperty("m_GPUResidentDrawerEnableOcclusionCullingInCameras");
 
 #if ENABLE_ADAPTIVE_PERFORMANCE

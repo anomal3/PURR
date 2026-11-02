@@ -1,6 +1,6 @@
 # PURR - Proper Universal-Resolution Render
 
-**PURR**: a fork of Unity's Universal Render Pipeline 17.4.0 (Unity 6000.4) and the successor of
+**PURR**: a fork of Unity's Universal Render Pipeline 17.6.0 (Unity 6000.6) and the successor of
 **PHRR - Proper High-Resolution Render**, the HDRP fork (`anomal3/PHRR`). Unity no longer adds features to HDRP, so
 PHRR's features are ported here, together with what URP lacks.
 

@@ -57,6 +57,30 @@ namespace VGeo
     {
         static VgWorld s_Instance;
 
+        // the culled view's camera or light; Unity 6000.6 turned the instance-ID API into errors (EntityId instead)
+        static UnityEngine.Object ViewObject(in BatchCullingContext ctx)
+        {
+#if UNITY_6000_6_OR_NEWER
+            return Resources.EntityIdToObject(ctx.viewID.GetEntityId());
+#else
+#pragma warning disable 618
+            return Resources.InstanceIDToObject(ctx.viewID.GetInstanceID());
+#pragma warning restore 618
+#endif
+        }
+
+        // a per-view key that stays the same across frames
+        static int ViewKey(in BatchCullingContext ctx)
+        {
+#if UNITY_6000_6_OR_NEWER
+            return ctx.viewID.GetEntityId().GetHashCode();
+#else
+#pragma warning disable 618
+            return ctx.viewID.GetInstanceID();
+#pragma warning restore 618
+#endif
+        }
+
         public static bool IsSupported =>
             SystemInfo.supportsComputeShaders &&
             SystemInfo.supportsIndirectArgumentsBuffer &&
@@ -1078,9 +1102,7 @@ namespace VGeo
             if (ctx.viewType == BatchCullingViewType.Camera)
             {
                 float height = 1080f;
-#pragma warning disable 618
-                var cam = Resources.InstanceIDToObject(ctx.viewID.GetInstanceID()) as Camera;
-#pragma warning restore 618
+                var cam = ViewObject(ctx) as Camera;
                 if (cam != null)
                     height = LodPixelHeight(cam);
                 m_CullOwner = cam; // the camera's lights are culled right after it (same Cull call)

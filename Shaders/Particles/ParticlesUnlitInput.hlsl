@@ -3,6 +3,7 @@
 
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/Shaders/Particles/ParticlesInput.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/Shaders/Utils/SurfaceType.hlsl"
 
 // NOTE: Do not ifdef the properties here as SRP batcher can not handle different layouts.
 CBUFFER_START(UnityPerMaterial)
@@ -16,7 +17,6 @@ CBUFFER_START(UnityPerMaterial)
     half _Cutoff;
     half _DistortionStrengthScaled;
     half _DistortionBlend;
-    half _Surface;
 CBUFFER_END
 
 #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Particles.hlsl"
@@ -29,9 +29,9 @@ CBUFFER_END
 
 #define _BumpScale 1.0
 
-half4 SampleAlbedo(float2 uv, float3 blendUv, half4 color, float4 particleColor, float4 projectedPosition, TEXTURE2D_PARAM(albedoMap, sampler_albedoMap))
+half4 SampleAlbedo(float2 uv, float3 blendUv, half4 color, float4 particleColor, float4 projectedPosition, UnityTexture2D albedoMap)
 {
-    half4 albedo = BlendTexture(TEXTURE2D_ARGS(albedoMap, sampler_albedoMap), uv, blendUv) * color;
+    half4 albedo = BlendTexture(albedoMap, uv, blendUv) * color;
 
     // No distortion Support
     half4 colorAddSubDiff = half4(0, 0, 0, 0);
@@ -55,9 +55,9 @@ half4 SampleAlbedo(float2 uv, float3 blendUv, half4 color, float4 particleColor,
     return albedo;
 }
 
-half4 SampleAlbedo(TEXTURE2D_PARAM(albedoMap, sampler_albedoMap), ParticleParams params)
+half4 SampleAlbedo(UnityTexture2D albedoMap, ParticleParams params)
 {
-    half4 albedo = BlendTexture(TEXTURE2D_ARGS(albedoMap, sampler_albedoMap), params.uv, params.blendUv) * params.baseColor;
+    half4 albedo = BlendTexture(albedoMap, params.uv, params.blendUv) * params.baseColor;
 
     // No distortion Support
     #if defined (_COLORADDSUBDIFF_ON)

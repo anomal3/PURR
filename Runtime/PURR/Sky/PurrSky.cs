@@ -120,7 +120,7 @@ namespace UnityEngine.Rendering.Universal
         static Hash128 SkyHash(Material sky, int size)
         {
             var h = new Hash128();
-            h.Append(sky.GetInstanceID());
+            h.Append(sky.GetHashCode());
             h.Append(sky.ComputeCRC());
             h.Append(size);
             PurrClouds.AppendSkyHash(ref h); // PURR Volumetric Clouds over the sky

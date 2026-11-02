@@ -61,9 +61,13 @@ namespace UnityEngine.Rendering.Universal
             {
                 if (rendererFeature.isActive)
                 {
-                    result |= rendererFeature.RequireRenderingLayers(isDeferred, accurateGbufferNormals, out Event rendererEvent, out MaskSize rendererMaskSize);
-                    combinedEvent = Combine(combinedEvent, rendererEvent);
-                    combinedMaskSize = Combine(combinedMaskSize, rendererMaskSize);
+                    bool required = rendererFeature.RequireRenderingLayers(isDeferred, accurateGbufferNormals, out Event rendererEvent, out MaskSize rendererMaskSize);
+                    result |= required;
+                    if (required)
+                    {
+                        combinedEvent = Combine(combinedEvent, rendererEvent);
+                        combinedMaskSize = Combine(combinedMaskSize, rendererMaskSize);
+                    }
                 }
             }
 
@@ -128,7 +132,7 @@ namespace UnityEngine.Rendering.Universal
             return renderingLayers;
         }
 
-        static MaskSize GetMaskSize(int bits)
+        internal static MaskSize GetMaskSize(int bits)
         {
             int bytes = (bits + 7) / 8;
             switch (bytes)

@@ -540,7 +540,7 @@ namespace VGeo
         {
             if (!VsmEnabled || !sv.receiverCulling || !sv.shadowRaster || sv.camera == null || !EnsureVsmResources())
                 return -1;
-            var key = (ctx.viewID.GetInstanceID(), splitIndex, sv.camera);
+            var key = (ViewKey(ctx), splitIndex, sv.camera);
             if (!m_VsmLookup.TryGetValue(key, out var e))
             {
                 int free = System.Array.IndexOf(m_VsmSlots, null);

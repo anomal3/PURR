@@ -640,9 +640,7 @@ namespace VGeo
         {
             if (!m_SunProviderRegistered || m_CullOwner == null)
                 return false;
-#pragma warning disable 618
-            var light = Resources.InstanceIDToObject(ctx.viewID.GetInstanceID()) as Light;
-#pragma warning restore 618
+            var light = ViewObject(ctx) as Light;
             return light != null && light == SunLight() && SunReplacesCascades(m_CullOwner);
         }
 
@@ -652,9 +650,7 @@ namespace VGeo
         {
             if (EffectiveSunMode != VgSunClipmapMode.MinWithHdrp || m_SunClipmapFailed || m_CullOwner == null || !m_SunProviderRegistered)
                 return false;
-#pragma warning disable 618
-            var light = Resources.InstanceIDToObject(ctx.viewID.GetInstanceID()) as Light;
-#pragma warning restore 618
+            var light = ViewObject(ctx) as Light;
             return light != null && light == SunLight() && SunClipmapBlocker(m_CullOwner) == null && SunPipelineReadsClipmap(m_CullOwner);
         }
 

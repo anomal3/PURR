@@ -1,5 +1,7 @@
 #ifndef PURR_LIT_INPUT_INCLUDED
 #define PURR_LIT_INPUT_INCLUDED
+// URP 17.6's LitForwardPass.hlsl includes LitInput.hlsl itself: this file stands in for it (its material, its functions)
+#define UNIVERSAL_LIT_INPUT_INCLUDED
 
 // PURR/Lit: URP Lit's passes with HDRP Lit's material - the same property names (_BaseColorMap, _MaskMap, _NormalMap,
 // _EmissiveColor, _DetailMap, _AlphaCutoff, _SurfaceType, _DoubleSidedEnable ...) and keywords (_NORMALMAP, _MASKMAP,
@@ -107,6 +109,9 @@ void SetupDOTSPurrLitMaterialPropertyCaches()
 #define _Smoothness     unity_DOTS_Sampled_Smoothness
 #define _SurfaceType    unity_DOTS_Sampled_SurfaceType
 #endif
+
+// URP 17.6: IsSurfaceTypeTransparent() - the _SURFACE_TYPE_TRANSPARENT keyword or, without it, _Surface (_SurfaceType) > 0
+#include "Packages/com.unity.render-pipelines.universal/Shaders/Utils/SurfaceType.hlsl"
 
 TEXTURE2D(_MaskMap);    SAMPLER(sampler_MaskMap);
 TEXTURE2D(_DetailMap);  SAMPLER(sampler_DetailMap);

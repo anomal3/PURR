@@ -1,4 +1,5 @@
 using System;
+using Unity.Profiling.LowLevel;
 using UnityEngine.Rendering.RenderGraphModule;
 using System.Runtime.CompilerServices; // AggressiveInlining
 
@@ -6,7 +7,7 @@ namespace UnityEngine.Rendering.Universal
 {
     internal sealed class SmaaPostProcessPass : PostProcessPass
     {
-        public const string k_TargetName = "_SMAATarget";
+        public const string k_TargetName = "CameraColorSMAA";
 
         Material m_Material;
         bool m_IsValid;
@@ -17,12 +18,13 @@ namespace UnityEngine.Rendering.Universal
 
         Experimental.Rendering.GraphicsFormat m_SMAAEdgeFormat;
 
-        AntialiasingQuality m_AntiAliasingQuality;
+        const string k_passNameEdgeDetection = "Blit SMAA Edge Detection";
+        const string k_passNameBlendWeights = "Blit SMAA Blend Weights";
 
         public SmaaPostProcessPass(Shader shader, Texture2D smaaAreaTexture, Texture2D smaaSearchTexture)
         {
             this.renderPassEvent = RenderPassEvent.AfterRenderingPostProcessing - 1;
-            this.profilingSampler = null;
+            this.profilingSampler = URPProfilingSamplers.SMAANeighborhoodBlend;
 
             m_Material = PostProcessUtils.LoadShader(shader, passName);
             m_IsValid = m_Material != null;
@@ -42,11 +44,6 @@ namespace UnityEngine.Rendering.Universal
         {
             CoreUtils.Destroy(m_Material);
             m_IsValid = false;
-        }
-
-        public void Setup(AntialiasingQuality antialiasingQuality)
-        {
-            m_AntiAliasingQuality = antialiasingQuality;
         }
 
         private class SMAASetupPassData
@@ -73,10 +70,13 @@ namespace UnityEngine.Rendering.Universal
             if (!m_IsValid)
                 return;
 
-            UniversalResourceData resourceData = frameData.Get<UniversalResourceData>();
+            var cameraData = frameData.Get<UniversalCameraData>();
+            if (cameraData.antialiasing != AntialiasingMode.SubpixelMorphologicalAntiAliasing)
+                return;
+
+            var resourceData = frameData.Get<UniversalResourceData>();
 
             var sourceTexture = resourceData.cameraColor;
-
             var destDesc = renderGraph.GetTextureDesc(sourceTexture);
             var destinationTexture = PostProcessUtils.CreateCompatibleTexture(renderGraph, destDesc, k_TargetName, true, FilterMode.Bilinear);
 
@@ -95,7 +95,7 @@ namespace UnityEngine.Rendering.Universal
             blendTextureDesc.format = Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm;
             var blendTexture = PostProcessUtils.CreateCompatibleTexture(renderGraph, blendTextureDesc, "_BlendTexture", true, FilterMode.Point);
 
-            using (var builder = renderGraph.AddRasterRenderPass<SMAASetupPassData>("SMAA Edge Detection", out var passData, ProfilingSampler.Get(URPProfileId.RG_SMAAEdgeDetection)))
+            using (var builder = renderGraph.AddRasterRenderPass<SMAASetupPassData>(k_passNameEdgeDetection, out var passData, URPProfilingSamplers.SMAAEdgeDetection))
             {
                 // Material setup
                 const int kStencilBit = 64;
@@ -108,7 +108,7 @@ namespace UnityEngine.Rendering.Universal
                 passData.stencilRef = (float)kStencilBit;
                 passData.stencilMask = (float)kStencilBit;
 
-                passData.antialiasingQuality = m_AntiAliasingQuality;
+                passData.antialiasingQuality = cameraData.antialiasingQuality;
                 passData.material = m_Material;
 
                 builder.SetRenderAttachment(edgeTexture, 0, AccessFlags.Write);
@@ -132,7 +132,7 @@ namespace UnityEngine.Rendering.Universal
                 });
             }
 
-            using (var builder = renderGraph.AddRasterRenderPass<SMAAPassData>("SMAA Blend weights", out var passData, ProfilingSampler.Get(URPProfileId.RG_SMAABlendWeight)))
+            using (var builder = renderGraph.AddRasterRenderPass<SMAAPassData>(k_passNameBlendWeights, out var passData, URPProfilingSamplers.SMAABlendWeight))
             {
                 builder.SetRenderAttachment(blendTexture, 0, AccessFlags.Write);
                 builder.SetRenderAttachmentDepth(edgeTextureStencil, AccessFlags.Read);
@@ -152,7 +152,7 @@ namespace UnityEngine.Rendering.Universal
                 });
             }
 
-            using (var builder = renderGraph.AddRasterRenderPass<SMAAPassData>("SMAA Neighborhood blending", out var passData, ProfilingSampler.Get(URPProfileId.RG_SMAANeighborhoodBlend)))
+            using (var builder = renderGraph.AddRasterRenderPass<SMAAPassData>(passName, out var passData, profilingSampler))
             {
                 builder.SetRenderAttachment(destinationTexture, 0, AccessFlags.Write);
                 passData.sourceTexture = sourceTexture;
@@ -179,7 +179,7 @@ namespace UnityEngine.Rendering.Universal
 
         static void SetupMaterial(SMAASetupPassData data)
         {
-            using (new ProfilingScope(ProfilingSampler.Get(URPProfileId.RG_SMAAMaterialSetup)))
+            using (new ProfilingScope(URPProfilingSamplers.SMAAMaterialSetup))
             {
                 // Common for all passes
                 data.material.SetVector(ShaderConstants._Metrics, data.metrics);

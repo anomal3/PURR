@@ -62,7 +62,7 @@ namespace UnityEngine.Rendering.Universal
                 return;
             var settings = VolumeManager.instance.stack?.GetComponent<PurrWaterDrops>();
             float dry = settings != null ? settings.dryTime.value : 4f;
-            s_WetUntil[camera.GetInstanceID()] = Now + dry;
+            s_WetUntil[camera.GetHashCode()] = Now + dry;
         }
 
         internal bool Setup(Camera camera)
@@ -72,13 +72,13 @@ namespace UnityEngine.Rendering.Universal
             var settings = VolumeManager.instance.stack?.GetComponent<PurrWaterDrops>();
             float dry = settings != null ? settings.dryTime.value : 4f;
             float surfacing = 0f;
-            if (dry > 0f && s_WetUntil.TryGetValue(camera.GetInstanceID(), out float until))
+            if (dry > 0f && s_WetUntil.TryGetValue(camera.GetHashCode(), out float until))
             {
                 float left = until - Now;
                 if (left > 0f)
                     surfacing = Mathf.Clamp01(left / dry);
                 else
-                    s_WetUntil.Remove(camera.GetInstanceID());
+                    s_WetUntil.Remove(camera.GetHashCode());
             }
             float strength = Mathf.Max(Mathf.Max(settings != null ? settings.intensity.value : 0f, Mathf.Clamp01(PurrWaterDrops.scriptIntensity)), Mathf.Sqrt(surfacing));
             if (strength <= 0.001f)

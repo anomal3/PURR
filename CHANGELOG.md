@@ -6,9 +6,25 @@ uid: urp-changelog
 
 ## PURR versions
 
-PURR keeps the URP package id and URP's major.minor (the base it forks: 17.4) so packages that enable their URP support by
-the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.4.N = PURR 0.N.
-A newer URP base restarts it (17.5.N).
+PURR keeps the URP package id and URP's major.minor (the base it forks: 17.6) so packages that enable their URP support by
+the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.6.N = PURR 0.N (17.4.N up to PURR 0.50).
+A newer URP base keeps the count going (17.4.50 -> 17.6.51).
+
+### [17.6.51] - PURR 0.51 - 2026-11-02
+U46: the URP base moves from 17.4.0 (Unity 6000.4) to 17.6.0 (Unity 6000.6); the package now needs Unity 6000.6.
+* URP 17.6.0 as shipped with Unity 6000.6.6f1 merged over the 17.4.0 base (upstream branch urp-upstream-17.6): core,
+  Shader Graph and universal-config 17.6.0; URP's own 17.5/17.6 changes come with it (Screen Space Reflections, Surface
+  Cache GI volume, self-gating post-process passes, XR shadow map caching, DebugManager.RecreateDebugUI, no dynamic
+  batching).
+* PostProcess: the 17.6 pass order with PURR's firefly filter, TAA before PURR Cinematic depth of field and the PURR
+  Cinematic pass (URP's Gaussian and Bokeh passes check their own mode now).
+* Additional light shadows: PURR's cached atlas or 17.6's GetOrCreateShadowMapTexture; the light loop keeps 17.6's
+  Meta Quest branch with PURR's special BSDFs and split diffuse; depth normals keep PURR's smoothness next to 17.6's SSR
+  smoothness; forward passes use 17.6's IsSurfaceTypeTransparent() with PURR Fog on transparent surfaces.
+* Unity 6000.6's EntityId: VGeo's culling callbacks find the view's camera or light by EntityId (VgWorld.ViewObject /
+  ViewKey), PURR's caches hash objects by GetHashCode() instead of the instance ID.
+* VGeo builds only its URP path in PURR: no VGEO_HDRP from a stock HDRP package left in the project (that path needs
+  PHRR's PhrrVirtualGeometry); its PHRR tests need VGEO_PHRR.
 
 ### [17.4.50] - PURR 0.50 - 2026-10-19
 U45: icons.
@@ -401,8 +417,23 @@ VGeo (virtual geometry) with its mobile / VR path.
 
 ## [Unreleased]
 
+### Fixed
+- Fixed a Render Graph execution error ("Adding the final blit pass when Tile-Only Mode is on") when Tile-Only Mode was enabled on displays with a non-sRGB backbuffer (for example OpenGL ES in Linear color space); Tile-Only Mode now falls back to regular rendering on those displays.
+- Update references of XR Plugin Management's XRGeneralSettings.AssignedSettings to XRGeneralSettings.Manager.
+
 Version Updated
 The version number for this package has increased due to a version update of a related graphics package.
+
+## [17.5.0] - 2026-02-18
+
+This version is compatible with Unity 6000.6.0a7.
+
+For the release notes, refer to the [Unity download archive](https://unity.com/releases/editor/archive).
+
+## [17.4.0] - 2025-10-22
+
+This version is compatible with Unity 6000.4.0a4.
+For the release notes, refer to the [Unity download archive](https://unity.com/releases/editor/archive).
 
 ## [17.3.0] - 2025-08-27
 

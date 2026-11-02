@@ -7,7 +7,7 @@ namespace UnityEngine.Rendering.Universal
 {
     internal sealed class DepthOfFieldGaussianPostProcessPass : PostProcessPass
     {
-        public const string k_TargetName = "_DoFTarget";
+        public const string k_TargetName = "CameraColorDepthOfFieldGaussian";
         const int k_DownSample = 2;
 
         Material m_Material;
@@ -19,10 +19,10 @@ namespace UnityEngine.Rendering.Universal
         public DepthOfFieldGaussianPostProcessPass(Shader shader)
         {
             this.renderPassEvent = RenderPassEvent.AfterRenderingPostProcessing - 1;
-            this.profilingSampler = null;
+            this.profilingSampler = URPProfilingSamplers.GaussianDepthOfField;
 
-            m_Material = PostProcessUtils.LoadShader(shader, passName);
-            m_MaterialCoc = PostProcessUtils.LoadShader(shader, passName);
+            m_Material = PostProcessUtils.LoadShader(shader, passName, logLevel: LogType.Log);
+            m_MaterialCoc = PostProcessUtils.LoadShader(shader, passName, logLevel: LogType.Log);
             m_IsValid = m_Material != null && m_MaterialCoc != null;
 
             // Depth of Field
@@ -47,16 +47,11 @@ namespace UnityEngine.Rendering.Universal
 
         private class DoFGaussianPassData
         {
-            // Setup
-            internal int downsample;
-            internal Vector3 cocParams;
-            internal bool highQualitySamplingValue;
-            internal bool enableAlphaOutput;
             // Inputs
-            internal TextureHandle sourceTexture;
-            internal TextureHandle depthTexture;
             internal Material material;
             internal Material materialCoC;
+            internal TextureHandle sourceTexture;
+            internal TextureHandle depthTexture;
             // Pass textures
             internal TextureHandle halfCoCTexture;
             internal TextureHandle fullCoCTexture;
@@ -65,16 +60,26 @@ namespace UnityEngine.Rendering.Universal
             internal RenderTargetIdentifier[] multipleRenderTargets = new RenderTargetIdentifier[2];
             // Output textures
             internal TextureHandle destination;
+            // Setup
+            internal Vector3 cocParams;
+            internal int downsample;
+            internal bool highQualitySamplingValue;
+            internal bool enableAlphaOutput;
         };
         public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
         {
             if (!m_IsValid)
                 return;
 
-            UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
-            UniversalResourceData resourceData = frameData.Get<UniversalResourceData>();
-
             var depthOfField = volumeStack.GetComponent<DepthOfField>();
+            if (!depthOfField.IsActive() || depthOfField.mode.value != DepthOfFieldMode.Gaussian)
+                return;
+
+            UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
+            if (cameraData.isSceneViewCamera)
+                return;
+
+            UniversalResourceData resourceData = frameData.Get<UniversalResourceData>();
 
             var sourceTexture = resourceData.cameraColor;
             var destinationTexture = PostProcessUtils.CreateCompatibleTexture(renderGraph, sourceTexture, k_TargetName, true, FilterMode.Bilinear);
@@ -95,7 +100,7 @@ namespace UnityEngine.Rendering.Universal
             var pongTextureDesc = PostProcessUtils.GetCompatibleDescriptor(srcDesc, wh, hh, colorFormat);
             var pongTexture = PostProcessUtils.CreateCompatibleTexture(renderGraph, pongTextureDesc, "_PongTexture", true, FilterMode.Bilinear);
 
-            using (var builder = renderGraph.AddUnsafePass<DoFGaussianPassData>("Depth of Field - Gaussian", out var passData))
+            using (var builder = renderGraph.AddUnsafePass<DoFGaussianPassData>(passName, out var passData, profilingSampler))
             {
                 // Setup
                 float farStart = depthOfField.gaussianStart.value;
@@ -149,7 +154,7 @@ namespace UnityEngine.Rendering.Universal
                     RTHandle dstHdl = data.destination;
 
                     // Setup Materials
-                    using (new ProfilingScope(ProfilingSampler.Get(URPProfileId.RG_SetupDoF)))
+                    using (new ProfilingScope(URPProfilingSamplers.SetupDoF))
                     {
                         // Dof material
                         Vector4 sourceSize = PostProcessUtils.CalcShaderSourceSize(data.sourceTexture);
@@ -170,14 +175,14 @@ namespace UnityEngine.Rendering.Universal
                     }
 
                     // Compute CoC
-                    using (new ProfilingScope(ProfilingSampler.Get(URPProfileId.RG_DOFComputeCOC)))
+                    using (new ProfilingScope(URPProfilingSamplers.DOFComputeCOC))
                     {
                         dofMatCoC.SetTexture(ShaderConstants._CameraDepthTextureID, data.depthTexture);
                         Blitter.BlitCameraTexture(cmd, data.sourceTexture, data.fullCoCTexture, dofMatCoC, ShaderPass.k_ComputeCoc);
                     }
 
                     // Downscale & prefilter color + CoC
-                    using (new ProfilingScope(ProfilingSampler.Get(URPProfileId.RG_DOFDownscalePrefilter)))
+                    using (new ProfilingScope(URPProfilingSamplers.DOFDownscalePrefilter))
                     {
                         dofMat.SetTexture(ShaderConstants._FullCoCTexture, data.fullCoCTexture);
 
@@ -191,20 +196,20 @@ namespace UnityEngine.Rendering.Universal
                     }
 
                     // Blur H
-                    using (new ProfilingScope(ProfilingSampler.Get(URPProfileId.RG_DOFBlurH)))
+                    using (new ProfilingScope(URPProfilingSamplers.DOFBlurH))
                     {
                         dofMat.SetTexture(ShaderConstants._HalfCoCTexture, data.halfCoCTexture);
                         Blitter.BlitCameraTexture(cmd, data.pingTexture, data.pongTexture, dofMat, ShaderPass.k_BlurH);
                     }
 
                     // Blur V
-                    using (new ProfilingScope(ProfilingSampler.Get(URPProfileId.RG_DOFBlurV)))
+                    using (new ProfilingScope(URPProfilingSamplers.DOFBlurV))
                     {
                         Blitter.BlitCameraTexture(cmd, data.pongTexture, data.pingTexture, dofMat, ShaderPass.k_BlurV);
                     }
 
                     // Composite
-                    using (new ProfilingScope(ProfilingSampler.Get(URPProfileId.RG_DOFComposite)))
+                    using (new ProfilingScope(URPProfilingSamplers.DOFComposite))
                     {
                         dofMat.SetTexture(ShaderConstants._ColorTexture, data.pingTexture);
                         dofMat.SetTexture(ShaderConstants._FullCoCTexture, data.fullCoCTexture);

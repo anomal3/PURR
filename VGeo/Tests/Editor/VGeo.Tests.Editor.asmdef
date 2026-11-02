@@ -17,7 +17,7 @@
     "overrideReferences": true,
     "precompiledReferences": ["nunit.framework.dll"],
     "autoReferenced": false,
-    "defineConstraints": ["UNITY_INCLUDE_TESTS", "VGEO_HDRP"],
+    "defineConstraints": ["UNITY_INCLUDE_TESTS", "VGEO_HDRP", "VGEO_PHRR"],
     "versionDefines": [
         { "name": "com.unity.render-pipelines.high-definition", "expression": "17.0.0", "define": "VGEO_HDRP" }
     ],

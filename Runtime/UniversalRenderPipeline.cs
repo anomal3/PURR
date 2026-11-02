@@ -2,6 +2,7 @@ using System;
 using Unity.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using Unity.Scripting.LifecycleManagement;
 #if UNITY_EDITOR
 using UnityEditor;
 using UnityEditor.Rendering.Universal;
@@ -12,6 +13,10 @@ using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Profiling;
 using static UnityEngine.Camera;
+
+#if ENABLE_MULTI_WINDOWING && PLATFORM_SUPPORTS_PER_WINDOW_TRANSPARENCY
+using UnityEngine.Windowing;
+#endif
 
 namespace UnityEngine.Rendering.Universal
 {
@@ -25,6 +30,64 @@ namespace UnityEngine.Rendering.Universal
         /// </summary>
         public const string k_ShaderTagName = "UniversalPipeline";
 
+        // builtin upscaler names
+        //  - {Point, Linear, FSR1} spatial upscalers; point & linear are embedded in uber post shaders, FSR1 standalone.
+        //  - {STP} temporal
+        internal const string k_UpscalerName_Auto = "Automatic"; // this resolves to one of the following 2-3 options
+        internal const string k_UpscalerName_Point = "Nearest-Neighbor";
+        internal const string k_UpscalerName_Linear = "Bilinear";
+        internal const string k_UpscalerName_FSR1 = "FidelityFX Super Resolution 1.0";
+        internal const string k_UpscalerName_STP = "Spatial-Temporal Post-Processing";
+        internal static readonly int k_UpscalerHash_Point = Shader.PropertyToID(k_UpscalerName_Point);
+        internal static readonly int k_UpscalerHash_Linear = Shader.PropertyToID(k_UpscalerName_Linear);
+        internal static readonly int k_UpscalerHash_FSR1 = Shader.PropertyToID(k_UpscalerName_FSR1);
+        internal static readonly int k_UpscalerHash_STP = Shader.PropertyToID(k_UpscalerName_STP);
+
+#if ENABLE_UPSCALER_FRAMEWORK
+        internal class AutoUpscaler : AbstractUpscaler
+        {
+            public override string name => k_UpscalerName_Auto;
+            public override bool isTemporal => false;
+            public override bool supportsSharpening => false;
+            // RecordRenderGraph is an empty implementation from AbstractUpscaler
+        }
+        internal class BilinearUpscaler : AbstractUpscaler
+        {
+            public override string name => k_UpscalerName_Linear;
+            public override bool isTemporal => false;
+            public override bool supportsSharpening => false;
+        }
+        internal class PointUpscaler : AbstractUpscaler
+        {
+            public override string name => k_UpscalerName_Point;
+            public override bool isTemporal => false;
+            public override bool supportsSharpening => false;
+        }
+        internal class FSR1Upscaler : AbstractUpscaler
+        {
+            public override string name => k_UpscalerName_FSR1;
+            public override bool isTemporal => false;
+            public override bool supportsSharpening => true;
+            // the FSR1 class is only for registration / unifying API for choosing an upscaler.
+            // The pass execution logic is still carried out by the internal Fsr1UpscalePostProcessPass.cs
+        }
+        private static readonly HashSet<Type> k_EmbeddedUpscalerTypes = new()
+        {
+            typeof(AutoUpscaler),
+            typeof(BilinearUpscaler),
+            typeof(PointUpscaler)
+        };
+        private static readonly Type[] k_UpscalerSortOrder = new Type[]
+        {
+            typeof(AutoUpscaler),
+            typeof(BilinearUpscaler),
+            typeof(PointUpscaler),
+            typeof(FSR1Upscaler),
+            typeof(STPIUpscaler)
+            // Any external upscalers (DLSS, FSR2) will implicitly follow alphabetically
+        };
+#endif
+
         // Cache camera data to avoid per-frame allocations.
         internal static class CameraMetadataCache
         {
@@ -33,18 +96,17 @@ namespace UnityEngine.Rendering.Universal
                 public ProfilingSampler sampler;
             }
 
-            static Dictionary<int, CameraMetadataCacheEntry> s_MetadataCache = new();
-
-            static readonly CameraMetadataCacheEntry k_NoAllocEntry = new() { sampler = new ProfilingSampler("Unknown") };
+            static readonly Dictionary<EntityId, CameraMetadataCacheEntry> s_MetadataCache = new();
 
             public static CameraMetadataCacheEntry GetCached(Camera camera)
             {
-#if UNIVERSAL_PROFILING_NO_ALLOC
-                return k_NoAllocEntry;
-#else
-                int cameraId = camera.GetHashCode();
+                EntityId cameraId = camera.GetEntityId();
                 if (!s_MetadataCache.TryGetValue(cameraId, out CameraMetadataCacheEntry result))
                 {
+                    // Whenever a new camera is encountered, we will need to retrieve its name. We use this allocating
+                    // frame to also prune the cache of deleted cameras (e.g. scene change or cameras destroyed from script)
+                    RemoveDeletedCameras();
+
                     string cameraName = camera.name; // Warning: camera.name allocates
                     result = new CameraMetadataCacheEntry
                     {
@@ -55,7 +117,29 @@ namespace UnityEngine.Rendering.Universal
                 }
 
                 return result;
-#endif
+            }
+
+            static void RemoveDeletedCameras()
+            {
+                using (ListPool<EntityId>.Get(out var deletedCameras))
+                {
+                    foreach (var id in s_MetadataCache.Keys)
+                    {
+                        if (Resources.EntityIdToObject(id) == null)
+                            deletedCameras.Add(id);
+                    }
+                    foreach (var id in deletedCameras)
+                    {
+                        if (s_MetadataCache.TryGetValue(id, out var entry))
+                            entry.sampler?.Dispose();
+                        s_MetadataCache.Remove(id);
+                    }
+                }
+            }
+
+            public static void Clear()
+            {
+                s_MetadataCache.Clear();
             }
         }
 
@@ -173,36 +257,44 @@ namespace UnityEngine.Rendering.Universal
 
         private UniversalRenderPipelineGlobalSettings m_GlobalSettings;
 
-        internal UniversalRenderPipelineRuntimeTextures runtimeTextures { get; private set; }
+        // Set by any camera that needs the real back buffer multisampled; one camera keeps it on for the
+        // whole frame. Reset and consumed only in Render() so it can never be read stale.
+        private bool m_FrameNeedsRealBackbufferMSAA;
 
-        internal static RenderTextureUVOriginStrategy renderTextureUVOriginStrategy { private get; set; }
+        // Hysteresis on dropping back buffer MSAA to 1: counts consecutive frames not needing back buffer
+        // MSAA so a per-frame flip-flop of the decision doesn't keep reallocating the back buffer.
+        private int m_FramesSinceRealBackbufferMSAANeeded;
+
+        // Must be > 1: when the renderer configuration changes for only a few frames (different render passes
+        // enqueued, e.g. by the volume system), this keeps us from setting back buffer MSAA to 1 and back
+        // again in quick succession, which reallocates the back buffer twice - costly and can stutter.
+        // Because it counts *consecutive* not-needed frames (see above), a configuration that flips every
+        // frame never sets MSAA to 1, so it never thrashes, for any value > 1. A higher value costs little -
+        // the back buffer just stays multisampled for these extra frames after MSAA is genuinely no longer
+        // needed - but is a little harder to follow when debugging or in automated tests. 6 is a conservative
+        // default; raise it if renderer configuration changes cause back buffer thrash.
+        internal const int realBackbufferMSAADowngradeDelayFrames = 6;
+
+        internal UniversalRenderPipelineRuntimeTextures runtimeTextures { get; private set; }
 
         /// <summary>
         /// The default Render Pipeline Global Settings.
         /// </summary>
         public override RenderPipelineGlobalSettings defaultSettings => m_GlobalSettings;
 
-        // flag to keep track of depth buffer requirements by any of the overlay cameras in the stack
-        internal static bool stackedOverlayCamerasRequireDepthForPostProcessing = false;
-
-        internal static RenderGraph s_RenderGraph;
-        internal static RTHandleResourcePool s_RTHandlePool;
+        // All static variables for this class are cleaned up in Dispose(), which is always called when entering/exiting play mode.
+        // Therefore they are marked with [NoAutoStaticsCleanup] to mute analyzer warnings about them.
+        [NoAutoStaticsCleanup] internal static RenderGraph s_RenderGraph;
+        [NoAutoStaticsCleanup] internal static RTHandleResourcePool s_RTHandlePool;
 
         // Store locally the value on the instance due as the Render Pipeline Asset data might change before the disposal of the asset, making some APV Resources leak.
         internal bool apvIsEnabled = false;
 
         // Flag to check if offscreen UI cover prepass should be executed for the current frame.
-        internal static bool requireOffscreenUICoverPrepass;
+        [NoAutoStaticsCleanup] internal static bool requireOffscreenUICoverPrepass;
 
         // Flag to check if offscreen UI for HDR output is rendered in this frame at the first base camera.
-        internal static bool offscreenUIRenderedInCurrentFrame;
-
-        // In some specific cases, we modify Screen.msaaSamples to reduce GPU bandwidth
-        internal static bool canOptimizeScreenMSAASamples { get; private set; }
-
-        // For iOS and macOS players, the Screen API MSAA samples change request is only applied in the next frame (UUM-42825)
-        // To adress this, we need to store here the MSAA sample count at the beginning of the frame
-        internal static int startFrameScreenMSAASamples { get; private set; }
+        [NoAutoStaticsCleanup] internal static bool offscreenUIRenderedInCurrentFrame;
 
         // Reference to the asset associated with the pipeline.
         // When a pipeline asset is switched in `GraphicsSettings`, the `UniversalRenderPipelineCore.asset` member
@@ -217,6 +309,53 @@ namespace UnityEngine.Rendering.Universal
 
 #if ENABLE_UPSCALER_FRAMEWORK
         internal static Upscaling upscaling;
+
+        /// <summary>
+        /// Gets the list of available upscaler names registered with the upscaling framework.
+        /// </summary>
+        /// <value>
+        /// A read-only list of strings containing the names of all supported upscalers.
+        /// Returns an empty list if the upscaling framework is not initialized.
+        /// </value>
+        public IReadOnlyList<string> availableUpscalerNames { get { return upscaling?.upscalerNames ?? Array.Empty<string>(); } }
+
+        /// <summary>
+        /// Sets the active upscaler for the pipeline by its unique name.
+        /// </summary>
+        /// <param name="upscalerName">The name of the upscaler to activate (e.g., "FidelityFX Super Resolution 1.0").</param>
+        /// <returns>
+        /// <c>true</c> if the upscaler exists and the assignment was successful; <c>false</c> if the upscaling framework is uninitialized or the specified name is invalid.
+        /// </returns>
+        /// <remarks>
+        /// This method updates the <c>upscalerName</c> on the current <see cref="UniversalRenderPipelineAsset"/>.
+        /// </remarks>
+        public bool SetUpscaler(string upscalerName)
+        {
+            if (upscaling == null)
+                return false;
+
+            if (upscaling.IndexOf(upscalerName) == -1)
+                return false;
+
+            asset.upscalerName = upscalerName;
+            return true;
+        }
+
+        /// <summary>
+        /// Gets the name of the currently active upscaler.
+        /// </summary>
+        /// <value>
+        /// The name of the active upscaler, or an empty string if the upscaling framework is null.
+        /// </value>
+        public string activeUpscalerName
+        {
+            get
+            {
+                if (upscaling != null)
+                    return upscaling.activeUpscaler.name;
+                return "";
+            }
+        }
 #endif
 
         /// <summary>
@@ -246,15 +385,13 @@ namespace UnityEngine.Rendering.Universal
 
             GraphicsSettings.useScriptableRenderPipelineBatching = asset.useSRPBatcher;
 
-            // In QualitySettings.antiAliasing disabled state uses value 0, where in URP 1
-            int qualitySettingsMsaaSampleCount = QualitySettings.antiAliasing > 0 ? QualitySettings.antiAliasing : 1;
-            bool msaaSampleCountNeedsUpdate = qualitySettingsMsaaSampleCount != asset.msaaSampleCount;
+            // QualitySettings.antiAliasing syncs engine MSAA state but does not reallocate the back buffer.
+            QualitySettings.antiAliasing = asset.msaaSampleCount;
 
-            // Let engine know we have MSAA on for cases where we support MSAA backbuffer
-            if (msaaSampleCountNeedsUpdate)
-            {
-                QualitySettings.antiAliasing = asset.msaaSampleCount;
-            }
+            // Apply the asset's MSAA to the back buffer at bind time so it doesn't lag asset changes by a
+            // frame; ApplyRealBackbufferMSAARequest still turns it off per-frame when no camera needs it.
+            RequestRealBackbufferMSAA(asset.msaaSampleCount);
+            m_FramesSinceRealBackbufferMSAANeeded = 0;
 
             var defaultVolumeProfileSettings = GraphicsSettings.GetRenderPipelineSettings<URPDefaultVolumeProfileSettings>();
             VolumeManager.instance.Initialize(defaultVolumeProfileSettings.volumeProfile, asset.volumeProfile);
@@ -264,7 +401,7 @@ namespace UnityEngine.Rendering.Universal
             XRSystem.SetDisplayMSAASamples(msaaSamples);
             XRSystem.SetRenderScale(asset.renderScale);
 
-            Lightmapping.SetDelegate(lightsDelegate);
+            Lightmapping.SetDelegate(s_LightsDelegate);
 
             CameraCaptureBridge.enabled = true;
 
@@ -275,9 +412,9 @@ namespace UnityEngine.Rendering.Universal
             s_RenderGraph = new RenderGraph("URPRenderGraph");
             s_RTHandlePool = new RTHandleResourcePool();
 
-            DebugManager.instance.RefreshEditor();
+            DebugManager.instance.RecreateDebugUI();
 
-#if DEVELOPMENT_BUILD || UNITY_EDITOR
+#if UNITY_ENABLE_CHECKS
             m_DebugDisplaySettingsUI.RegisterDebug(UniversalRenderPipelineDebugDisplaySettings.Instance);
 #endif
 
@@ -307,7 +444,17 @@ namespace UnityEngine.Rendering.Universal
             Vrs.InitializeResources();
 
 #if ENABLE_UPSCALER_FRAMEWORK
-            upscaling = new Upscaling(asset.iUpscalerOptions);
+            // URP-native (builtin) upscalers are handled here.
+            // For the embedded upscalers {linear, point, auto}, we will provide them in a set to the upscaling system.
+            // For the standalone pass upcalers (fsr1, stp), we'll let them register themselves.
+            // Note: FSR1 became an exception, we will keep using the Fsr1UpscalePostProcessPass.cs instead of IUpscaler
+            //       until we address the unification of HDRP/URP texture binding for the blitter.
+            UpscalerRegistry.Register<AutoUpscaler>(k_UpscalerName_Auto);
+            UpscalerRegistry.Register<BilinearUpscaler>(k_UpscalerName_Linear);
+            UpscalerRegistry.Register<PointUpscaler>(k_UpscalerName_Point);
+            UpscalerRegistry.Register<FSR1Upscaler>(k_UpscalerName_FSR1);
+
+            upscaling = new Upscaling(asset.upscalerOptions, k_EmbeddedUpscalerTypes, k_UpscalerSortOrder);
 #endif
         }
 
@@ -326,7 +473,7 @@ namespace UnityEngine.Rendering.Universal
                 ProbeReferenceVolume.instance.Cleanup();
             }
 
-#if DEVELOPMENT_BUILD || UNITY_EDITOR
+#if UNITY_ENABLE_CHECKS
             m_DebugDisplaySettingsUI.UnregisterDebug();
 #endif
 
@@ -356,6 +503,25 @@ namespace UnityEngine.Rendering.Universal
 
             DisposeAdditionalCameraData();
             AdditionalLightsShadowAtlasLayout.ClearStaticCaches();
+
+            CameraMetadataCache.Clear();
+            requireOffscreenUICoverPrepass = false;
+            offscreenUIRenderedInCurrentFrame = false;
+
+#if ENABLE_UPSCALER_FRAMEWORK
+            // Dispose only clears the contexts, leaving the registered-upscaler list intact.
+            // The command buffer signals upscaler plugins on the render thread to release their native resources;
+            // it records no GPU work. Release can be asynchronous, so this can't be a plain managed Dispose on the
+            // main thread. ExecuteCommandBuffer dispatches the signal immediately, as there's no render context to
+            // submit to at pipeline teardown.
+            if (upscaling != null)
+            {
+                var upscalerCmd = CommandBufferPool.Get("Upscaler Dispose");
+                upscaling.Dispose(upscalerCmd);
+                Graphics.ExecuteCommandBuffer(upscalerCmd);
+                CommandBufferPool.Release(upscalerCmd);
+            }
+#endif
         }
 
         // If the URP gets destroyed, we must clean up all the added URP specific camera data and
@@ -391,7 +557,7 @@ namespace UnityEngine.Rendering.Universal
 
             public CameraRenderingScope(ScriptableRenderContext context, Camera camera)
             {
-                using (new ProfilingScope(beginCameraRenderingSampler))
+                using (new ProfilingScope(beginCameraRenderingSampler, camera))
                 {
                     m_Context = context;
                     m_Camera = camera;
@@ -402,7 +568,7 @@ namespace UnityEngine.Rendering.Universal
 
             public void Dispose()
             {
-                using (new ProfilingScope(endCameraRenderingSampler))
+                using (new ProfilingScope(endCameraRenderingSampler, m_Camera))
                 {
                     EndCameraRendering(m_Context, m_Camera);
                 }
@@ -440,6 +606,17 @@ namespace UnityEngine.Rendering.Universal
         /// <inheritdoc/>
         protected override void Render(ScriptableRenderContext renderContext, List<Camera> cameras)
         {
+            // RenderPipelineManager calls this once per frame: reset the back buffer MSAA request, let each
+            // camera rendered here report its need, then apply. Cameras rendered outside this path (render
+            // requests) are not counted — safe only because they target a destination texture, never the back
+            // buffer. If that changes, this decision becomes incomplete.
+            m_FrameNeedsRealBackbufferMSAA = false;
+            RenderCameras(renderContext, cameras);
+            ApplyRealBackbufferMSAARequest();
+        }
+
+        void RenderCameras(ScriptableRenderContext renderContext, List<Camera> cameras)
+        {
             SetHDRState(cameras);
 
             int cameraCount = cameras.Count;
@@ -450,14 +627,11 @@ namespace UnityEngine.Rendering.Universal
             // The offscreen UI cover prepass ensures the overlay UI covers the entire display by blitting UI to the screen first, even when the combined camera viewports do not fill the screen.
             requireOffscreenUICoverPrepass = HDROutputForMainDisplayIsActive() && asset.supportsHDR && SupportedRenderingFeatures.active.rendersUIOverlay && !CoreUtils.IsScreenFullyCoveredByCameras(cameras);
 
-            // Bandwidth optimization with Render Graph in some circumstances
-            SetupScreenMSAASamplesState(cameraCount);
-
             GPUResidentDrawer.ReinitializeIfNeeded();
 
             // TODO: Would be better to add Profiling name hooks into RenderPipelineManager.
             // C#8 feature, only in >= 2020.2
-            using var profScope = new ProfilingScope(ProfilingSampler.Get(URPProfileId.UniversalRenderTotal));
+            using var profScope = new ProfilingScope(URPProfilingSamplers.UniversalRenderTotal);
 
             // PURR: the sky's reflection cubemap rendered again when the sky changed (PURR Sky), before PURR GI's probes
             // update in BeginContextRendering and before any camera reads it
@@ -471,7 +645,7 @@ namespace UnityEngine.Rendering.Universal
                 SetupPerFrameShaderConstants();
                 XRSystem.SetDisplayMSAASamples((MSAASamples)asset.msaaSampleCount);
 
-#if DEVELOPMENT_BUILD || UNITY_EDITOR
+#if UNITY_ENABLE_CHECKS
                 if (DebugManager.instance.isAnyDebugUIActive)
                     UniversalRenderPipelineDebugDisplaySettings.Instance.UpdateDisplayStats();
 
@@ -512,11 +686,12 @@ namespace UnityEngine.Rendering.Universal
                         using (new CameraRenderingScope(renderContext, camera))
                         {
 #if VISUAL_EFFECT_GRAPH_0_0_1_OR_NEWER
-                        //It should be called before culling to prepare material. When there isn't any VisualEffect component, this method has no effect.
-                        //N.B.: We aren't expecting an XR camera at this stage
-                        VFX.VFXManager.PrepareCamera(camera);
+                            //It should be called before culling to prepare material. When there isn't any VisualEffect component, this method has no effect.
+                            //N.B.: We aren't expecting an XR camera at this stage
+                            VFX.VFXManager.PrepareCamera(camera);
 #endif
-                            UpdateVolumeFramework(camera, null);
+                            camera.TryGetComponent<UniversalAdditionalCameraData>(out var additionalCameraData);
+                            UpdateVolumeFramework(camera, additionalCameraData);
                             // Only render if camera is a base camera
                             RenderSingleCameraInternal(renderContext, camera, isLastBaseCamera);
                         }
@@ -527,11 +702,61 @@ namespace UnityEngine.Rendering.Universal
 
                 s_RenderGraph.EndFrame();
                 s_RTHandlePool.PurgeUnusedResources(Time.frameCount);
+
+#if ENABLE_UPSCALER_FRAMEWORK
+                // Clean up expired upscaler contexts (unused for > 400 frames)
+                if (upscaling != null)
+                {
+                    var cmd = CommandBufferPool.Get("Upscaler Context Cleanup");
+                    upscaling.CleanupExpiredContexts(cmd);
+                    renderContext.ExecuteCommandBuffer(cmd);
+                    CommandBufferPool.Release(cmd);
+                }
+#endif
             }
 
 #if ENABLE_SHADER_DEBUG_PRINT
             ShaderDebugPrintManager.instance.EndFrame();
 #endif
+        }
+
+        // Renderers call this (via ScriptableRenderer.ReportRealBackbufferMSAA) to report that a camera needs
+        // the real back buffer multisampled.
+        internal void RequireRealBackbufferMSAA()
+        {
+            m_FrameNeedsRealBackbufferMSAA = true;
+        }
+
+        // Only sets the request for the next frame. The current frame already imported the live back buffer
+        // value (Screen.currentBackbufferMSAASamples) into RenderGraph, so rendering stays correct no matter
+        // when the surface is actually reallocated (deferred to the next frame on platforms like Metal).
+        // Upgrades apply immediately; downgrades wait out the hysteresis, since extra MSAA frames cost only
+        // bandwidth, never correctness.
+        private void ApplyRealBackbufferMSAARequest()
+        {
+            int desired;
+            if (m_FrameNeedsRealBackbufferMSAA)
+            {
+                m_FramesSinceRealBackbufferMSAANeeded = 0;
+                desired = asset.msaaSampleCount;                // upgrade immediately
+            }
+            else if (++m_FramesSinceRealBackbufferMSAANeeded >= realBackbufferMSAADowngradeDelayFrames)
+                desired = 1;                                    // downgrade only after the delay
+            else
+                desired = Screen.msaaSamples;                   // hold current during the delay
+
+            RequestRealBackbufferMSAA(desired);
+        }
+
+        // Sets the real back buffer MSAA count, clamped to 1 where MSAA is resolved explicitly (the
+        // optimization is inactive there). Reallocates only when the count actually changes vs the engine's
+        // currently requested count (Screen.msaaSamples), so this also respects external changes to it.
+        private void RequestRealBackbufferMSAA(int samples)
+        {
+            if (UniversalRenderer.PlatformRequiresExplicitMsaaResolve())
+                samples = 1;
+            if (samples != Screen.msaaSamples)
+                Screen.SetMSAASamples(samples);
         }
 
         /// <summary>
@@ -577,8 +802,10 @@ namespace UnityEngine.Rendering.Universal
                 int mipLevel = standardRequest != null ? standardRequest.mipLevel : singleRequest.mipLevel;
                 int slice = standardRequest != null ? standardRequest.slice : singleRequest.slice;
                 int face = standardRequest != null ? (int)standardRequest.face : (int)singleRequest.face;
+                bool isPreview = standardRequest != null ? standardRequest.isPreview : false;
 
                 //store data that will be changed
+                var originalCameraType = camera.cameraType;
                 var originalTarget = camera.targetTexture;
 
                 //set data
@@ -603,11 +830,14 @@ namespace UnityEngine.Rendering.Universal
                     temporaryRT = RenderTexture.GetTemporary(RTDesc);
                 }
 
+                if (isPreview)
+                    camera.cameraType = CameraType.Preview;
                 camera.targetTexture = temporaryRT ? temporaryRT : destination;
 
+                // Do not call Render() here — it must run once per frame (see its back buffer MSAA bookkeeping).
                 if (standardRequest != null)
                 {
-                    Render(context, new List<Camera>{ camera });
+                    RenderCameras(context, new List<Camera>{ camera });
                 }
                 else
                 {
@@ -674,6 +904,7 @@ namespace UnityEngine.Rendering.Universal
                 }
 
                 //restore data
+                camera.cameraType = originalCameraType;
                 camera.targetTexture = originalTarget;
                 Graphics.SetRenderTarget(originalTarget);
                 RenderTexture.ReleaseTemporary(temporaryRT);
@@ -700,9 +931,17 @@ namespace UnityEngine.Rendering.Universal
         internal static void RenderSingleCameraInternal(ScriptableRenderContext context, Camera camera, bool isLastBaseCamera = true)
         {
             UniversalAdditionalCameraData additionalCameraData = null;
+            #if URP_SCREEN_SPACE_REFLECTION || MODERN_SSAO
+            camera.gameObject.TryGetComponent(out additionalCameraData);
+
+            // Some scene view effects require camera history, which is owned by UniversalAdditionalCameraData.
+            // Add the component on demand so those effects can access a history manager for the scene view camera.
+            if (camera.cameraType == CameraType.SceneView && additionalCameraData == null)
+                additionalCameraData = camera.gameObject.AddComponent<UniversalAdditionalCameraData>();
+            #else
             if (IsGameCamera(camera))
                 camera.gameObject.TryGetComponent(out additionalCameraData);
-
+            #endif
             RenderSingleCameraInternal(context, camera, ref additionalCameraData, isLastBaseCamera);
         }
 
@@ -730,7 +969,9 @@ namespace UnityEngine.Rendering.Universal
 
             RenderSingleCamera(context, cameraData);
         }
-
+#if ENABLE_VR && ENABLE_XR_MODULE
+        static private LODParameters cachedLODParameters;
+#endif
         static bool TryGetCullingParameters(UniversalCameraData cameraData, out ScriptableCullingParameters cullingParams)
         {
 #if ENABLE_VR && ENABLE_XR_MODULE
@@ -741,6 +982,15 @@ namespace UnityEngine.Rendering.Universal
                 // Sync the FOV on the camera to match the projection from the XR device
                 if (!cameraData.camera.usePhysicalProperties && !XRGraphicsAutomatedTests.enabled)
                     cameraData.camera.fieldOfView = Mathf.Rad2Deg * Mathf.Atan(1.0f / cullingParams.stereoProjectionMatrix.m11) * 2.0f;
+
+                if (cameraData.xr.isFirstCameraPass)
+                {
+                    cachedLODParameters = cullingParams.lodParameters;
+                    cachedLODParameters.fieldOfView = cameraData.camera.fieldOfView; // Update it in case it was synced above
+                    cullingParams.lodParameters = cachedLODParameters;
+                }
+                else
+                    cullingParams.lodParameters = cachedLODParameters;  // For Quad Views, ensures that the inset pass will use the same mesh LODs as the outset pass
 
                 return true;
             }
@@ -787,9 +1037,9 @@ namespace UnityEngine.Rendering.Universal
             CommandBuffer cmdScope = cameraData.xr.enabled ? null : cmd;
 
             var cameraMetadata = CameraMetadataCache.GetCached(camera);
-            using (new ProfilingScope(cmdScope, cameraMetadata.sampler)) // Enqueues a "BeginSample" command into the CommandBuffer cmd
+            using (new ProfilingScope(cmdScope, cameraMetadata.sampler, camera)) // Enqueues a "BeginSample" command into the CommandBuffer cmd
             {
-                using (new ProfilingScope(Profiling.Pipeline.Renderer.setupCullingParameters))
+                using (new ProfilingScope(Profiling.Pipeline.Renderer.setupCullingParameters, camera))
                 {
                     var legacyCameraData = new CameraData(frameData);
 
@@ -858,7 +1108,19 @@ namespace UnityEngine.Rendering.Universal
                 // RenderingData takes a copy of the CameraData.
                 // UniversalRenderingData needs to be created here to avoid copying cullResults.
                 var data = frameData.Create<UniversalRenderingData>();
-                data.cullResults = context.Cull(ref cullingParameters);
+
+#if ENABLE_VR && ENABLE_XR_MODULE
+                if (cameraData.xr.enabled)
+                {
+                    var xrPassUniversal = cameraData.xr as XRPassUniversal;
+                    data.reuseCullingResult = cameraData.xr.isQuadViewInnerPass;
+                    if (!data.reuseCullingResult)
+                        xrPassUniversal.cullingResults = context.Cull(ref cullingParameters);
+                    data.cullResults = xrPassUniversal.cullingResults;
+                }
+                else
+#endif
+                    data.cullResults = context.Cull(ref cullingParameters);
 
                 GPUResidentDrawer.PostCullBeginCameraRendering(new RenderRequestBatcherContext { commandBuffer = cmd });
 
@@ -869,7 +1131,7 @@ namespace UnityEngine.Rendering.Universal
                 UniversalShadowData shadowData;
                 CullContextData cullData;
 
-                using (new ProfilingScope(Profiling.Pipeline.initializeRenderingData))
+                using (new ProfilingScope(Profiling.Pipeline.initializeRenderingData, camera))
                 {
                     CreateUniversalResourceData(frameData);
                     lightData = CreateLightData(frameData, asset, data.cullResults.visibleLights, renderingMode);
@@ -886,21 +1148,23 @@ namespace UnityEngine.Rendering.Universal
                 if (asset?.useAdaptivePerformance == true)
                     ApplyAdaptivePerformance(frameData);
 #endif
-                UniversalRenderPipeline.renderTextureUVOriginStrategy = RenderTextureUVOriginStrategy.BottomLeft;
 
+#if ENABLE_VR && ENABLE_XR_MODULE
+                shadowData.supportShadowMapCaching = cameraData.xr.enabled && cameraData.xr.xrLayoutType == XRLayoutType.TwoPassQuadViews;
+                shadowData.useCachedShadowMap = shadowData.supportShadowMapCaching && cameraData.xr.isQuadViewInnerPass;
+#endif
                 CreateShadowAtlasAndCullShadowCasters(lightData, shadowData, cameraData, ref data.cullResults, ref context);
 
                 renderer.AddRenderPasses(ref legacyRenderingData);
-                    RenderTextureUVOriginStrategy uvOriginStrategy = UniversalRenderPipeline.renderTextureUVOriginStrategy;
-                    RecordAndExecuteRenderGraph(s_RenderGraph, context, renderer, cmd, cameraData.camera, uvOriginStrategy);
-                    renderer.FinishRenderGraphRendering(cmd);
-                    PurrExposureSystem.EndCamera(cmd); // PURR
+                RecordAndExecuteRenderGraph(s_RenderGraph, context, renderer, cmd, cameraData.camera);
+                renderer.FinishRenderGraphRendering(cmd);
+                PurrExposureSystem.EndCamera(cmd); // PURR
             } // When ProfilingSample goes out of scope, an "EndSample" command is enqueued into CommandBuffer cmd
 
             context.ExecuteCommandBuffer(cmd); // Sends to ScriptableRenderContext all the commands enqueued since cmd.Clear, i.e the "EndSample" command
             CommandBufferPool.Release(cmd);
 
-            using (new ProfilingScope(Profiling.Pipeline.Context.submit))
+            using (new ProfilingScope(Profiling.Pipeline.Context.submit, cameraData.camera))
             {
                 context.Submit(); // Actually execute the commands that we previously sent to the ScriptableRenderContext context
             }
@@ -920,7 +1184,10 @@ namespace UnityEngine.Rendering.Universal
                 shadowData.shadowAtlasLayout = BuildAdditionalLightsShadowAtlasLayout(lightData, shadowData, cameraData);
                 shadowData.purrShadowCache = PurrShadowCache.BeginCamera(cameraData, lightData, shadowData); // PURR: lights keep their places in the camera's cached atlas
             }
-
+#if ENABLE_VR && ENABLE_XR_MODULE
+            if (shadowData.useCachedShadowMap)
+                return;
+#endif
             shadowData.visibleLightsShadowCullingInfos = ShadowCulling.CullShadowCasters(ref context, shadowData, ref shadowData.shadowAtlasLayout, ref cullResults);
         }
 
@@ -934,7 +1201,7 @@ namespace UnityEngine.Rendering.Universal
         /// <param name="isLastBaseCamera">True if this is the last base camera.</param>
         static void RenderCameraStack(ScriptableRenderContext context, Camera baseCamera, bool isLastBaseCamera)
         {
-            using var profScope = new ProfilingScope(ProfilingSampler.Get(URPProfileId.RenderCameraStack));
+            using var profScope = new ProfilingScope(URPProfilingSamplers.RenderCameraStack, baseCamera);
 
             baseCamera.TryGetComponent<UniversalAdditionalCameraData>(out var baseCameraAdditionalData);
 
@@ -960,8 +1227,6 @@ namespace UnityEngine.Rendering.Universal
             {
                 var baseCameraRendererType = renderer.GetType();
                 bool shouldUpdateCameraStack = false;
-
-                stackedOverlayCamerasRequireDepthForPostProcessing = false;
 
                 for (int i = 0; i < stackedOverlayCameras.Count; ++i)
                 {
@@ -1001,8 +1266,6 @@ namespace UnityEngine.Rendering.Universal
                             continue;
                         }
 
-                        stackedOverlayCamerasRequireDepthForPostProcessing |= CheckPostProcessForDepth();
-
                         stackAnyPostProcessingEnabled |= data.renderPostProcessing;
                         lastActiveOverlayCameraIndex = i;
                     }
@@ -1015,16 +1278,25 @@ namespace UnityEngine.Rendering.Universal
 
             bool isStackedRendering = lastActiveOverlayCameraIndex != -1;
 
+            // The camera data is set based on the supported features.
+            renderer.UpdateSupportedRenderingFeatures();
+
             // Prepare XR rendering
             var xrActive = false;
             var xrRendering = baseCameraAdditionalData?.allowXRRendering ?? true;
             var xrLayout = XRSystem.NewLayout();
             xrLayout.AddCamera(baseCamera, xrRendering);
 
+            XRPassUniversal prevXRPassUniversal = null;
+
             // With XR multi-pass enabled, each camera can be rendered multiple times with different parameters
             foreach ((Camera _, XRPass xrPass) in xrLayout.GetActivePasses())
             {
                 var xrPassUniversal = xrPass as XRPassUniversal;
+                // For inner QuadView pass: copy cached culling results from the outer pass so RenderSingleCamera
+                // can reuse them without issuing a second context.Cull() call.
+                if (prevXRPassUniversal != null && xrPassUniversal != null && xrPass.isQuadViewInnerPass)
+                    xrPassUniversal.cullingResults = prevXRPassUniversal.cullingResults;
                 if (xrPass.enabled)
                 {
                     xrActive = true;
@@ -1078,8 +1350,6 @@ namespace UnityEngine.Rendering.Universal
                     if (asset?.useAdaptivePerformance == true)
                         ApplyAdaptivePerformance(baseCameraData);
 #endif
-                    // update the base camera flag so that the scene depth is stored if needed by overlay cameras later in the frame
-                    baseCameraData.postProcessingRequiresDepthTexture |= stackedOverlayCamerasRequireDepthForPostProcessing;
 
                     // Check whether the camera stack final output is HDR
                     // This is equivalent of UniversalCameraData.isHDROutputActive but without necessiting the base camera to be the last camera in the stack.
@@ -1090,23 +1360,18 @@ namespace UnityEngine.Rendering.Universal
                         hdrDisplayOutputActive = xrPass.isHDRDisplayOutputActive;
 #endif
                     finalOutputHDR =
-                        asset.supportsHDR &&
                         hdrDisplayOutputActive // Check whether any HDR display is active and the render pipeline asset allows HDR rendering
                         && baseCamera.targetTexture == null &&
                         (baseCamera.cameraType == CameraType.Game ||
                          baseCamera.cameraType == CameraType.VR) // Check whether the stack outputs to a screen
-                        && baseCameraData.allowHDROutput; // Check whether the base camera allows HDR output
+                        && baseCameraData.isHdrEnabled; // Check whether the base camera has HDR enabled (this includes a check if the renderer supports it)
 
                     // Update stack-related parameters
                     baseCameraData.stackAnyPostProcessingEnabled = stackAnyPostProcessingEnabled;
                     baseCameraData.stackLastCameraOutputToHDR = finalOutputHDR;
 
-                    // Render the offscreen overlay UI only in the first base camera.
-                    var rendersOffscreenUI = baseCameraData.rendersOverlayUI && finalOutputHDR && !offscreenUIRenderedInCurrentFrame;
-                    if (rendersOffscreenUI)
-                        offscreenUIRenderedInCurrentFrame = true;
-                    baseCameraData.rendersOffscreenUI = rendersOffscreenUI;
-                    baseCameraData.blitsOffscreenUICover = rendersOffscreenUI && requireOffscreenUICoverPrepass;
+                    // Render the HDR offscreen overlay UI only in the first base camera if it renders overlay UI.
+                    UpdateOffscreenUIRendering(baseCameraData, finalOutputHDR);
 
                     RenderSingleCamera(context, baseCameraData);
                 }
@@ -1158,6 +1423,10 @@ namespace UnityEngine.Rendering.Universal
                                 overlayCameraData.stackAnyPostProcessingEnabled = stackAnyPostProcessingEnabled;
                                 overlayCameraData.stackLastCameraOutputToHDR = finalOutputHDR;
 
+                                // Render the HDR offscreen overlay UI from the stack's last camera if earlier base camera did not render overlay UI.
+                                if (isLastOverlayCamera)
+                                    UpdateOffscreenUIRendering(overlayCameraData, finalOutputHDR);
+
                                 xrLayout.ReconfigurePass(overlayCameraData.xr, overlayCamera);
 
                                 RenderSingleCamera(context, overlayCameraData);
@@ -1165,6 +1434,7 @@ namespace UnityEngine.Rendering.Universal
                         }
                     }
                 }
+                prevXRPassUniversal = xrPassUniversal;
             }
 
             if (xrActive)
@@ -1194,6 +1464,19 @@ namespace UnityEngine.Rendering.Universal
             baseCameraData.pixelHeight = (int)System.Math.Round(camPixelRect.height + camPixelRect.y) - (int)System.Math.Round(camPixelRect.y);
             baseCameraData.aspectRatio = (float)baseCameraData.pixelWidth / (float)baseCameraData.pixelHeight;
 
+            // XR backbuffer info — sourced directly from the XR render target descriptor.
+            baseCameraData.backbufferColor = new RenderTargetInfo
+            {
+                width = xr.renderTargetDesc.width,
+                height = xr.renderTargetDesc.height,
+                volumeDepth = xr.renderTargetDesc.volumeDepth,
+                msaaSamples = xr.renderTargetDesc.msaaSamples,
+                format = xr.renderTargetDesc.graphicsFormat,
+                bindMS = xr.renderTargetDesc.msaaSamples > 1 && !UniversalRenderer.PlatformRequiresExplicitMsaaResolve(),
+            };
+            baseCameraData.backbufferDepth = baseCameraData.backbufferColor;
+            baseCameraData.backbufferDepth.format = xr.renderTargetDesc.depthStencilFormat;
+
             // Update cameraData cameraTargetDescriptor for XR. This descriptor is mainly used for configuring intermediate screen space textures
             var originalTargetDesc = baseCameraData.cameraTargetDescriptor;
             baseCameraData.cameraTargetDescriptor = xr.renderTargetDesc;
@@ -1219,28 +1502,21 @@ namespace UnityEngine.Rendering.Universal
             // If upscaling is active, set the scaled width and height
             baseCameraData.scaledWidth = Mathf.Max(1, (int)(baseCameraData.pixelWidth * baseCameraData.renderScale));
             baseCameraData.scaledHeight = Mathf.Max(1, (int)(baseCameraData.pixelHeight * baseCameraData.renderScale));
-#if ENABLE_UPSCALER_FRAMEWORK
-            if (baseCameraData.isDefaultViewport && baseCameraData.upscalingFilter == ImageUpscalingFilter.IUpscaler) // baseCameraData.isDefaultViewport only. (XRDisplaySubsystem.scaleOfAllViewports isn't supported.)
-            {
-                // An IUpscaler is active. It might want to change the pre-upscale resolution. Negotiate with it.
-                IUpscaler activeUpscaler = upscaling.GetActiveUpscaler();
-                if (activeUpscaler.IsSupportedXR())
-                {
-                    Vector2Int res = new Vector2Int(baseCameraData.scaledWidth, baseCameraData.scaledHeight);
-                    activeUpscaler.NegotiatePreUpscaleResolution(ref res, new Vector2Int(baseCameraData.pixelWidth, baseCameraData.pixelHeight));
-                    baseCameraData.scaledWidth = res.x;
-                    baseCameraData.scaledHeight = res.y;
-                    // Feedback new scaledWidth and scaledHeight to cameraTargetDescriptor immediately.
-                    baseCameraData.cameraTargetDescriptor.width = baseCameraData.scaledWidth;
-                    baseCameraData.cameraTargetDescriptor.height = baseCameraData.scaledHeight;
-                }
-            }
-#endif
+        }
+
+        static void UpdateOffscreenUIRendering(UniversalCameraData cameraData, bool finalOutputHDR)
+        {
+            // The first eligible camera in the frame draws HDR offscreen overlay UI.
+            var rendersOffscreenUI = cameraData.rendersOverlayUI && finalOutputHDR && !offscreenUIRenderedInCurrentFrame;
+            if (rendersOffscreenUI)
+                offscreenUIRenderedInCurrentFrame = true;
+            cameraData.rendersOffscreenUI = rendersOffscreenUI;
+            cameraData.blitsOffscreenUICover = rendersOffscreenUI && requireOffscreenUICoverPrepass;
         }
 
         static void UpdateVolumeFramework(Camera camera, UniversalAdditionalCameraData additionalCameraData)
         {
-            using var profScope = new ProfilingScope(ProfilingSampler.Get(URPProfileId.UpdateVolumeFramework));
+            using var profScope = new ProfilingScope(URPProfilingSamplers.UpdateVolumeFramework);
 
             // We update the volume framework for:
             // * All cameras in the editor when not in playmode
@@ -1309,37 +1585,41 @@ namespace UnityEngine.Rendering.Universal
             if (stack.GetComponent<MotionBlur>().IsActive())
                 return true;
 
+            if (LensFlareCommonSRP.IsOcclusionRTCompatible()
+                && !LensFlareCommonSRP.Instance.IsEmpty()
+                && UniversalRenderPipeline.asset.supportDataDrivenLensFlare)
+                return true;
+
             return false;
         }
 
-        static void SetSupportedRenderingFeatures(UniversalRenderPipelineAsset pipelineAsset)
+        internal static void SetSupportedRenderingFeatures(UniversalRenderPipelineAsset pipelineAsset)
         {
 #if UNITY_EDITOR
-            SupportedRenderingFeatures.active = new SupportedRenderingFeatures()
-            {
-                reflectionProbeModes = SupportedRenderingFeatures.ReflectionProbeModes.Rotation,
-                defaultMixedLightingModes = SupportedRenderingFeatures.LightmapMixedBakeModes.Subtractive,
-                mixedLightingModes = SupportedRenderingFeatures.LightmapMixedBakeModes.Subtractive | SupportedRenderingFeatures.LightmapMixedBakeModes.IndirectOnly | SupportedRenderingFeatures.LightmapMixedBakeModes.Shadowmask,
-                lightmapBakeTypes = LightmapBakeType.Baked | LightmapBakeType.Mixed | LightmapBakeType.Realtime,
-                lightmapsModes = LightmapsMode.CombinedDirectional | LightmapsMode.NonDirectional,
-                lightProbeProxyVolumes = false,
-                motionVectors = true,
-                receiveShadows = false,
-                reflectionProbes = false,
-                reflectionProbesBlendDistance = true,
-                particleSystemInstancing = true,
-                overridesEnableLODCrossFade = true
-            };
-            if (GraphicsSettings.TryGetRenderPipelineSettings<URPReflectionProbeSettings>(out var reflectionProbeSettings)
-                && !reflectionProbeSettings.UseReflectionProbeRotation)
-            {
-                SupportedRenderingFeatures.active.reflectionProbeModes = SupportedRenderingFeatures.ReflectionProbeModes.None;
-            }
+            SupportedRenderingFeatures.active.reflectionProbeModes = SupportedRenderingFeatures.ReflectionProbeModes.Rotation;
+            SupportedRenderingFeatures.active.defaultMixedLightingModes = SupportedRenderingFeatures.LightmapMixedBakeModes.Subtractive;
+            SupportedRenderingFeatures.active.mixedLightingModes = SupportedRenderingFeatures.LightmapMixedBakeModes.Subtractive | SupportedRenderingFeatures.LightmapMixedBakeModes.IndirectOnly | SupportedRenderingFeatures.LightmapMixedBakeModes.Shadowmask;
+            SupportedRenderingFeatures.active.lightmapBakeTypes = LightmapBakeType.Baked | LightmapBakeType.Mixed | LightmapBakeType.Realtime;
+            SupportedRenderingFeatures.active.lightmapsModes = LightmapsMode.CombinedDirectional | LightmapsMode.NonDirectional;
+            SupportedRenderingFeatures.active.lightProbeProxyVolumes = false;
+            SupportedRenderingFeatures.active.motionVectors = true;
+            SupportedRenderingFeatures.active.receiveShadows = false;
+            SupportedRenderingFeatures.active.reflectionProbes = false;
+            SupportedRenderingFeatures.active.reflectionProbesBlendDistance = true;
+            SupportedRenderingFeatures.active.particleSystemInstancing = true;
+            SupportedRenderingFeatures.active.overridesEnableLODCrossFade = true;
 
             SceneViewDrawMode.SetupDrawMode();
 #endif
+            if (GraphicsSettings.TryGetRenderPipelineSettings<URPReflectionProbeSettings>(out var reflectionProbeSettings))
+            {
+                SupportedRenderingFeatures.active.reflectionProbeModes =
+                    reflectionProbeSettings.UseReflectionProbeRotation
+                        ? SupportedRenderingFeatures.ReflectionProbeModes.Rotation
+                        : SupportedRenderingFeatures.ReflectionProbeModes.None;
+            }
 
-            SupportedRenderingFeatures.active.supportsHDR = pipelineAsset.supportsHDR;
+            SupportedRenderingFeatures.active.supportsHDR = pipelineAsset != null && pipelineAsset.supportsHDR;
             SupportedRenderingFeatures.active.rendersUIOverlay = true;
         }
 
@@ -1357,12 +1637,118 @@ namespace UnityEngine.Rendering.Universal
             cameraData.scaledHeight = Mathf.Max(1, (int) (camera.pixelHeight * cameraData.renderScale));
         }
 
+#if ENABLE_UPSCALER_FRAMEWORK
+        // Whether the active upscaler drives this camera's render resolution. False for editor cameras (scene/preview/
+        // reflection would get resized to the upscaler's resolution) and hardware-DRS cameras (ScalableBufferManager
+        // owns scaling and is mutually exclusive with the framework upscaler; see UpscalerPostProcessPass).
+        internal static bool UpscalerDrivesCameraResolution(UniversalCameraData cameraData, IUpscaler activeUpscaler)
+        {
+            if (activeUpscaler == null)
+                return false;
+
+            var cameraType = cameraData.camera.cameraType;
+            if (cameraType == CameraType.SceneView
+                || cameraType == CameraType.Preview
+                || cameraType == CameraType.Reflection)
+                return false;
+
+            return !cameraData.camera.allowDynamicResolution;
+        }
+
+        // Determines whether the active upscaler dictates the render resolution for this camera.
+        // Returns false (the pipeline keeps its Render Scale) when:
+        //  - no upscaler is active, or the camera is an editor (scene/preview/reflection) camera, or
+        //  - the upscaler does not pin the resolution (constraint != Fixed, e.g. STP/spatial filters, or range-driven custom scaling).
+        // A quality-mode upscaler that renders at native (e.g. DLSS DLAA) still dictates (qualityModeResolution == display),
+        // so it correctly forces native regardless of Render Scale.
+        internal static bool TryGetUpscalerDictatedResolution(UniversalCameraData cameraData, IUpscaler activeUpscaler, out Vector2Int renderResolution)
+        {
+            renderResolution = default;
+
+            if (!UpscalerDrivesCameraResolution(cameraData, activeUpscaler))
+                return false;
+
+            // Use cameraData.pixelWidth/Height (the viewport size, XR-adjusted) rather than camera.pixelWidth, to match
+            // the display resolution the rest of the pipeline scales from.
+            var displayResolution = new Vector2Int(cameraData.pixelWidth, cameraData.pixelHeight);
+            var info = activeUpscaler.GetResolutionInfo(displayResolution, upscaling.GetGlobalOptions(activeUpscaler));
+
+            if (info.constraint != UpscalerResolutionConstraint.Fixed)
+                return false;
+
+            renderResolution = info.qualityModeResolution;
+            return true;
+        }
+
+        // Last requested Render Scale (rounded to 2 decimals) we warned about; NaN means none. Tracked so a clamp warns
+        // once per distinct out-of-range value instead of every frame.
+        float m_LastWarnedClampRequestedScale = float.NaN;
+
+        // Clamps a pipeline-chosen render size to the active upscaler's supported [min,max] range, for upscalers that
+        // constrain the resolution without dictating it (constraint == Range). Returns the
+        // size unchanged when the range doesn't apply, and warns when a clamp occurs.
+        internal static Vector2Int ClampRenderSizeToUpscalerBounds(UniversalCameraData cameraData, IUpscaler activeUpscaler, Vector2Int renderSize)
+        {
+            if (!UpscalerDrivesCameraResolution(cameraData, activeUpscaler))
+                return renderSize;
+
+            // In upscaler terms we have two resolutions: Render Resolution and Display Resolution.
+            // In this context, the target(display resolution) is the camera's output viewport.
+            // The local name deliberately mirrors the IUpscaler API parameters.
+            var displayResolution = new Vector2Int(cameraData.pixelWidth, cameraData.pixelHeight);
+
+            // Only upscalers actually upscale (render size below the display). At render scale >= 1.0 the image is native
+            // or supersampled (downscaled) and the upscaler is inactive, so its range doesn't apply — don't clamp (it
+            // would corrupt the supersampling resolution) and don't warn.
+            if (renderSize.x >= displayResolution.x && renderSize.y >= displayResolution.y)
+                return renderSize;
+
+            var info = activeUpscaler.GetResolutionInfo(displayResolution, upscaling.GetGlobalOptions(activeUpscaler));
+
+            if (info.constraint != UpscalerResolutionConstraint.Range)
+                return renderSize;
+
+            var clamped = new Vector2Int(
+                Mathf.Clamp(renderSize.x, info.minResolution.x, info.maxResolution.x),
+                Mathf.Clamp(renderSize.y, info.minResolution.y, info.maxResolution.y));
+
+            if (Debug.isDebugBuild && RenderPipelineManager.currentPipeline is UniversalRenderPipeline urp)
+            {
+                if (clamped == renderSize)
+                {
+                    urp.m_LastWarnedClampRequestedScale = float.NaN; // in range: clear it so a later out-of-range value warns again
+                }
+                else
+                {
+                    // A clamp occurred: warn once per distinct requested Render Scale
+                    float requestedScale = (float)renderSize.x / displayResolution.x;
+                    float roundedRequested = Mathf.Floor(requestedScale * 100f + 0.5f) / 100f;
+                    if (!Mathf.Approximately(urp.m_LastWarnedClampRequestedScale, roundedRequested))
+                    {
+                        urp.m_LastWarnedClampRequestedScale = roundedRequested;
+                        float minScale = (float)info.minResolution.x / displayResolution.x;
+                        float maxScale = (float)info.maxResolution.x / displayResolution.x;
+                        Debug.LogWarning(
+                            $"Requested Render Scale {requestedScale:0.00} is outside {activeUpscaler.name}'s supported range " +
+                            $"[{minScale:0.00}..{maxScale:0.00}] and was clamped. Keep Render Scale / dynamic resolution within " +
+                            "the upscaler's limits to avoid this.");
+                    }
+                }
+            }
+
+            return clamped;
+        }
+
+#endif
+
         static UniversalCameraData CreateCameraData(ContextContainer frameData, Camera camera, UniversalAdditionalCameraData additionalCameraData)
         {
             using var profScope = new ProfilingScope(Profiling.Pipeline.initializeCameraData);
 
             var renderer = GetRenderer(camera, additionalCameraData);
             UniversalCameraData cameraData = frameData.Create<UniversalCameraData>();
+            cameraData.renderer = renderer;
+
             InitializeStackedCameraData(camera, additionalCameraData, cameraData);
 
             cameraData.camera = camera;
@@ -1377,35 +1763,42 @@ namespace UnityEngine.Rendering.Universal
             // If upscaling is active, set the scaled width and height
             InitializeScaledDimensions(camera, cameraData);
 #if ENABLE_UPSCALER_FRAMEWORK
-            if (cameraData.upscalingFilter == ImageUpscalingFilter.IUpscaler)
+            IUpscaler activeUpscaler = upscaling.activeUpscaler;
+            bool upscalerDictatesResolution = TryGetUpscalerDictatedResolution(cameraData, activeUpscaler, out var upscalerRenderSize);
+            if (upscalerDictatesResolution)
             {
-                // An IUpscaler is active. It might want to change the pre-upscale resolution. Negotiate with it.
-                IUpscaler activeUpscaler = upscaling.GetActiveUpscaler();
-                Debug.Assert(activeUpscaler != null);
-                Vector2Int res = new Vector2Int(cameraData.scaledWidth, cameraData.scaledHeight);
-                activeUpscaler.NegotiatePreUpscaleResolution(ref res, new Vector2Int(cameraData.pixelWidth, cameraData.pixelHeight));
-                cameraData.scaledWidth = res.x;
-                cameraData.scaledHeight = res.y;
+                cameraData.scaledWidth = upscalerRenderSize.x;
+                cameraData.scaledHeight = upscalerRenderSize.y;
             }
+            else
+            {
+                // Upscaler doesn't dictate the resolution but may constrain it to a supported range; clamp into it.
+                var clamped = ClampRenderSizeToUpscalerBounds(cameraData, activeUpscaler,
+                    new Vector2Int(cameraData.scaledWidth, cameraData.scaledHeight));
+                cameraData.scaledWidth = clamped.x;
+                cameraData.scaledHeight = clamped.y;
+            }
+
+            // Capture the global hardware-DRS (ScalableBufferManager) scale once here so upscaler passes read this stable
+            // per-camera value rather than the live global, which another pass could mutate mid-frame.
+            cameraData.hardwareDynamicResolutionScale = camera.allowDynamicResolution
+                ? new Vector2(ScalableBufferManager.widthScaleFactor, ScalableBufferManager.heightScaleFactor)
+                : Vector2.one;
 #endif
 
-            bool rendererSupportsMSAA = renderer != null && renderer.supportedRenderingFeatures.msaa;
-
-            int msaaSamples = 1;
-            if (camera.allowMSAA && asset.msaaSampleCount > 1 && rendererSupportsMSAA)
-                msaaSamples = (camera.targetTexture != null) ? camera.targetTexture.antiAliasing : asset.msaaSampleCount;
-
-            // Use XR's MSAA if camera is XR camera. XR MSAA needs special handle here because it is not per Camera.
-            // Multiple cameras could render into the same XR display and they should share the same MSAA level.
-            // However it should still respect the sample count of the target texture camera is rendering to.
-            if (cameraData.xrRendering && rendererSupportsMSAA && camera.targetTexture == null)
-                msaaSamples = (int)XRSystem.GetDisplayMSAASamples();
-
+#if ENABLE_MULTI_WINDOWING && PLATFORM_SUPPORTS_PER_WINDOW_TRANSPARENCY && !UNITY_EDITOR
+            bool needsAlphaChannel = GameWindowManager.IsGameWindowTransparent(cameraData.camera.targetDisplay);
+#else
             bool needsAlphaChannel = Graphics.preserveFramebufferAlpha;
+#endif
 
             cameraData.hdrColorBufferPrecision = asset ? asset.hdrColorBufferPrecision : HDRColorBufferPrecision._32Bits;
-            cameraData.cameraTargetDescriptor = CreateRenderTextureDescriptor(camera, cameraData,
-                cameraData.isHdrEnabled, cameraData.hdrColorBufferPrecision, msaaSamples, needsAlphaChannel, cameraData.requiresOpaqueTexture);
+
+            CreateBackbufferInfo(camera, cameraData, needsAlphaChannel);
+
+            int msaaSamples = GetIntermediateTexturesMSAA(cameraData, renderer);
+
+            cameraData.cameraTargetDescriptor = CreateRenderTextureDescriptor(camera, cameraData, msaaSamples);
 
             uint count = GraphicsFormatUtility.GetAlphaComponentCount(cameraData.cameraTargetDescriptor.graphicsFormat);
             cameraData.isAlphaOutputEnabled = GraphicsFormatUtility.HasAlphaChannel(cameraData.cameraTargetDescriptor.graphicsFormat);
@@ -1468,11 +1861,16 @@ namespace UnityEngine.Rendering.Universal
                 cameraData.allowHDROutput = true;
             }
 
+            var supportedRenderingFeatures = cameraData.renderer.supportedRenderingFeatures;
+
             ///////////////////////////////////////////////////////////////////
             // Settings that control output of the camera                     /
             ///////////////////////////////////////////////////////////////////
 
-            cameraData.isHdrEnabled = baseCamera.allowHDR && settings.supportsHDR;
+            if (!supportedRenderingFeatures.antiAliasing)
+                cameraData.antialiasing = AntialiasingMode.None;
+
+            cameraData.isHdrEnabled = baseCamera.allowHDR && settings.supportsHDR && supportedRenderingFeatures.supportsHDR;
             cameraData.allowHDROutput &= settings.supportsHDR;
 
             Rect cameraRect = baseCamera.rect;
@@ -1489,20 +1887,26 @@ namespace UnityEngine.Rendering.Universal
             // Discard variations lesser than kRenderScaleThreshold.
             // Scale is only enabled for gameview.
             const float kRenderScaleThreshold = 0.05f;
-            bool disableRenderScale = ((Mathf.Abs(1.0f - settings.renderScale) < kRenderScaleThreshold) || isScenePreviewOrReflectionCamera);
-            cameraData.renderScale = disableRenderScale ? 1.0f : settings.renderScale;
+            bool disableRenderScale = (Mathf.Abs(1.0f - settings.renderScale) < kRenderScaleThreshold) || isScenePreviewOrReflectionCamera || !supportedRenderingFeatures.upscaling;
+            cameraData.renderScale = disableRenderScale? 1.0f : settings.renderScale;
 
+#if ENABLE_UPSCALER_FRAMEWORK
+            // ImageUpscalingFilter is deprecated, we now track by upscaler name
+            string resolvedUpscalerName = ResolveUpscalingFilterSelection(cameraData.pixelWidth, cameraData.pixelHeight, cameraData.renderScale, settings.upscalerName);
+            cameraData.resolvedUpscalerHash = Shader.PropertyToID(resolvedUpscalerName);
+
+            // now that we've deprecated ImageUpscalingFilter, check with the builtin upscaler names
+            IUpscaler activeUpscaler = upscaling.activeUpscaler;
+            bool upscalerSupportsTemporalAntiAliasing = activeUpscaler != null && activeUpscaler.isTemporal;
+            bool upscalerSupportsSharpening = activeUpscaler != null && activeUpscaler.supportsSharpening;
+#else
             // Convert the upscaling filter selection from the pipeline asset into an image upscaling filter
-            cameraData.upscalingFilter = ResolveUpscalingFilterSelection(new Vector2(cameraData.pixelWidth, cameraData.pixelHeight), cameraData.renderScale, settings.upscalingFilter);
+            cameraData.upscalingFilter = supportedRenderingFeatures.upscaling?
+                ResolveUpscalingFilterSelection(new Vector2(cameraData.pixelWidth, cameraData.pixelHeight), cameraData.renderScale, settings.upscalingFilter)
+                : ImageUpscalingFilter.Point;
 
             bool upscalerSupportsTemporalAntiAliasing = cameraData.upscalingFilter == ImageUpscalingFilter.STP;
             bool upscalerSupportsSharpening = cameraData.upscalingFilter == ImageUpscalingFilter.FSR;
-#if ENABLE_UPSCALER_FRAMEWORK
-            if (cameraData.upscalingFilter == ImageUpscalingFilter.IUpscaler)
-            {
-                IUpscaler activeUpscaler = upscaling.GetActiveUpscaler();
-                upscalerSupportsTemporalAntiAliasing = upscalerSupportsTemporalAntiAliasing || activeUpscaler.IsTemporalUpscaler();
-            }
 #endif
 
             if (cameraData.renderScale > 1.0f)
@@ -1532,17 +1936,6 @@ namespace UnityEngine.Rendering.Universal
 
             cameraData.xr = XRSystem.emptyPass;
             var renderScaleXR = cameraData.renderScale;
-#if ENABLE_UPSCALER_FRAMEWORK
-            if (cameraData.upscalingFilter == ImageUpscalingFilter.IUpscaler)
-            {
-                IUpscaler activeUpscaler = upscaling.GetActiveUpscaler();
-                // XRSystem.SetRenderScale() will change the resolution for back buffers on XR.
-                // When IUpscaler is enabled, must be set renderScaleXR to 1 to disable this behavior.
-                // If the value of cameraData.renderScale and renderScaleXR are 0.5, the scale for UpscalingIO.preUpscaleResolution is 0.25.
-                if (activeUpscaler.IsSupportedXR())
-                    renderScaleXR = 1.0f;
-            }
-#endif
             XRSystem.SetRenderScale(renderScaleXR);
 
             var commonOpaqueFlags = SortingCriteria.CommonOpaque;
@@ -1609,6 +2002,14 @@ namespace UnityEngine.Rendering.Universal
                 cameraData.screenCoordScaleBias = Vector2.one;
             }
 
+            var supportedRenderingFeatures = renderer.supportedRenderingFeatures;
+
+            if (!supportedRenderingFeatures.cameraOpaqueTexture)
+                cameraData.requiresOpaqueTexture = false;
+
+            if (!supportedRenderingFeatures.cameraDepthTexture)
+                cameraData.requiresDepthTexture = false;
+
             cameraData.renderer = renderer;
             cameraData.postProcessingRequiresDepthTexture = CheckPostProcessForDepth(cameraData);
             cameraData.resolveFinalTarget = resolveFinalTarget;
@@ -1651,27 +2052,38 @@ namespace UnityEngine.Rendering.Universal
             // Affects the jitter set just below. Do not move.
             ApplyTaaRenderingDebugOverrides(ref cameraData.taaSettings);
 
-            TemporalAA.JitterFunc jitterFunc;
+            Matrix4x4 jitterMat = Matrix4x4.identity;
             // Depends on the cameraTargetDesc, size and MSAA also XR modifications of those.
 #if ENABLE_UPSCALER_FRAMEWORK
-            if (cameraData.IsTemporalAAEnabled() &&
-                cameraData.upscalingFilter == ImageUpscalingFilter.IUpscaler)
+            IUpscaler activeUpscaler = upscaling.activeUpscaler;
+            if (cameraData.IsTemporalAAEnabled() && activeUpscaler != null)
             {
-                IUpscaler activeUpscaler = upscaling.GetActiveUpscaler();
-                Debug.Assert(activeUpscaler != null);
-                jitterFunc = activeUpscaler.CalculateJitter;
+                // Upscalers compute jitter with resolution-dependent parameters.
+                int taaFrameIndex = TemporalAA.CalculateTaaFrameIndex(ref cameraData.taaSettings);
+                float actualWidth = cameraData.cameraTargetDescriptor.width;
+                float upscaleRatio = (float)cameraData.pixelWidth / actualWidth;
+
+                activeUpscaler.CalculateJitter(taaFrameIndex, upscaleRatio, out Vector2 subpixelJitter, out bool allowScaling);
+
+                // Note: DLSS/FSR2 set allowScaling=false, so jitterScale is not applied
+                if (allowScaling)
+                    subpixelJitter *= cameraData.taaSettings.jitterScale;
+
+                // Store for later use by upscaler during post-process
+                cameraData.subpixelJitter = subpixelJitter;
+
+                jitterMat = TemporalAA.CalculateJitterMatrix(cameraData, subpixelJitter);
             }
             else
 #endif
             if (cameraData.IsSTPEnabled())
             {
-                jitterFunc = StpUtils.s_JitterFunc;
+                jitterMat = TemporalAA.CalculateJitterMatrix(cameraData, StpUtils.s_JitterFunc);
             }
             else
             {
-                jitterFunc = TemporalAA.s_JitterFunc;
+                jitterMat = TemporalAA.CalculateJitterMatrix(cameraData, TemporalAA.s_JitterFunc);
             }
-            Matrix4x4 jitterMat = TemporalAA.CalculateJitterMatrix(cameraData, jitterFunc);
             cameraData.SetViewProjectionAndJitterMatrix(camera.worldToCameraMatrix, projectionMatrix, jitterMat);
 
             cameraData.worldSpaceCameraPos = camera.transform.position;
@@ -1701,7 +2113,6 @@ namespace UnityEngine.Rendering.Universal
             UniversalLightData universalLightData = frameData.Get<UniversalLightData>();
 
             UniversalRenderingData data = frameData.Get<UniversalRenderingData>();
-            data.supportsDynamicBatching = settings.supportsDynamicBatching;
             data.perObjectData = GetPerObjectLightFlags(universalLightData, settings, renderingMode);
 
             UniversalRenderer universalRenderer = renderer as UniversalRenderer;
@@ -1728,8 +2139,8 @@ namespace UnityEngine.Rendering.Universal
             UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
             UniversalLightData lightData = frameData.Get<UniversalLightData>();
 
-            m_ShadowBiasData.Clear();
-            m_ShadowResolutionData.Clear();
+            s_ShadowBiasData.Clear();
+            s_ShadowResolutionData.Clear();
 
             shadowData.shadowmapDepthBufferBits = 16;
             shadowData.mainLightShadowCascadeBorder = urpAsset.cascadeBorder;
@@ -1737,7 +2148,8 @@ namespace UnityEngine.Rendering.Universal
             shadowData.mainLightShadowCascadesSplit = GetMainLightCascadeSplit(shadowData.mainLightShadowCascadesCount, urpAsset);
             shadowData.mainLightShadowmapWidth = urpAsset.mainLightShadowmapResolution;
             shadowData.mainLightShadowmapHeight = urpAsset.mainLightShadowmapResolution;
-            shadowData.additionalLightsShadowmapWidth = shadowData.additionalLightsShadowmapHeight = urpAsset.additionalLightsShadowmapResolution;
+            shadowData.additionalLightsShadowmapWidth = shadowData.additionalLightsShadowmapHeight =
+                Math.Min(urpAsset.additionalLightsShadowmapResolution, PlatformAutoDetect.maxSupportedShadowAtlasResolution);
 
             // This will be setup in AdditionalLightsShadowCasterPass.
             shadowData.isKeywordAdditionalLightShadowsEnabled = false;
@@ -1812,15 +2224,15 @@ namespace UnityEngine.Rendering.Universal
             {
                 if (!shadowData.supportsMainLightShadows && i == mainLightIndex)
                 {
-                    m_ShadowBiasData.Add(Vector4.zero);
-                    m_ShadowResolutionData.Add(0);
+                    s_ShadowBiasData.Add(Vector4.zero);
+                    s_ShadowResolutionData.Add(0);
                     continue;
                 }
 
                 if (!shadowData.supportsAdditionalLightShadows && i != mainLightIndex)
                 {
-                    m_ShadowBiasData.Add(Vector4.zero);
-                    m_ShadowResolutionData.Add(0);
+                    s_ShadowBiasData.Add(Vector4.zero);
+                    s_ShadowResolutionData.Add(0);
                     continue;
                 }
 
@@ -1833,27 +2245,27 @@ namespace UnityEngine.Rendering.Universal
                 }
 
                 if (data && !data.usePipelineSettings)
-                    m_ShadowBiasData.Add(new Vector4(light.shadowBias, light.shadowNormalBias, 0.0f, 0.0f));
+                    s_ShadowBiasData.Add(new Vector4(light.shadowBias, light.shadowNormalBias, 0.0f, 0.0f));
                 else
-                    m_ShadowBiasData.Add(new Vector4(urpAsset.shadowDepthBias, urpAsset.shadowNormalBias, 0.0f, 0.0f));
+                    s_ShadowBiasData.Add(new Vector4(urpAsset.shadowDepthBias, urpAsset.shadowNormalBias, 0.0f, 0.0f));
 
                 if (data && (data.additionalLightsShadowResolutionTier == UniversalAdditionalLightData.AdditionalLightsShadowResolutionTierCustom))
                 {
-                    m_ShadowResolutionData.Add((int)light.shadowResolution); // native code does not clamp light.shadowResolution between -1 and 3
+                    s_ShadowResolutionData.Add((int)light.shadowResolution); // native code does not clamp light.shadowResolution between -1 and 3
                 }
                 else if (data && (data.additionalLightsShadowResolutionTier != UniversalAdditionalLightData.AdditionalLightsShadowResolutionTierCustom))
                 {
                     int resolutionTier = Mathf.Clamp(data.additionalLightsShadowResolutionTier, UniversalAdditionalLightData.AdditionalLightsShadowResolutionTierLow, UniversalAdditionalLightData.AdditionalLightsShadowResolutionTierHigh);
-                    m_ShadowResolutionData.Add(urpAsset.GetAdditionalLightsShadowResolution(resolutionTier));
+                    s_ShadowResolutionData.Add(urpAsset.GetAdditionalLightsShadowResolution(resolutionTier));
                 }
                 else
                 {
-                    m_ShadowResolutionData.Add(urpAsset.GetAdditionalLightsShadowResolution(UniversalAdditionalLightData.AdditionalLightsShadowDefaultResolutionTier));
+                    s_ShadowResolutionData.Add(urpAsset.GetAdditionalLightsShadowResolution(UniversalAdditionalLightData.AdditionalLightsShadowDefaultResolutionTier));
                 }
             }
 
-            shadowData.bias = m_ShadowBiasData;
-            shadowData.resolution = m_ShadowResolutionData;
+            shadowData.bias = s_ShadowBiasData;
+            shadowData.resolution = s_ShadowResolutionData;
             shadowData.supportsSoftShadows = urpAsset.supportsSoftShadows && (shadowData.supportsMainLightShadows || shadowData.supportsAdditionalLightShadows);
 
             return shadowData;
@@ -1879,6 +2291,9 @@ namespace UnityEngine.Rendering.Universal
 
         static void InitializeMainLightShadowResolution(UniversalShadowData shadowData)
         {
+            int maxAtlasResolution = PlatformAutoDetect.maxSupportedShadowAtlasResolution;
+            shadowData.mainLightShadowmapWidth = Mathf.Min(shadowData.mainLightShadowmapWidth, maxAtlasResolution);
+            shadowData.mainLightShadowmapHeight = Mathf.Min(shadowData.mainLightShadowmapHeight, maxAtlasResolution);
             shadowData.mainLightShadowResolution = ShadowUtils.GetMaxTileResolutionInAtlas(shadowData.mainLightShadowmapWidth, shadowData.mainLightShadowmapHeight, shadowData.mainLightShadowCascadesCount);
             shadowData.mainLightRenderTargetWidth = shadowData.mainLightShadowmapWidth;
             shadowData.mainLightRenderTargetHeight = (shadowData.mainLightShadowCascadesCount == 2) ? shadowData.mainLightShadowmapHeight >> 1 : shadowData.mainLightShadowmapHeight;
@@ -1889,7 +2304,7 @@ namespace UnityEngine.Rendering.Universal
             UniversalPostProcessingData postProcessingData = frameData.Create<UniversalPostProcessingData>();
             UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
 
-            postProcessingData.isEnabled = cameraData.stackAnyPostProcessingEnabled;
+            postProcessingData.isEnabled = cameraData.postProcessEnabled;
 
             postProcessingData.gradingMode = settings.supportsHDR
                 ? settings.colorGradingMode
@@ -1904,12 +2319,7 @@ namespace UnityEngine.Rendering.Universal
             postProcessingData.supportDataDrivenLensFlare = settings.supportDataDrivenLensFlare;
 
 #if ENABLE_UPSCALER_FRAMEWORK
-            postProcessingData.activeUpscaler = null;
-            if (settings.upscalingFilter == UpscalingFilterSelection.IUpscaler)
-            {
-                postProcessingData.activeUpscaler = upscaling.GetActiveUpscaler();
-                Debug.Assert(postProcessingData.activeUpscaler != null);
-            }
+            postProcessingData.activeUpscaler = upscaling.activeUpscaler;
 #endif
 
             return postProcessingData;
@@ -2010,7 +2420,7 @@ namespace UnityEngine.Rendering.Universal
                 }
                 else
                 {
-                    allocation = cameraData.taaHistory.Update(ref cameraData.cameraTargetDescriptor, xrMultipassEnabled);
+                    allocation = cameraData.taaHistory.Update(cameraData, xrMultipassEnabled);
                 }
 
                 // Fill new history with current frame
@@ -2209,6 +2619,49 @@ namespace UnityEngine.Rendering.Universal
             }
         }
 
+#if ENABLE_UPSCALER_FRAMEWORK
+        /// <summary>
+        /// Returns the best supported image upscaling filter name based on the provided upscaling filter selection
+        /// </summary>
+        /// <param name="imageSize">Size of the final image</param>
+        /// <param name="renderScale">Scale being applied to the final image size</param>
+        /// <param name="selection">Upscaling filter name selected by the user</param>
+        /// <returns>Either the original filter provided, or the best replacement available</returns>
+        static string ResolveUpscalingFilterSelection(float imageSizeX, float imageSizeY, float renderScale, string selection)
+        {
+            // Fall back to the automatic filter if the selected filter isn't supported on the current platform or rendering environment
+            if ((selection == k_UpscalerName_FSR1 && !FSRUtils.IsSupported()) ||
+                (selection == k_UpscalerName_STP && !STP.IsSupported()) )
+            {
+                selection = k_UpscalerName_Auto;
+            }
+
+            string resolvedUpscaler = selection;
+
+            if (selection == k_UpscalerName_Auto)
+            {
+                float pixelScale = (1.0f / renderScale);
+                bool isIntegerScale = Mathf.Approximately((pixelScale - Mathf.Floor(pixelScale)), 0.0f);
+
+                if (isIntegerScale)
+                {
+                    float widthScale = (imageSizeX / pixelScale);
+                    float heightScale = (imageSizeY / pixelScale);
+
+                    bool isImageCompatible = (Mathf.Approximately((widthScale - Mathf.Floor(widthScale)), 0.0f) &&
+                                              Mathf.Approximately((heightScale - Mathf.Floor(heightScale)), 0.0f));
+
+                    resolvedUpscaler = isImageCompatible ? k_UpscalerName_Point : k_UpscalerName_Linear;
+                }
+                else
+                {
+                    resolvedUpscaler = k_UpscalerName_Linear;
+                }
+            }
+
+            return resolvedUpscaler;
+        }
+#else
         /// <summary>
         /// Returns the best supported image upscaling filter based on the provided upscaling filter selection
         /// </summary>
@@ -2283,18 +2736,11 @@ namespace UnityEngine.Rendering.Universal
 
                     break;
                 }
-
-#if ENABLE_UPSCALER_FRAMEWORK
-                case UpscalingFilterSelection.IUpscaler:
-                {
-                    filter = ImageUpscalingFilter.IUpscaler;
-                    break;
-                }
-#endif
             }
 
             return filter;
         }
+#endif
 
         /// <summary>
         /// Checks if the hardware (main display and platform) and the render pipeline support HDR.
@@ -2459,18 +2905,22 @@ namespace UnityEngine.Rendering.Universal
             // TODO
             if (!cameraData.xr.enabled)
             {
-                cameraData.cameraTargetDescriptor.width = (int)(cameraData.camera.pixelWidth * cameraData.renderScale);
-                cameraData.cameraTargetDescriptor.height = (int)(cameraData.camera.pixelHeight * cameraData.renderScale);
+                cameraData.cameraTargetDescriptor.width = Mathf.Max(1, (int)(cameraData.pixelWidth * cameraData.renderScale));
+                cameraData.cameraTargetDescriptor.height = Mathf.Max(1, (int)(cameraData.pixelHeight * cameraData.renderScale));
 #if ENABLE_UPSCALER_FRAMEWORK
-                if (cameraData.upscalingFilter == ImageUpscalingFilter.IUpscaler)
+                IUpscaler activeUpscaler = upscaling.activeUpscaler;
+                if (TryGetUpscalerDictatedResolution(cameraData, activeUpscaler, out var upscalerRenderSize))
                 {
-                    // An IUpscaler is active. It might want to change the pre-upscale resolution. Negotiate with it.
-                    IUpscaler activeUpscaler = upscaling.GetActiveUpscaler();
-                    Debug.Assert(activeUpscaler != null);
-                    Vector2Int res = new Vector2Int(cameraData.cameraTargetDescriptor.width, cameraData.scaledHeight);
-                    activeUpscaler.NegotiatePreUpscaleResolution(ref res, new Vector2Int(cameraData.pixelWidth, cameraData.pixelHeight));
-                    cameraData.cameraTargetDescriptor.width = res.x;
-                    cameraData.cameraTargetDescriptor.height = res.y;
+                    cameraData.cameraTargetDescriptor.width = Mathf.Max(1, upscalerRenderSize.x);
+                    cameraData.cameraTargetDescriptor.height = Mathf.Max(1, upscalerRenderSize.y);
+                }
+                else
+                {
+                    // Upscaler doesn't dictate the resolution but may constrain it to a supported range; clamp into it.
+                    var clamped = ClampRenderSizeToUpscalerBounds(cameraData, activeUpscaler,
+                        new Vector2Int(cameraData.cameraTargetDescriptor.width, cameraData.cameraTargetDescriptor.height));
+                    cameraData.cameraTargetDescriptor.width = Mathf.Max(1, clamped.x);
+                    cameraData.cameraTargetDescriptor.height = Mathf.Max(1, clamped.y);
                 }
 #endif
                 cameraData.scaledWidth = cameraData.cameraTargetDescriptor.width;
@@ -2489,15 +2939,12 @@ namespace UnityEngine.Rendering.Universal
             UniversalShadowData shadowData = frameData.Get<UniversalShadowData>();
             UniversalPostProcessingData postProcessingData = frameData.Get<UniversalPostProcessingData>();
 
-            if (AdaptivePerformance.AdaptivePerformanceRenderSettings.SkipDynamicBatching)
-                renderingData.supportsDynamicBatching = false;
-
             var MainLightShadowmapResolutionMultiplier = AdaptivePerformance.AdaptivePerformanceRenderSettings.MainLightShadowmapResolutionMultiplier;
             shadowData.mainLightShadowmapWidth = (int)(shadowData.mainLightShadowmapWidth * MainLightShadowmapResolutionMultiplier);
             shadowData.mainLightShadowmapHeight = (int)(shadowData.mainLightShadowmapHeight * MainLightShadowmapResolutionMultiplier);
 
             var MainLightShadowCascadesCountBias = AdaptivePerformance.AdaptivePerformanceRenderSettings.MainLightShadowCascadesCountBias;
-            shadowData.mainLightShadowCascadesCount = Mathf.Clamp(shadowData.mainLightShadowCascadesCount - MainLightShadowCascadesCountBias, 0, 4);
+            shadowData.mainLightShadowCascadesCount = Mathf.Clamp(shadowData.mainLightShadowCascadesCount - MainLightShadowCascadesCountBias, 1, 4);
 
             var shadowQualityIndex = AdaptivePerformance.AdaptivePerformanceRenderSettings.ShadowQualityBias;
             for (int i = 0; i < shadowQualityIndex; i++)
@@ -2579,14 +3026,6 @@ namespace UnityEngine.Rendering.Universal
                 // by setting rendersUIOverlay (public API) to false in a callback added to RenderPipelineManager.beginContextRendering
                 SupportedRenderingFeatures.active.rendersUIOverlay = true;
             }
-        }
-
-        private static void SetupScreenMSAASamplesState(int cameraCount)
-        {
-            // Enable potential bandwidth optimization only when rendering a single base camera
-            canOptimizeScreenMSAASamples = (cameraCount == 1);
-            // Save ScreenMSAASamples value at beginning of the frame, useful for iOS/macOS
-            startFrameScreenMSAASamples = Screen.msaaSamples;
         }
 
 #if UNITY_EDITOR
