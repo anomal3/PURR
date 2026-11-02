@@ -1,0 +1,162 @@
+// PURR Path Tracing (Runtime/PURR/PathTracing/PurrPathTracingPass.cs, volume component PURR/Path Tracing): one path per
+// pixel and frame from the camera through PURR's ray tracing scene (inline ray queries, PurrRtScene.hlsl).
+//   - the sun by one shadow ray at every hit (_PurrPtSize.w = 1: skyImportanceSampling On), local lights by PurrRtLocalLights
+//     (one shadow ray per hit, a light picked in proportion to its contribution)
+//   - the sky where a ray escapes (PURR Sky's reflection cube, or the ambient probe alone), emission
+//   - bounces cosine-sampled over the hit's diffuse albedo (Lambert: the base colour x texture of the 128 x 128 base map at
+//     mip 0 - no metal, gloss or normal map); Russian roulette from _PurrPtParams.y bounces on, indirect contributions capped
+//     at _PurrPtParams.z (fireflies)
+// The sample of this frame is written as is; PurrAccumulation.compute averages the samples.
+#pragma kernel Trace
+#pragma require inlineraytracing
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/EntityLighting.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrRtScene.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/GI/PurrRtLights.hlsl"
+
+RWTexture2D<float4> _PurrPtOutput;
+float4x4 _PurrPtInvViewProj;     // clip -> world of the camera, non-jittered
+float4 _PurrPtCameraPos;
+float4 _PurrPtSunDir;            // xyz: towards the sun
+float4 _PurrPtSunRadiance;       // rgb: sun radiance / PI (PurrGI.SunParameters)
+float4 _PurrPtSkyParams;         // x: sky cube mip (< 0: the ambient probe only), y: sky intensity
+float4 _PurrPtSkyHdr;            // the sky cube's HDR decode values
+int4 _PurrPtSize;                // xy: output size, z: sample index (the random seed), w: 1 = sun sampled per hit
+float4 _PurrPtParams;            // x: most bounces, y: Russian roulette from this bounce, z: cap of indirect radiance, w: sun sampling
+StructuredBuffer<float4> _PurrPtAmbient; // the scene's ambient probe (7 packed SH float4, PurrGI.PackAmbientProbe)
+TEXTURECUBE(_PurrPtSkyCube);
+SAMPLER(s_PurrPt_trilinear_clamp_sampler);
+
+// PURR GI's sky (PurrGIHitShading.hlsl): the reflection cube, its sun capped at 8 x the sky's mean (the scene's sun is the
+// directional light), or the ambient probe alone
+float3 PurrPtSky(float3 dir)
+{
+    float4 sh[7];
+    [unroll] for (int k = 0; k < 7; ++k)
+        sh[k] = _PurrPtAmbient[k];
+    if (_PurrPtSkyParams.x < 0.0)
+        return max(SampleSH9(sh, dir), 0.0) * _PurrPtSkyParams.y;
+    float3 sky = DecodeHDREnvironment(SAMPLE_TEXTURECUBE_LOD(_PurrPtSkyCube, s_PurrPt_trilinear_clamp_sampler, dir, _PurrPtSkyParams.x), _PurrPtSkyHdr);
+    float cap = 8.0 * max(dot(max(SampleSH9(sh, float3(0.0, 1.0, 0.0)), 0.0), float3(0.2126, 0.7152, 0.0722)), 1e-4);
+    float l = dot(sky, float3(0.2126, 0.7152, 0.0722));
+    if (l > cap)
+        sky *= cap / l;
+    return sky * _PurrPtSkyParams.y;
+}
+
+uint PurrPtHash(uint x)
+{
+    x ^= x >> 16;
+    x *= 0x7feb352dU;
+    x ^= x >> 15;
+    x *= 0x846ca68bU;
+    x ^= x >> 16;
+    return x;
+}
+
+// PCG step: a uniform value in [0, 1) and the advanced state
+float PurrPtRand(inout uint state)
+{
+    state = state * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    word = (word >> 22u) ^ word;
+    return (float)word * (1.0 / 4294967296.0);
+}
+
+// cosine-weighted direction in the hemisphere of n (the pdf cancels the Lambert term: throughput x albedo)
+float3 PurrPtCosine(float2 u, float3 n)
+{
+    float r = sqrt(u.x);
+    float phi = 6.28318530718 * u.y;
+    float3 local = float3(r * cos(phi), r * sin(phi), sqrt(max(0.0, 1.0 - u.x)));
+    float3 up = abs(n.z) < 0.999 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
+    float3 t = normalize(cross(up, n));
+    float3 b = cross(n, t);
+    return t * local.x + b * local.y + n * local.z;
+}
+
+// irradiance / PI at a hit: the sun (a shadow ray, when sampled per hit) and the local lights
+float3 PurrPtDirect(float3 pos, float3 n, inout uint rng)
+{
+    float3 e = 0.0;
+    if (_PurrPtSize.w > 0)
+    {
+        float ndl = dot(n, _PurrPtSunDir.xyz);
+        if (ndl > 0.0) // (nested, not &&: HLSL evaluates every operand)
+        {
+            if (!PurrRtOccluded(pos + n * 0.02, _PurrPtSunDir.xyz, 0.01, 100000.0))
+                e += _PurrPtSunRadiance.rgb * ndl;
+        }
+    }
+    e += PurrRtLocalLights(pos, n, PurrPtHash((uint)(PurrPtRand(rng) * 4294967295.0)));
+    return e;
+}
+
+[numthreads(8, 8, 1)]
+void Trace(uint3 id : SV_DispatchThreadID)
+{
+    if (any((int2)id.xy >= _PurrPtSize.xy))
+        return;
+    uint rng = PurrPtHash(id.x + PurrPtHash(id.y + PurrPtHash((uint)_PurrPtSize.z)));
+
+    // a jittered sub-pixel position (the average over the frames is the anti-aliasing); row 0 = top of the image
+    float2 pixel = (float2)id.xy + float2(PurrPtRand(rng), PurrPtRand(rng));
+    float2 ndc = float2(pixel.x / _PurrPtSize.x * 2.0 - 1.0, 1.0 - pixel.y / _PurrPtSize.y * 2.0);
+    float4 far = mul(_PurrPtInvViewProj, float4(ndc, 0.5, 1.0));
+    float3 origin = _PurrPtCameraPos.xyz;
+    float3 dir = normalize(far.xyz / far.w - origin);
+    float tMin = 0.05;
+
+    int maxDepth = (int)_PurrPtParams.x;
+    int minDepth = (int)_PurrPtParams.y;
+    float maxIntensity = _PurrPtParams.z;
+
+    float3 L = 0.0;
+    float3 T = 1.0; // throughput: the albedos so far (over the roulette's survival)
+    [loop]
+    for (int depth = 0; depth <= maxDepth; ++depth)
+    {
+        PurrRtHit hit;
+        if (!PurrRtTraceClosest(origin, dir, tMin, 100000.0, 0.0, hit))
+        {
+            float3 sky = PurrPtSky(dir) * T;
+            L += depth > 0 ? min(sky, maxIntensity) : sky;
+            break;
+        }
+        if (!hit.frontFace)
+            break; // the inside of a single-sided surface: no light there
+
+        float3 pos = origin + dir * hit.t;
+        float3 n = hit.normalWS;
+
+        float3 emitted = hit.emission * T;
+        L += depth > 0 ? min(emitted, maxIntensity) : emitted;
+
+        float3 direct = hit.albedo * PurrPtDirect(pos, n, rng) * T;
+        L += depth > 0 ? min(direct, maxIntensity) : direct;
+
+        if (depth == maxDepth)
+            break;
+
+        T *= hit.albedo;
+        if (max(T.r, max(T.g, T.b)) <= 0.0)
+            break;
+        if (depth >= minDepth)
+        {
+            float q = saturate(max(T.r, max(T.g, T.b)));
+            if (PurrPtRand(rng) >= q)
+                break;
+            T /= max(q, 1e-4);
+        }
+
+        float2 u = float2(PurrPtRand(rng), PurrPtRand(rng));
+        dir = PurrPtCosine(u, n);
+        origin = pos + n * 0.01;
+        tMin = 0.001;
+    }
+
+    if (any(isnan(L)) || any(isinf(L)))
+        L = 0.0;
+    _PurrPtOutput[id.xy] = float4(L, 1.0);
+}
