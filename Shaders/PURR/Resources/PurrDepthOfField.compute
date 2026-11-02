@@ -32,9 +32,12 @@
 #pragma kernel Stabilize
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Filtering.hlsl"
 
-float4 _PurrDofLens;       // x CoC radius at infinity (full-res px), y focus distance (m)
-float4 _PurrDofLimits;     // x max far radius, y max near radius (full-res px), w 1: before TAA
+float4 _PurrDofLens;       // x CoC radius at infinity (full-res px), y focus distance (m), z 1: Manual Ranges,
+                           // w Manual Ranges' near blend 1 / near end^2 (0: off, HDRP's limitManualRangeNearBlur)
+float4 _PurrDofManual;     // Manual Ranges (HDRP's KMainManual): far = saturate(z * x + y), near = saturate(z * z' + w)
+float4 _PurrDofLimits;     // x max far radius, y max near radius (full-res px), z 1: high quality filtering, w 1: before TAA
 float4 _PurrDofViewport;   // xy full-res viewport, zw tile count
 float4 _PurrDofHalfSize;   // xy half-res size, zw 1 / size
 float4 _PurrDofSampling;   // x background samples, y foreground samples, z max mip, w max near radius (half-res px)
@@ -64,7 +67,16 @@ static const float kGoldenAngle = 2.39996323;
 float PurrDofCoC(float deviceDepth)
 {
     float z = LinearEyeDepth(deviceDepth, _PurrDofZ);
-    float coc = _PurrDofLens.x * (1.0 - _PurrDofLens.y / max(z, 1e-4));
+    float coc;
+    if (_PurrDofLens.z > 0.5)
+    {
+        // Manual Ranges: the blur grows linearly between the focus planes up to the max radii
+        float farCoC = saturate(z * _PurrDofManual.x + _PurrDofManual.y);
+        float nearCoC = saturate((z * _PurrDofManual.z + _PurrDofManual.w) * (1.0 - saturate(z * _PurrDofLens.w)));
+        coc = farCoC * _PurrDofLimits.x - nearCoC * _PurrDofLimits.y;
+    }
+    else
+        coc = _PurrDofLens.x * (1.0 - _PurrDofLens.y / max(z, 1e-4));
     return clamp(coc, -_PurrDofLimits.y, _PurrDofLimits.x);
 }
 
@@ -317,7 +329,7 @@ void Filter(uint3 id : SV_DispatchThreadID)
         float w = (o.x == 0 ? 2.0 : 1.0) * (o.y == 0 ? 2.0 : 1.0);
         fg += _PurrDofFg.Load(int3(n, 0)) * w;
     }
-    if (center.a > 1.0)
+    if (center.a > 1.0 && _PurrDofLimits.z > 0.5) // high quality filtering
         bg = PurrDofMedian9(v);
     _PurrDofOut[id.xy] = float4(bg, center.a);
     _PurrDofOut2[id.xy] = fg * (1.0 / 16.0);
@@ -385,8 +397,14 @@ void Combine(uint3 id : SV_DispatchThreadID)
         color = lerp(color, bg, saturate(coc - 4.0));
     }
 
-    // foreground over it (premultiplied)
-    float4 fg = _PurrDofFg.SampleLevel(s_linear_clamp_sampler, ((float2)q + 0.5) * 0.5 * _PurrDofHalfSize.zw, 0.0);
+    // foreground over it (premultiplied); high quality filtering: bicubic B-spline upsampling (HDRP's option)
+    float2 fgUV = ((float2)q + 0.5) * 0.5 * _PurrDofHalfSize.zw;
+    float4 fg;
+    if (_PurrDofLimits.z > 0.5)
+        fg = SampleTexture2DBicubic(TEXTURE2D_ARGS(_PurrDofFg, s_linear_clamp_sampler), fgUV, _PurrDofHalfSize,
+            (_PurrDofHalfSize.xy - 0.5) * _PurrDofHalfSize.zw, 0);
+    else
+        fg = _PurrDofFg.SampleLevel(s_linear_clamp_sampler, fgUV, 0.0);
     color = color * (1.0 - fg.a) + fg.rgb;
 
     _PurrDofOutput[q] = float4(color, source.a);

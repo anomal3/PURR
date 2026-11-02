@@ -11,6 +11,8 @@ namespace UnityEngine.Rendering.Universal
     /// Field, HDRP's order): the result then keeps a history of its own where it is out of focus (kernel Stabilize,
     /// PurrRenderFeatures.depthOfFieldStabilization) - the depth stays TAA-jittered and the silhouettes' band flickered;
     /// before TAA its accumulation resolves the silhouettes and the rotating sample pattern.
+    /// Focus: HDRP's focus modes (DepthOfField.focusMode) - Physical Camera (thin lens, focus distance from the camera or
+    /// the volume: focusDistanceMode) or Manual Ranges (near / far focus planes, HDRP's KMainManual); quality presets.
     /// </summary>
     internal sealed class PurrDepthOfFieldPass : PostProcessPass
     {
@@ -20,7 +22,8 @@ namespace UnityEngine.Rendering.Universal
         static readonly ProfilingSampler s_CombineSampler = new ProfilingSampler("PURR DoF Combine");
 
         static readonly int s_LensId = Shader.PropertyToID("_PurrDofLens");
-        static readonly int s_LimitsId = Shader.PropertyToID("_PurrDofLimits");
+        static readonly int s_ManualId = Shader.PropertyToID("_PurrDofManual");
+        static readonly int s_LimitsId =Shader.PropertyToID("_PurrDofLimits");
         static readonly int s_ViewportId = Shader.PropertyToID("_PurrDofViewport");
         static readonly int s_HalfSizeId = Shader.PropertyToID("_PurrDofHalfSize");
         static readonly int s_SamplingId = Shader.PropertyToID("_PurrDofSampling");
@@ -71,7 +74,7 @@ namespace UnityEngine.Rendering.Universal
         {
             public ComputeShader cs;
             public int kSetup, kReduce, kTiles, kDilate, kGather, kFilter, kCombine, kStabilize;
-            public Vector4 lens, limits, viewport, halfSize, sampling, aperture, zParams, stabilize;
+            public Vector4 lens, manual, limits, viewport, halfSize, sampling, aperture, zParams, stabilize;
             public Vector2Int size, half, tiles;
             public TextureHandle source, depth, destination;
             public TextureHandle pyramid, tileMax, tileDilated, bg, fg, bgFiltered, fgFiltered;
@@ -166,7 +169,8 @@ namespace UnityEngine.Rendering.Universal
             float focus, focalLength, fNumber, blades, roundness, sensorScale;
             if (physical)
             {
-                focus = camera.focusDistance;
+                // PURR: HDRP's focusDistanceMode - the camera's focus distance or the volume's with the camera's lens
+                focus = dof.focusDistanceMode.value == FocusDistanceMode.Camera ? camera.focusDistance : dof.focusDistance.value;
                 focalLength = camera.focalLength;
                 fNumber = camera.aperture;
                 var sensor = camera.sensorSize;
@@ -197,8 +201,26 @@ namespace UnityEngine.Rendering.Universal
             var lens = new Vector4(0.5f * sensorScale * diameter * f / Mathf.Max(focus - f, 1e-4f), focus, 0f, 0f);
 
             float radiusScale = Mathf.Min(size.x / 1920f, size.y / 1080f);
-            float maxFar = dof.farMaxBlur.value * radiusScale;
-            float maxNear = dof.nearMaxBlur.value * radiusScale;
+            float maxFar = dof.IsFarLayerActive() ? dof.resolvedFarMaxBlur * radiusScale : 0f;
+            float maxNear = dof.IsNearLayerActive() ? dof.resolvedNearMaxBlur * radiusScale : 0f;
+
+            // PURR: HDRP's Manual Ranges (DepthOfFieldCoC.compute KMainManual): the CoC grows linearly between the planes up
+            // to the max blur radii; the planes ordered as HDRP orders them
+            var manual = Vector4.zero;
+            if (dof.focusMode.value == DepthOfFieldFocusMode.Manual)
+            {
+                float nearEnd = dof.nearFocusEnd.value;
+                float nearStart = Mathf.Min(dof.nearFocusStart.value, nearEnd);
+                float farStart = Mathf.Max(dof.farFocusStart.value, nearEnd);
+                float farEnd = Mathf.Max(dof.farFocusEnd.value, farStart);
+                // far = saturate(z * x + y), near = saturate(z * z' + w); the ranges at least 1e-5 m (HDRP) - as a
+                // difference, far planes of hundreds of metres lose a 1e-5 offset to float precision
+                float farScale = 1f / Mathf.Max(farEnd - farStart, 1e-5f);
+                float nearScale = -1f / Mathf.Max(nearEnd - nearStart, 1e-5f);
+                manual = new Vector4(farScale, -farStart * farScale, nearScale, -nearEnd * nearScale);
+                lens.z = 1f;
+                lens.w = dof.limitManualRangeNearBlur.value && nearEnd > 0f ? 1f / (nearEnd * nearEnd) : 0f;
+            }
 
             float near = camera.nearClipPlane, far = camera.farClipPlane;
             // _ZBufferParams: linear eye depth = 1 / (z * d + w)
@@ -235,10 +257,11 @@ namespace UnityEngine.Rendering.Universal
                 data.half = half;
                 data.tiles = tiles;
                 data.lens = lens;
-                data.limits = new Vector4(maxFar, maxNear, 0f, m_Temporal ? 1f : 0f);
+                data.manual = manual;
+                data.limits = new Vector4(maxFar, maxNear, dof.resolvedHighQualityFiltering ? 1f : 0f, m_Temporal ? 1f : 0f);
                 data.viewport = new Vector4(size.x, size.y, tiles.x, tiles.y);
                 data.halfSize = new Vector4(half.x, half.y, 1f / half.x, 1f / half.y);
-                data.sampling = new Vector4(dof.farSampleCount.value, dof.nearSampleCount.value, 3f, 0.5f * maxNear);
+                data.sampling = new Vector4(dof.resolvedFarSampleCount, dof.resolvedNearSampleCount, 3f, 0.5f * maxNear);
                 data.aperture = new Vector4(blades, roundness, dof.bladeRotation.value * Mathf.Deg2Rad, m_Temporal ? (frame % 64u * 0.618034f) % 1f : 0f);
                 data.zParams = zParams;
 
@@ -297,6 +320,7 @@ namespace UnityEngine.Rendering.Universal
         {
             var cs = d.cs;
             cmd.SetComputeVectorParam(cs, s_LensId, d.lens);
+            cmd.SetComputeVectorParam(cs, s_ManualId, d.manual);
             cmd.SetComputeVectorParam(cs, s_LimitsId, d.limits);
             cmd.SetComputeVectorParam(cs, s_ViewportId, d.viewport);
             cmd.SetComputeVectorParam(cs, s_HalfSizeId, d.halfSize);

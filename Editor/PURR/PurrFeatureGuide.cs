@@ -93,7 +93,7 @@ namespace UnityEditor.Rendering.Universal
                 settings = "Render features: PURR Sky, Sky Reflection Size. Shaders PURR/Skybox and PURR/Skybox Physical.", cost = "Only when the sky changes." },
             new Feature { id = "taa", category = "Camera", title = "PURR TAA and Depth of Field",
                 what = "HDRP's temporal antialiasing (anti-flicker, sharpening) for cameras using TAA; HDRP's order TAA before depth of field with the depth of field's stabilization against contour shimmer.",
-                settings = "Volume: PURR/Temporal Anti-aliasing, Depth of Field (mode PURR Cinematic). Render features: PURR TAA, TAA Before Depth of Field.",
+                settings = "Volume: PURR/Temporal Anti-aliasing, Depth of Field (mode PURR Cinematic; Focus Mode Physical Camera or HDRP's Manual Ranges). Render features: PURR TAA, TAA Before Depth of Field.",
                 cost = "TAA ~0.3 ms, DoF stabilization ~0.17 ms at 1080p." },
             new Feature { id = "exposure", category = "Camera", title = "Exposure and Anti-Flicker",
                 what = "Physical light units with automatic exposure (PURR/Exposure); specular antialiasing and a firefly filter (PURR/Anti-Flicker).",
