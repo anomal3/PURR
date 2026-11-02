@@ -176,6 +176,24 @@ uint _PurrWaterQueryCount;
 StructuredBuffer<float4> _PurrWaterQueries;
 RWStructuredBuffer<float4> _PurrWaterQueryResults;
 
+// PURR Water Decals: the deformation of the decal region adds to the heights
+SamplerState s_linear_clamp_sampler;
+Texture2D<float> _PurrWaterDeformation;  // R: height (m) over the decal region
+float4 _PurrWaterQueryFrame;             // xy: the surface's origin (world x, z), z: 1 = deformation
+float4 _PurrWaterAxes;                   // xy: the surface's right axis (world x, z), zw: its forward axis
+float4 _PurrWaterDecalRegion;            // xy: the region's centre (world x, z), zw: 1 / its size (m)
+
+float Deformation(float2 xz)
+{
+    if (_PurrWaterQueryFrame.z < 0.5)
+        return 0.0;
+    float2 world = _PurrWaterQueryFrame.xy + xz.x * _PurrWaterAxes.xy + xz.y * _PurrWaterAxes.zw;
+    float2 uv = (world - _PurrWaterDecalRegion.xy) * _PurrWaterDecalRegion.zw + 0.5;
+    if (any(uv != saturate(uv)))
+        return 0.0;
+    return _PurrWaterDeformation.SampleLevel(s_linear_clamp_sampler, uv, 0);
+}
+
 float3 Displacement(float2 xz)
 {
     float3 result = 0.0;
@@ -202,5 +220,5 @@ void EvaluateHeights(uint id : SV_DispatchThreadID)
         p = target - d.xz;
     }
     d = Displacement(p);
-    _PurrWaterQueryResults[id] = float4(d.y, length(target - (p + d.xz)), 0.0, 0.0);
+    _PurrWaterQueryResults[id] = float4(d.y + Deformation(p), length(target - (p + d.xz)), 0.0, 0.0);
 }

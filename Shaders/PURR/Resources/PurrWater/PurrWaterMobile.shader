@@ -71,6 +71,7 @@ Shader "Hidden/PURR/WaterMobile"
                 PurrWaterGerstner(local, _PurrWaterSim.z, displacement, normalLocal, jacobian);
                 displacement *= fade;
                 displacement.xz *= edge;
+                displacement.y += PurrWaterDeformation(local); // PURR Water Decals
 
                 Varyings output;
                 output.positionWS = positionWS + PurrWaterLocalToWorldDir(displacement);
@@ -108,7 +109,8 @@ Shader "Hidden/PURR/WaterMobile"
                 float2 screenUV = GetNormalizedScreenSpaceUV(input.positionCS);
 
                 float2 slope = DetailSlope(xz, distanceToCamera);
-                float3 nLocal = normalize(input.normalLocal + float3(-slope.x, 0.0, -slope.y));
+                float2 deformationSG = PurrWaterDeformationGradient(xz); // PURR Water Decals
+                float3 nLocal = normalize(input.normalLocal + float3(-slope.x - deformationSG.x, 0.0, -slope.y - deformationSG.y));
                 float3 N = normalize(PurrWaterLocalToWorldDir(nLocal));
                 float smoothness = lerp(_PurrWaterSmoothness.x, _PurrWaterSmoothness.y, saturate((distanceToCamera - _PurrWaterSmoothness.z) * _PurrWaterSmoothness.w));
                 float perceptualRoughness = max(PerceptualSmoothnessToPerceptualRoughness(smoothness), _PurrWaterCaustics.w);
@@ -161,6 +163,9 @@ Shader "Hidden/PURR/WaterMobile"
                         foam = max(foam, saturate(1.0 - verticalDepth / max(_PurrWaterMobile.y, 1e-3)) * _PurrWaterOrientation.w);
                     }
                     foam *= saturate(foamTexture * 1.5);
+                    // the PURR Water Decals' foam, broken up by the foam texture
+                    float2 decalFoam = PurrWaterDecalFoam(xz);
+                    foam = saturate(foam + (decalFoam.x + decalFoam.y * 0.5) * saturate(foamTexture * 1.5 + 0.2));
                     float3 foamColor = foam * _PurrWaterFoam.w * (ambient + sunRadiance * saturate(dot(N, sun.direction) * 0.5 + 0.5));
 
                     float transmit = (1.0 - specularFGD) * (1.0 - foam);

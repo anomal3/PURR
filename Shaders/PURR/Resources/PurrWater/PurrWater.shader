@@ -83,6 +83,7 @@ Shader "Hidden/PURR/Water"
                 float distanceToCamera = length(positionWS - _WorldSpaceCameraPos);
                 float3 displacement = PurrWaterDisplacementFFT(local, distanceToCamera);
                 displacement.xz *= edge;
+                displacement.y += PurrWaterDeformation(local); // PURR Water Decals
 
                 Varyings output;
                 output.positionWS = positionWS + PurrWaterLocalToWorldDir(displacement);
@@ -277,14 +278,21 @@ Shader "Hidden/PURR/Water"
                 float2 sg, sgLow;
                 float jacobianSurface, jacobianDeep;
                 PurrWaterAdditionalFFT(xz, distanceToCamera, sg, sgLow, jacobianSurface, jacobianDeep);
+                float2 deformationSG = PurrWaterDeformationGradient(xz); // PURR Water Decals
+                sg += deformationSG;
+                sgLow += deformationSG;
                 float3 N = normalize(PurrWaterLocalToWorldDir(SurfaceGradientResolveNormal(up, float3(sg.x, 0.0, sg.y))));
                 float3 NLow = normalize(PurrWaterLocalToWorldDir(SurfaceGradientResolveNormal(up, float3(sgLow.x, 0.0, sgLow.y))));
                 float foamAmount = _PurrWaterOrientation.z;
                 float foamIntensity = _PurrWaterOrientation.w;
                 float surfaceFoam = foamIntensity * saturate(-jacobianSurface + foamAmount);
                 float deepFoamRaw = 2.0 * foamIntensity * saturate(-jacobianDeep + foamAmount * PURR_WATER_DEEP_FOAM_JACOBIAN_OVER_ESTIMATION);
+                // the PURR Water Decals' foam (HDRP's foam region)
+                float2 decalFoam = PurrWaterDecalFoam(xz);
+                surfaceFoam += decalFoam.x;
+                deepFoamRaw += decalFoam.y;
                 float foam = 0.0, deepFoam = 0.0;
-                if (foamIntensity > 0.0)
+                if (foamIntensity > 0.0 || decalFoam.x + decalFoam.y > 0.0)
                 {
                     foam = PurrWaterFoamErosion(saturate(1.0 - surfaceFoam), xz, true, 0.0);
                     deepFoam = PurrWaterFoamErosion(1.0 - deepFoamRaw, xz, false, 4.0);

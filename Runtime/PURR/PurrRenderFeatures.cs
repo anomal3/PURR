@@ -184,6 +184,10 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("Drops of water running down the lens: after the camera comes out of a PURR Water Surface, or where a PURR/Water Drops volume component (or PurrWaterDrops.intensity from a script) asks for them (rain, spray). Off: no drops.")]
         bool m_WaterDrops = true;
 
+        [SerializeField, InspectorName("PURR Water Decals")]
+        [Tooltip("HDRP's water decals: PURR Water Decal components deform the PURR Water Surfaces with Deformation on and leave foam on those with Foam on, in a region around the main camera (the surface's Decal Region Size). Off: no decal is rendered and the surfaces keep their waves only.")]
+        bool m_WaterDecals = true;
+
         #endregion
 
         #region Data Accessors
@@ -202,6 +206,9 @@ namespace UnityEngine.Rendering.Universal
 
         /// <summary>Water drops on the lens.</summary>
         public bool waterDrops { get => m_WaterDrops; set => this.SetValueAndNotify(ref m_WaterDrops, value); }
+
+        /// <summary>PURR Water Decals deform the water surfaces and leave foam on them.</summary>
+        public bool waterDecals { get => m_WaterDecals; set => this.SetValueAndNotify(ref m_WaterDecals, value); }
 
         /// <summary>The main light's shadow resolved per pixel (provider + cascades + contact shadows).</summary>
         public bool sunShadows { get => m_SunShadows; set => this.SetValueAndNotify(ref m_SunShadows, value); }
@@ -318,7 +325,7 @@ namespace UnityEngine.Rendering.Universal
             m_SunShadows = false, m_Hbao = false, m_Reflections = false, m_AntiFlicker = false, m_Sky = false, m_ShadowCache = false,
             m_TemporalAA = false, m_TaaBeforeDepthOfField = false, m_Fog = false, m_VolumetricClouds = false, m_SubsurfaceScattering = false, m_PlanarReflections = false, m_LightRadiusSpecular = false, m_HorizonOcclusion = 0f,
             m_BackFaceShadowing = 0f, m_MultiBounceAO = false, m_Skinning = false, m_GIHalfResolution = false, m_SunAngularDiameter = 0f,
-            m_RayTracing = false, m_Water = false, m_Underwater = false, m_WaterDrops = false,
+            m_RayTracing = false, m_Water = false, m_Underwater = false, m_WaterDrops = false, m_WaterDecals = false,
         };
 
         /// <summary>

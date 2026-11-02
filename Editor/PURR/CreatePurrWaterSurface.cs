@@ -23,6 +23,22 @@ namespace UnityEditor.Rendering.Universal
         [MenuItem("GameObject/Rendering/PURR Water Surface/Pool", priority = CoreUtils.Priorities.gameObjectMenuPriority + 4)]
         static void CreatePool(MenuCommand menuCommand) => Create(menuCommand, "Pool", PurrWaterSurfaceType.Pool);
 
+        // PURR: water decals (HDRP's GameObject > Water > Decal)
+        [MenuItem("GameObject/Rendering/PURR Water Decal", priority = CoreUtils.Priorities.gameObjectMenuPriority + 5)]
+        static void CreateDecal(MenuCommand menuCommand)
+        {
+            var go = CoreEditorUtils.CreateGameObject("Water Decal", menuCommand.context);
+            go.AddComponent<PurrWaterDecal>();
+            foreach (var surface in PurrWaterSurface.surfaces)
+            {
+                if (surface.deformation)
+                    continue;
+                Undo.RecordObject(surface, "Water Decal");
+                surface.deformation = true;
+                EditorUtility.SetDirty(surface);
+            }
+        }
+
         [MenuItem("CONTEXT/PurrWaterSurface/Preset: Ocean, Sea or Lake")]
         static void PresetOcean(MenuCommand command) => Preset(command, PurrWaterSurfaceType.Ocean);
 
