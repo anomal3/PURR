@@ -16,15 +16,24 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
         static readonly GUIContent k_SurfaceOptions = new GUIContent("Surface Options");
         static readonly GUIContent k_SurfaceInputs = new GUIContent("Surface Inputs");
         static readonly GUIContent k_DetailInputs = new GUIContent("Detail Inputs");
+        static readonly GUIContent k_Displacement = new GUIContent("Height and Displacement");
+        static readonly GUIContent k_Tessellation = new GUIContent("Tessellation Options");
         static readonly GUIContent k_EmissionInputs = new GUIContent("Emission Inputs");
         static readonly GUIContent k_Advanced = new GUIContent("Advanced Options");
+        static readonly string[] k_NormalSpaces = { "Tangent Space", "Object Space" };
+        static readonly string[] k_DisplacementModes = { "None", "Vertex", "Pixel" }; // PURR/Lit: no tessellation
+        static readonly int[] k_DisplacementValues = { 0, 1, 2 };
+        static readonly string[] k_DisplacementModesTessellation = { "None", "Pixel", "Tessellation" }; // PURR/LitTessellation
+        static readonly int[] k_DisplacementValuesTessellation = { 0, 2, 3 };
+        static readonly string[] k_HeightParametrizations = { "Min Max", "Amplitude" };
+        static readonly string[] k_TessellationModes = { "None", "Phong" };
         static readonly string[] k_SurfaceTypes = { "Opaque", "Transparent" };
         static readonly string[] k_BlendModes = { "Alpha", "Additive", "Premultiply" };
         static readonly int[] k_BlendModeValues = { 0, 1, 4 }; // HDRP's BlendMode values
         static readonly string[] k_MaterialTypes = { "Standard", "Subsurface Scattering", "Translucent", "Fabric Cotton/Wool", "Fabric Silk", "Hair (Kajiya-Kay)", "Hair (Marschner)" };
         static readonly int[] k_MaterialTypeValues = { 1, 0, 5, 10, 11, 12, 13 }; // HDRP Lit's _MaterialID values; 10-12 PURR's (HDRP's Fabric / Hair shaders)
 
-        static bool s_SurfaceOptions = true, s_SurfaceInputs = true, s_DetailInputs = true, s_EmissionInputs = true, s_Advanced;
+        static bool s_SurfaceOptions = true, s_SurfaceInputs = true, s_DetailInputs = true, s_Displacement = true, s_Tessellation = true, s_EmissionInputs = true, s_Advanced;
         static readonly GUIContent k_Distortion = new GUIContent("Distortion"); // PURR Distortion
         static bool s_Distortion = true;
 
@@ -92,8 +101,14 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                     editor.ShaderProperty(P("_Smoothness"), "Smoothness");
                 }
                 editor.TexturePropertySingleLine(new GUIContent("Mask Map", "Metallic (R), Ambient Occlusion (G), Detail Mask (B), Smoothness (A)"), mask);
-                var normal = P("_NormalMap");
-                editor.TexturePropertySingleLine(new GUIContent("Normal Map", "Tangent space normal map"), normal, normal.textureValue != null ? P("_NormalScale") : null);
+                // HDRP's Normal Map Space: tangent space (scaled) or object space (the object's axes, no scale)
+                var normalSpace = P("_NormalMapSpace");
+                if (normalSpace != null)
+                    PopupFloat(normalSpace, "Normal Map Space", k_NormalSpaces, new[] { 0, 1 });
+                bool objectSpace = normalSpace != null && normalSpace.floatValue > 0.5f;
+                var normal = P(objectSpace ? "_NormalMapOS" : "_NormalMap");
+                editor.TexturePropertySingleLine(new GUIContent("Normal Map", objectSpace ? "Object space normal map: the normal in the object's axes (no scale)" : "Tangent space normal map"),
+                    normal, !objectSpace && normal.textureValue != null ? P("_NormalScale") : null);
                 editor.TextureScaleOffsetProperty(P("_BaseColorMap"));
                 var materialId = P("_MaterialID");
                 int id = materialId != null ? Mathf.RoundToInt(materialId.floatValue) : 1;
@@ -159,6 +174,66 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                     editor.ShaderProperty(P("_DetailSmoothnessScale"), "Detail Smoothness Scale");
                 }
                 --EditorGUI.indentLevel;
+            }
+
+            // HDRP's Height Map and displacement modes; the amplitudes and the offset are in centimetres (the material stores metres)
+            s_Displacement = CoreEditorUtils.DrawHeaderFoldout(k_Displacement, s_Displacement);
+            if (s_Displacement)
+            {
+                ++EditorGUI.indentLevel;
+                var height = P("_HeightMap");
+                editor.TexturePropertySingleLine(new GUIContent("Height Map", "Height (R): 1 the top, 0 the bottom. Vertex / Tessellation move the vertices along their normals, Pixel shades parallax occlusion"), height);
+                var displacement = P("_DisplacementMode");
+                bool tessellationShader = P("_TessellationFactor") != null;
+                if (tessellationShader)
+                    PopupFloat(displacement, "Displacement Mode", k_DisplacementModesTessellation, k_DisplacementValuesTessellation);
+                else
+                    PopupFloat(displacement, "Displacement Mode", k_DisplacementModes, k_DisplacementValues);
+                int mode = displacement != null ? Mathf.RoundToInt(displacement.floatValue) : 0;
+                if (height != null && height.textureValue != null && mode != 0)
+                {
+                    if (mode == 2)
+                        editor.ShaderProperty(P("_HeightPoMAmplitude"), new GUIContent("Height Amplitude", "Parallax depth (cm)"));
+                    else
+                    {
+                        var parametrization = P("_HeightMapParametrization");
+                        PopupFloat(parametrization, "Heightmap Parametrization", k_HeightParametrizations, new[] { 0, 1 });
+                        if (parametrization != null && Mathf.RoundToInt(parametrization.floatValue) == 0)
+                        {
+                            editor.ShaderProperty(P("_HeightMin"), new GUIContent("Heightmap Min (cm)", "The height at the map's 0"));
+                            editor.ShaderProperty(P("_HeightMax"), new GUIContent("Heightmap Max (cm)", "The height at the map's 1"));
+                        }
+                        else
+                        {
+                            editor.ShaderProperty(P("_HeightTessAmplitude"), new GUIContent("Amplitude (cm)", "The height range around the centre"));
+                            editor.ShaderProperty(P("_HeightTessCenter"), new GUIContent("Height Center", "The map's value at height 0"));
+                        }
+                        editor.ShaderProperty(P("_HeightOffset"), new GUIContent("Height Offset (cm)", "Added to the height"));
+                    }
+                    editor.ShaderProperty(P("_DisplacementLockObjectScale"), new GUIContent("Lock Object Scale", "The height grows with the object's scale (else it is the same in the world)"));
+                    editor.ShaderProperty(P("_DisplacementLockTilingScale"), new GUIContent("Lock Tiling Scale", "The height is divided by the base map's tiling"));
+                }
+                --EditorGUI.indentLevel;
+            }
+
+            // PURR/LitTessellation only (HDRP's Tessellation Options)
+            if (P("_TessellationFactor") != null)
+            {
+                s_Tessellation = CoreEditorUtils.DrawHeaderFoldout(k_Tessellation, s_Tessellation);
+                if (s_Tessellation)
+                {
+                    ++EditorGUI.indentLevel;
+                    var tessellationMode = P("_TessellationMode");
+                    PopupFloat(tessellationMode, "Tessellation Mode", k_TessellationModes, new[] { 0, 1 });
+                    editor.ShaderProperty(P("_TessellationFactor"), "Tessellation Factor");
+                    editor.ShaderProperty(P("_TessellationFactorTriangleSize"), new GUIContent("Triangle Size", "Screen-space edge length in pixels for the full factor (0: off)"));
+                    editor.ShaderProperty(P("_TessellationFactorMinDistance"), "Start Fading Distance");
+                    editor.ShaderProperty(P("_TessellationFactorMaxDistance"), "End Fading Distance");
+                    if (tessellationMode != null && Mathf.RoundToInt(tessellationMode.floatValue) == 1)
+                        editor.ShaderProperty(P("_TessellationShapeFactor"), "Shape Factor");
+                    editor.ShaderProperty(P("_TessellationBackFaceCullEpsilon"), new GUIContent("Back Face Epsilon", "Back faces culled from this (-1: off)"));
+                    --EditorGUI.indentLevel;
+                }
             }
 
             s_EmissionInputs = CoreEditorUtils.DrawHeaderFoldout(k_EmissionInputs, s_EmissionInputs);
@@ -298,10 +373,48 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
             foreach (var k in m.shaderKeywords)
                 m.DisableKeyword(k);
 
-            CoreUtils.SetKeyword(m, "_NORMALMAP", T("_NormalMap") != null);
+            // the normal map of its space (_NormalMapSpace: tangent or object space)
+            bool objectSpaceNormals = F("_NormalMapSpace") > 0.5f;
+            CoreUtils.SetKeyword(m, "_NORMALMAP", T(objectSpaceNormals ? "_NormalMapOS" : "_NormalMap") != null);
             CoreUtils.SetKeyword(m, "_MASKMAP", T("_MaskMap") != null);
             CoreUtils.SetKeyword(m, "_DETAIL_MAP", T("_DetailMap") != null);
             CoreUtils.SetKeyword(m, "_EMISSIVE_COLOR_MAP", T("_EmissiveColorMap") != null);
+
+            // HDRP's height map and displacement: the keywords of the displacement mode (PURR/LitTessellation has its own
+            // tessellation keywords and no vertex displacement); the amplitude in metres and the centre from the parametrization
+            // (Pixel: the Pixel amplitude)
+            bool hasHeight = T("_HeightMap") != null;
+            bool tessellationShader = m.HasProperty("_TessellationFactor");
+            int displacement = Mathf.RoundToInt(F("_DisplacementMode"));
+            CoreUtils.SetKeyword(m, "_HEIGHTMAP", hasHeight);
+            CoreUtils.SetKeyword(m, "_PIXEL_DISPLACEMENT", hasHeight && displacement == 2);
+            if (tessellationShader)
+            {
+                CoreUtils.SetKeyword(m, "_TESSELLATION_DISPLACEMENT", hasHeight && displacement == 3);
+                CoreUtils.SetKeyword(m, "_TESSELLATION_PHONG", Mathf.RoundToInt(F("_TessellationMode")) == 1);
+            }
+            else
+                CoreUtils.SetKeyword(m, "_VERTEX_DISPLACEMENT", hasHeight && displacement == 1);
+
+            float heightAmplitude, heightCenter;
+            if (displacement == 2)
+            {
+                heightAmplitude = F("_HeightPoMAmplitude", 2f) * 0.01f;
+                heightCenter = F("_HeightTessCenter", 0.5f);
+            }
+            else if (Mathf.RoundToInt(F("_HeightMapParametrization")) == 0)
+            {
+                float min = F("_HeightMin", -1f), max = F("_HeightMax", 1f), range = max - min;
+                heightAmplitude = range * 0.01f;
+                heightCenter = Mathf.Abs(range) > 1e-6f ? -min / range : 0.5f;
+            }
+            else
+            {
+                heightAmplitude = F("_HeightTessAmplitude", 2f) * 0.01f;
+                heightCenter = F("_HeightTessCenter", 0.5f);
+            }
+            m.SetFloat("_HeightAmplitude", heightAmplitude);
+            m.SetFloat("_HeightCenter", heightCenter);
             CoreUtils.SetKeyword(m, "_SUBSURFACE_MASK_MAP", T("_SubsurfaceMaskMap") != null);
             // HDRP's transmission: Subsurface Scattering with Transmission, or Translucent - opaque, with a diffusion profile
             int materialId = Mathf.RoundToInt(F("_MaterialID", 1f));

@@ -14,7 +14,8 @@ struct Attributes
 {
     float4 position     : POSITION;
     float2 texcoord     : TEXCOORD0;
-#if defined(REQUIRES_TANGENT_SPACE_VIEW_DIR_INTERPOLATOR)
+#if defined(REQUIRES_TANGENT_SPACE_VIEW_DIR_INTERPOLATOR) || defined(PURR_VERTEX_MODIFY) // PURR: the displacement's normal
+
     float3 normalOS     : NORMAL;
     float4 tangentOS    : TANGENT;
 #endif
@@ -40,6 +41,11 @@ Varyings DepthOnlyVertex(Attributes input)
     UNITY_SETUP_INSTANCE_ID(input);
     UNITY_TRANSFER_INSTANCE_ID(input, output);
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
+
+    // PURR: the mesh modification and the displacement of PURR/Lit (PurrLitInput.hlsl)
+#if defined(PURR_VERTEX_MODIFY)
+    PurrModifyVertex(input.position.xyz, input.normalOS, input.tangentOS, input.texcoord);
+#endif
 
     #if defined(_ALPHATEST_ON)
         output.uv = TRANSFORM_TEX(input.texcoord, _BaseMap);

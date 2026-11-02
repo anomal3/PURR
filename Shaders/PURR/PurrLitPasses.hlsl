@@ -1,9 +1,12 @@
 #ifndef PURR_LIT_PASSES_INCLUDED
 #define PURR_LIT_PASSES_INCLUDED
 
-// PURR/Lit's fragment entry points: URP Lit's passes (PURR_LIT_FORWARD / PURR_LIT_GBUFFER / PURR_LIT_DEPTH_NORMALS picks
-// one; PURR_LIT_TRANSPARENT_REFLECTIONS with it: PURR Reflections' transparent receivers) with HDRP's double-sided normals - on a back face the normal is flipped (-1, -1, -1), mirrored at the surface
-// (1, 1, -1) or kept (1, 1, 1): _DoubleSidedConstants, as HDRP's material stores it
+// PURR/Lit's fragment entry points: URP Lit's passes (PURR_LIT_FORWARD / PURR_LIT_GBUFFER / PURR_LIT_DEPTH_NORMALS /
+// PURR_LIT_SHADOW_CASTER / PURR_LIT_DEPTH_ONLY picks one; PURR_LIT_TRANSPARENT_REFLECTIONS with the depth normals: PURR
+// Reflections' transparent receivers) with HDRP's double-sided normals - on a back face the normal is flipped (-1, -1, -1),
+// mirrored at the surface (1, 1, -1) or kept (1, 1, 1): _DoubleSidedConstants, as HDRP's material stores it.
+// PURR_TESSELLATION (PURR/LitTessellation): each pass's vertex is a pass-through to the hull stage and its domain stage
+// (PurrLitTessellation.hlsl) calls the pass's vertex function, see the section at the end.
 
 // a detail map without a normal map still needs the tangent frame (URP: _DETAIL)
 #if defined(_DETAIL_MAP) && !defined(PURR_LIT_DEPTH_NORMALS)
@@ -14,12 +17,21 @@
 #define _DETAIL
 #endif
 
+// the URP pass files (their vertex functions call PurrModifyVertex: PURR_VERTEX_MODIFY, their normal maps PURR_NORMAL_*)
 #if defined(PURR_LIT_FORWARD) || defined(PURR_LIT_SUBSURFACE)
 #include "Packages/com.unity.render-pipelines.universal/Shaders/LitForwardPass.hlsl"
 #elif defined(PURR_LIT_GBUFFER)
 #include "Packages/com.unity.render-pipelines.universal/Shaders/LitGBufferPass.hlsl"
 #elif defined(PURR_LIT_DEPTH_NORMALS)
 #include "Packages/com.unity.render-pipelines.universal/Shaders/LitDepthNormalsPass.hlsl"
+#elif defined(PURR_LIT_SHADOW_CASTER)
+#include "Packages/com.unity.render-pipelines.universal/Shaders/ShadowCasterPass.hlsl"
+#elif defined(PURR_LIT_DEPTH_ONLY)
+#include "Packages/com.unity.render-pipelines.universal/Shaders/DepthOnlyPass.hlsl"
+#endif
+
+#if defined(PURR_TESSELLATION)
+#include "Packages/com.unity.render-pipelines.universal/Shaders/PURR/PurrLitTessellation.hlsl"
 #endif
 
 #if defined(_DOUBLESIDED_ON)
@@ -153,6 +165,115 @@ void PurrDepthNormalsFragment(
 #endif
     );
 }
+#endif
+
+///////////////////////////////////////////////////////////////////////////////
+//                  Tessellation: the vertex stages of the passes            //
+///////////////////////////////////////////////////////////////////////////////
+// PurrTessVertex: the pass's vertex as a pass-through (PurrTessControlPoint). PurrLitVertexFromTess: the domain stage's
+// interpolated control point as the pass's Attributes into its vertex function (the displacement and the mesh modification
+// run there, as in a plain vertex)
+#if defined(PURR_TESSELLATION)
+#if defined(PURR_LIT_FORWARD) || defined(PURR_LIT_SUBSURFACE) || defined(PURR_LIT_GBUFFER)
+PurrTessControlPoint PurrTessVertex(Attributes input)
+{
+    PurrTessControlPoint output;
+    UNITY_SETUP_INSTANCE_ID(input);
+    UNITY_TRANSFER_INSTANCE_ID(input, output);
+    output.positionOS = input.positionOS.xyz;
+    output.normalOS = input.normalOS;
+    output.tangentOS = input.tangentOS;
+    output.uv = input.texcoord;
+    output.staticLightmapUV = input.staticLightmapUV;
+    output.dynamicLightmapUV = input.dynamicLightmapUV;
+    return output;
+}
+
+Varyings PurrLitVertexFromTess(PurrTessControlPoint p)
+{
+    Attributes input = (Attributes)0;
+    UNITY_TRANSFER_INSTANCE_ID(p, input);
+    input.positionOS = float4(p.positionOS, 1.0);
+    input.normalOS = p.normalOS;
+    input.tangentOS = p.tangentOS;
+    input.texcoord = p.uv;
+    input.staticLightmapUV = p.staticLightmapUV;
+    input.dynamicLightmapUV = p.dynamicLightmapUV;
+#if defined(PURR_LIT_GBUFFER)
+    return LitGBufferPassVertex(input);
+#else
+    return LitPassVertex(input);
+#endif
+}
+#elif defined(PURR_LIT_DEPTH_NORMALS)
+PurrTessControlPoint PurrTessVertex(Attributes input)
+{
+    PurrTessControlPoint output = (PurrTessControlPoint)0;
+    UNITY_SETUP_INSTANCE_ID(input);
+    UNITY_TRANSFER_INSTANCE_ID(input, output);
+    output.positionOS = input.positionOS.xyz;
+    output.normalOS = input.normal;
+    output.tangentOS = input.tangentOS;
+    output.uv = input.texcoord;
+    return output;
+}
+
+Varyings PurrLitVertexFromTess(PurrTessControlPoint p)
+{
+    Attributes input = (Attributes)0;
+    UNITY_TRANSFER_INSTANCE_ID(p, input);
+    input.positionOS = float4(p.positionOS, 1.0);
+    input.normal = p.normalOS;
+    input.tangentOS = p.tangentOS;
+    input.texcoord = p.uv;
+    return DepthNormalsVertex(input);
+}
+#elif defined(PURR_LIT_SHADOW_CASTER)
+PurrTessControlPoint PurrTessVertex(Attributes input)
+{
+    PurrTessControlPoint output = (PurrTessControlPoint)0;
+    UNITY_SETUP_INSTANCE_ID(input);
+    UNITY_TRANSFER_INSTANCE_ID(input, output);
+    output.positionOS = input.positionOS.xyz;
+    output.normalOS = input.normalOS;
+    output.tangentOS = float4(1.0, 0.0, 0.0, 1.0); // not used by the shadow pass (the modification sees a fixed tangent)
+    output.uv = input.texcoord;
+    return output;
+}
+
+Varyings PurrLitVertexFromTess(PurrTessControlPoint p)
+{
+    Attributes input = (Attributes)0;
+    UNITY_TRANSFER_INSTANCE_ID(p, input);
+    input.positionOS = float4(p.positionOS, 1.0);
+    input.normalOS = p.normalOS;
+    input.texcoord = p.uv;
+    return ShadowPassVertex(input);
+}
+#elif defined(PURR_LIT_DEPTH_ONLY)
+PurrTessControlPoint PurrTessVertex(Attributes input)
+{
+    PurrTessControlPoint output = (PurrTessControlPoint)0;
+    UNITY_SETUP_INSTANCE_ID(input);
+    UNITY_TRANSFER_INSTANCE_ID(input, output);
+    output.positionOS = input.position.xyz;
+    output.normalOS = input.normalOS;
+    output.tangentOS = input.tangentOS;
+    output.uv = input.texcoord;
+    return output;
+}
+
+Varyings PurrLitVertexFromTess(PurrTessControlPoint p)
+{
+    Attributes input = (Attributes)0;
+    UNITY_TRANSFER_INSTANCE_ID(p, input);
+    input.position = float4(p.positionOS, 1.0);
+    input.normalOS = p.normalOS;
+    input.tangentOS = p.tangentOS;
+    input.texcoord = p.uv;
+    return DepthOnlyVertex(input);
+}
+#endif
 #endif
 
 #endif

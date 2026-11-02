@@ -1,6 +1,11 @@
 #ifndef UNIVERSAL_LIT_GBUFFER_PASS_INCLUDED
 #define UNIVERSAL_LIT_GBUFFER_PASS_INCLUDED
 
+// PURR: PURR/Lit's hooks (PurrLitInput.hlsl): an object-space normal map's normal is transformed as object space
+#ifndef PURR_NORMAL_TS_TO_WS
+#define PURR_NORMAL_TS_TO_WS(normalTS, tangentToWorld) TransformTangentToWorld(normalTS, tangentToWorld)
+#endif
+
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrAntiFlicker.hlsl" // PURR
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/GBufferOutput.hlsl"
@@ -84,7 +89,7 @@ void InitializeInputData(Varyings input, half3 normalTS, out InputData inputData
     #if defined(_NORMALMAP) || defined(_DETAIL)
         float sgn = input.tangentWS.w;      // should be either +1 or -1
         float3 bitangent = sgn * cross(input.normalWS.xyz, input.tangentWS.xyz);
-        inputData.normalWS = TransformTangentToWorld(normalTS, half3x3(input.tangentWS.xyz, bitangent.xyz, input.normalWS.xyz));
+        inputData.normalWS = PURR_NORMAL_TS_TO_WS(normalTS, half3x3(input.tangentWS.xyz, bitangent.xyz, input.normalWS.xyz)); // PURR
     #else
         inputData.normalWS = input.normalWS;
     #endif
@@ -144,6 +149,11 @@ Varyings LitGBufferPassVertex(Attributes input)
     UNITY_SETUP_INSTANCE_ID(input);
     UNITY_TRANSFER_INSTANCE_ID(input, output);
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
+
+    // PURR: the mesh modification and the displacement of PURR/Lit (PurrLitInput.hlsl)
+#if defined(PURR_VERTEX_MODIFY)
+    PurrModifyVertex(input.positionOS.xyz, input.normalOS, input.tangentOS, input.texcoord);
+#endif
 
     VertexPositionInputs vertexInput = GetVertexPositionInputs(input.positionOS.xyz);
 
