@@ -69,6 +69,17 @@ half _RimTransmissionIntensity;
 half _CuticleAngle;
 half _RadialSmoothness;
 half _HairScatter;
+// PURR Distortion: HDRP Lit's distortion (ShaderLibrary/PURR/PurrDistortion.hlsl)
+float4 _DistortionVectorMap_ST;
+float _DistortionScale;
+float _DistortionVectorScale;
+float _DistortionVectorBias;
+float _DistortionBlurScale;
+float _DistortionBlurRemapMin;
+float _DistortionBlurRemapMax;
+float _DistortionEnable;
+float _DistortionDepthTest;
+float _DistortionVertexColor;
 UNITY_TEXTURE_STREAMING_DEBUG_VARS;
 CBUFFER_END
 
@@ -247,5 +258,9 @@ half PurrSubsurfaceMask(float2 uv)
 void ApplyPerPixelDisplacement(half3 viewDirTS, inout float2 uv)
 {
 }
+
+// PURR Distortion: the DistortionVectors pass's hooks (PurrDistortion.hlsl) - the base map's alpha for alpha clipping
+#define PURR_DISTORTION_ALPHA(uv)   (SAMPLE_TEXTURE2D(_BaseColorMap, sampler_BaseColorMap, uv).a * _BaseColor.a)
+#define PURR_DISTORTION_MAIN_ST     _BaseColorMap_ST
 
 #endif

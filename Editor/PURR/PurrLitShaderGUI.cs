@@ -25,6 +25,8 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
         static readonly int[] k_MaterialTypeValues = { 1, 0, 5, 10, 11, 12, 13 }; // HDRP Lit's _MaterialID values; 10-12 PURR's (HDRP's Fabric / Hair shaders)
 
         static bool s_SurfaceOptions = true, s_SurfaceInputs = true, s_DetailInputs = true, s_EmissionInputs = true, s_Advanced;
+        static readonly GUIContent k_Distortion = new GUIContent("Distortion"); // PURR Distortion
+        static bool s_Distortion = true;
 
         public override void OnGUI(MaterialEditor editor, MaterialProperty[] props)
         {
@@ -168,6 +170,34 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                 editor.ShaderProperty(P("_EmissiveExposureWeight"), new GUIContent("Exposure Weight", "1: exposed like the lights (physical intensity), 0: the color as is on screen"));
                 editor.LightmapEmissionFlagsProperty(MaterialEditor.kMiniTextureFieldLabelIndentLevel, true);
                 --EditorGUI.indentLevel;
+            }
+
+            // PURR Distortion: HDRP's DistortionUIBlock (transparent only)
+            if (P("_SurfaceType").floatValue > 0.5f && P("_DistortionEnable") != null)
+            {
+                s_Distortion = CoreEditorUtils.DrawHeaderFoldout(k_Distortion, s_Distortion);
+                if (s_Distortion)
+                {
+                    ++EditorGUI.indentLevel;
+                    var enable = P("_DistortionEnable");
+                    editor.ShaderProperty(enable, new GUIContent("Distortion", "The surface shifts what is behind it on screen by its vector map (PURR Distortion render feature)"));
+                    if (enable.floatValue > 0.5f)
+                    {
+                        editor.ShaderProperty(P("_DistortionBlendMode"), "Distortion Blend Mode");
+                        editor.ShaderProperty(P("_DistortionOnly"), new GUIContent("Distortion Only", "Only the distortion: the surface itself is not drawn"));
+                        editor.ShaderProperty(P("_DistortionDepthTest"), new GUIContent("Distortion Depth Test", "Hidden behind opaque objects"));
+                        var map = P("_DistortionVectorMap");
+                        editor.TexturePropertySingleLine(new GUIContent("Distortion Vector Map", "Screen offset (RG, remapped by Vector Scale and Bias) and blur (B)"), map);
+                        editor.TextureScaleOffsetProperty(map);
+                        editor.ShaderProperty(P("_DistortionVectorScale"), new GUIContent("Vector Scale", "RG x scale + bias (2, -1: 0..1 to -1..1)"));
+                        editor.ShaderProperty(P("_DistortionVectorBias"), new GUIContent("Vector Bias"));
+                        editor.ShaderProperty(P("_DistortionScale"), new GUIContent("Intensity", "The offset in pixels for a vector of 1 (HDRP's Distortion Scale)"));
+                        editor.ShaderProperty(P("_DistortionBlurScale"), new GUIContent("Blur Intensity", "B x this, 0..1: which mip of the colour behind is fetched"));
+                        MinMax(P("_DistortionBlurRemapMin"), P("_DistortionBlurRemapMax"), "Blur Remapping");
+                        editor.ShaderProperty(P("_DistortionVertexColor"), new GUIContent("Vertex Color Alpha (PURR)", "The vertex colour's alpha weighs the offset and the blur (not in HDRP)"));
+                    }
+                    --EditorGUI.indentLevel;
+                }
             }
 
             s_Advanced = CoreEditorUtils.DrawHeaderFoldout(k_Advanced, s_Advanced);
@@ -330,6 +360,26 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                 m.SetShaderPassEnabled("PurrTransparentReflections", false);
                 // HDRP's Material Type Subsurface Scattering (_MaterialID 0) with a diffusion profile
                 m.SetShaderPassEnabled("PurrSubsurface", Mathf.RoundToInt(F("_MaterialID", 1f)) == 0 && F("_DiffusionProfileHash") != 0f);
+            }
+
+            // PURR Distortion: HDRP Lit's distortion (BaseLitAPI / BaseUnlitAPI) - transparent only; Distortion Only turns
+            // the surface's own passes off
+            if (m.HasProperty("_DistortionEnable"))
+            {
+                PurrUnlitShaderGUI.SetupDistortionStates(m);
+                bool distortion = transparent && F("_DistortionEnable") > 0.5f;
+                m.SetShaderPassEnabled("DistortionVectors", distortion);
+                if (distortion && F("_DistortionOnly") > 0.5f)
+                    foreach (var pass in new[] { "UniversalForward", "UniversalGBuffer", "DepthOnly", "DepthNormals", "ShadowCaster", "Meta", "MotionVectors", "PurrTransparentReflections", "PurrSubsurface" })
+                        m.SetShaderPassEnabled(pass, false);
+                else
+                {
+                    m.SetShaderPassEnabled("UniversalForward", true);
+                    m.SetShaderPassEnabled("UniversalGBuffer", true);
+                    m.SetShaderPassEnabled("DepthNormals", true);
+                    m.SetShaderPassEnabled("ShadowCaster", true);
+                    m.SetShaderPassEnabled("Meta", true);
+                }
             }
 
             // emission for the lightmapper

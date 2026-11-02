@@ -10,6 +10,8 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
     /// material file still names HDRP Lit's shader and keeps all its properties) switches over as it is, the property names
     /// are the same; URP's Lit has its properties copied to HDRP's names (a metallic / smoothness map becomes the Mask Map's
     /// remap ranges only when there is no map: URP packs smoothness into the metallic map's alpha, PURR/Lit into the Mask Map's).
+    /// PURR: HDRP's Unlit (also with its shader missing) switches to PURR/Unlit as it is - the same property names, its
+    /// distortion included (PurrUnlitShaderGUI.SetupMaterial).
     /// Tools > PURR > Convert Materials to PURR Lit (selection or project).
     /// </summary>
     public static class PurrMaterialConverter
@@ -19,19 +21,24 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
         // HDRP 17's Lit.shader and LitTessellation.shader (the GUIDs a material file refers to)
         static readonly string[] k_HdrpLitGuids = { "6e4ae4064600d784cac1e41a9e6f2e59", "756bac9090102564582875f4c7e30202" };
 
-        enum Source { None, HdrpLit, UniversalLit }
+        // PURR: HDRP 17's Unlit.shader
+        const string k_HdrpUnlitGuid = "c4edd00ff2db5b24391a4fcb1762e459";
+
+        enum Source { None, HdrpLit, UniversalLit, HdrpUnlit }
 
         static Source SourceOf(Material m)
         {
             if (m == null || m.shader == null)
                 return Source.None;
             string name = m.shader.name;
-            if (name == ShaderName)
+            if (name == ShaderName || name == PurrUnlitShaderGUI.ShaderName)
                 return Source.None;
             if (name == "HDRP/Lit" || name == "HDRP/LitTessellation")
                 return Source.HdrpLit;
             if (name == "Universal Render Pipeline/Lit" || name == "Universal Render Pipeline/Complex Lit")
                 return Source.UniversalLit;
+            if (name == "HDRP/Unlit")
+                return Source.HdrpUnlit;
             if (name == "Hidden/InternalErrorShader")
             {
                 string path = AssetDatabase.GetAssetPath(m);
@@ -44,6 +51,8 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                         string line = text.Substring(at, Mathf.Min(120, text.Length - at));
                         if (k_HdrpLitGuids.Any(g => line.Contains(g)))
                             return Source.HdrpLit;
+                        if (line.Contains(k_HdrpUnlitGuid))
+                            return Source.HdrpUnlit;
                     }
                 }
             }
@@ -112,12 +121,14 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                 Debug.Log($"PURR: {dst.name}: URP's metallic map is not converted (a Mask Map packs smoothness in A too, but AO in G) - {AssetDatabase.GetAssetPath(mg.tex)}");
         }
 
-        /// <summary>Converts one material; false: not HDRP's or URP's Lit.</summary>
+        /// <summary>Converts one material; false: not HDRP's or URP's Lit, nor HDRP's Unlit.</summary>
         public static bool Convert(Material m)
         {
             var source = SourceOf(m);
             if (source == Source.None)
                 return false;
+            if (source == Source.HdrpUnlit)
+                return ConvertHdrpUnlit(m);
             var shader = Shader.Find(ShaderName);
             if (shader == null)
             {
@@ -135,6 +146,29 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
             else
                 m.shader = shader; // HDRP's saved properties are PURR/Lit's
             PurrLitShaderGUI.SetupMaterial(m);
+            EditorUtility.SetDirty(m);
+            return true;
+        }
+
+        // PURR: HDRP/Unlit to PURR/Unlit - HDRP's saved properties are PURR/Unlit's (colour, emission, surface options,
+        // distortion); the keywords, states and passes from them
+        static bool ConvertHdrpUnlit(Material m)
+        {
+            var shader = Shader.Find(PurrUnlitShaderGUI.ShaderName);
+            if (shader == null)
+            {
+                Debug.LogError("PURR: shader PURR/Unlit not found");
+                return false;
+            }
+            Undo.RecordObject(m, "Convert to PURR Unlit");
+            int queue = m.renderQueue;
+            m.shader = shader;
+            // HDRP's transparent sort priority lives in the queue too: keep a custom one as the priority
+            if (m.GetFloat("_SurfaceType") > 0.5f && m.GetFloat("_TransparentSortPriority") == 0f &&
+                queue > (int)UnityEngine.Rendering.RenderQueue.GeometryLast && queue != (int)UnityEngine.Rendering.RenderQueue.Transparent &&
+                Mathf.Abs(queue - (int)UnityEngine.Rendering.RenderQueue.Transparent) <= 100)
+                m.SetFloat("_TransparentSortPriority", queue - (int)UnityEngine.Rendering.RenderQueue.Transparent);
+            PurrUnlitShaderGUI.SetupMaterial(m);
             EditorUtility.SetDirty(m);
             return true;
         }
@@ -158,7 +192,7 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                 EditorUtility.ClearProgressBar();
             }
             AssetDatabase.SaveAssets();
-            Debug.Log($"PURR: {n} of {list.Count} materials converted to PURR/Lit");
+            Debug.Log($"PURR: {n} of {list.Count} materials converted to PURR/Lit or PURR/Unlit");
             return n;
         }
 
