@@ -1573,7 +1573,7 @@ namespace VGeo
                             indirectArgsBufferHandle = m_ResolveArgs.bufferHandle,
                             indirectArgsBufferOffset = (uint)(b * GraphicsBuffer.IndirectDrawArgs.size),
                         };
-                        if (IsRasterMotionBin(b))
+                        if (IsRasterMotionBin(b) && m_ResolveShader != null) // PURR: HDRP/Lit's resolve shader is not in PURR
                         {
                             // M11: motion vectors of the moved vertices, every frame (object motion range)
                             procedural[cp] = procedural[cp - 1];

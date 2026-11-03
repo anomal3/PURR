@@ -13,59 +13,6 @@ Shader "Hidden/VGeo/DebugBRG"
 
     SubShader
     {
-        // HDRP only: URP projects skip it instead of failing on the HDRP includes
-        PackageRequirements { "com.unity.render-pipelines.high-definition" }
-        Tags { "RenderPipeline" = "HDRenderPipeline" "RenderType" = "Opaque" "Queue" = "Geometry" }
-
-        // HDRP draws forward-only opaques with ZTest Equal against its depth prepass, so the object
-        // must be in the prepass (DepthForwardOnly) to be visible at all.
-        Pass
-        {
-            Name "DepthForwardOnly"
-            Tags { "LightMode" = "DepthForwardOnly" }
-            ZWrite On
-            ZTest LEqual
-            Cull Back
-            ColorMask 0
-
-            HLSLPROGRAM
-            #pragma target 4.5
-            #pragma only_renderers d3d11 vulkan metal playstation xboxone xboxseries switch
-            #pragma multi_compile _ DOTS_INSTANCING_ON
-
-            #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
-            #include "Packages/com.unity.render-pipelines.high-definition/Runtime/ShaderLibrary/ShaderVariables.hlsl"
-            #include "../../ShaderLibrary/VgDebugBRG.hlsl"
-            #pragma vertex Vert
-            #pragma fragment FragDepth
-            void FragDepth(Varyings input) {}
-            ENDHLSL
-        }
-
-        Pass
-        {
-            Name "Forward"
-            Tags { "LightMode" = "ForwardOnly" }
-            ZWrite On
-            ZTest LEqual
-            Cull Back
-
-            HLSLPROGRAM
-            #pragma target 4.5
-            #pragma only_renderers d3d11 vulkan metal playstation xboxone xboxseries switch
-            #pragma multi_compile _ DOTS_INSTANCING_ON
-
-            #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
-            #include "Packages/com.unity.render-pipelines.high-definition/Runtime/ShaderLibrary/ShaderVariables.hlsl"
-            #include "../../ShaderLibrary/VgDebugBRG.hlsl"
-            #pragma vertex Vert
-            #pragma fragment Frag
-            ENDHLSL
-        }
-    }
-
-    SubShader
-    {
         // URP: a forward-only unlit material (drawn after the deferred lighting in deferred renderers)
         // with the depth passes of URP's prepasses
         PackageRequirements { "com.unity.render-pipelines.universal" }

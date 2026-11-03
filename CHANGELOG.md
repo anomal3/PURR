@@ -10,6 +10,39 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.6) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.6.N = PURR 0.N (17.4.N up to PURR 0.50).
 A newer URP base keeps the count going (17.4.50 -> 17.6.51).
 
+### [17.6.52] - PURR 0.52 - 2026-11-03
+U47: the HDRP features a game ported from HDRP still missed.
+* PURR Water Decals (HDRP's water deformation and water decals): PurrWaterDecal component (GameObject > Rendering >
+  PURR Water Decal; material, region size, scale mode, amplitude, surface / deep foam dimmers, resolution, update mode,
+  RequestUpdate, SetPropertyBlock) rendered into a water decal atlas, then every frame into the decal region of the PURR
+  Water Surfaces around the main camera (or the Decal Region Anchor): PurrWaterSurface.deformation / deformationRes /
+  decalRegionSize / decalRegionAnchor raise the vertices and bend the normals, foam / foamResolution /
+  foamPersistenceMultiplier accumulate the decals' foam that fades and follows the region. High and Mobile (raster passes);
+  High's GetHeight() / IsUnderwater() include the deformation. Material: PURR/Water Decal. Render feature: PURR Water Decals.
+* PURR Distortion (HDRP's distortion): transparent PURR/Unlit and PURR/Lit materials with Distortion on draw HDRP's
+  DistortionVectors pass into an RGBA16F distortion buffer after the transparent objects; the camera's colour is shifted
+  by it and blurred from its mips (HDRP's ApplyDistortion). Render feature: PURR Distortion.
+* PURR/Unlit: HDRP Unlit's material (_UnlitColor, _UnlitColorMap, _EmissiveColor, _SurfaceType, _BlendMode, HDRP's
+  _Distortion* inputs) with HDRP's UnlitGUI; PurrUnlitShaderGUI.SetupMaterial stands in for HDMaterial.ValidateMaterial;
+  Vertex Color Alpha weighs the distortion for particles. The converter turns HDRP/Unlit into PURR/Unlit.
+* PURR Path Tracing and recording: PurrPathTracing volume (one path per pixel and frame through PURR's ray tracing scene -
+  sun and local lights by shadow rays, the sky, diffuse bounces, Russian roulette - accumulated, restarted when the camera
+  or the lights move; no denoiser, Lambertian materials; render feature PURR Path Tracing) and PurrRecording
+  (BeginRecording / PrepareNewSubFrame / EndRecording with HDRP's sub-frame timing and shutter; also for rasterized frames).
+* PURR Custom Pass: HDRP's Custom Pass system - PurrCustomPassVolume (global or local, injection point, priority, target
+  camera, pass list), PurrCustomPass at HDRP's injection points as render graph unsafe passes with a command buffer,
+  PurrCustomPassContext (camera colour, depth, normals, motion vectors, custom buffers, culling results, render context),
+  PurrCustomPassUtils, built-in Full Screen and Draw Renderers passes, RegisterGlobalCustomPass.
+* PURR/Lit: height map and displacement as in HDRP Lit (vertex displacement, parallax occlusion mapping), Normal Map Space
+  (tangent / object space, _NormalMapOS); vertex hooks for own shaders (HAVE_MESH_MODIFICATION / HAVE_VERTEX_MODIFICATION
+  with PurrAttributesMesh); PURR/LitTessellation - HDRP's LitTessellation (hull and domain in every pass, Phong, distance
+  and screen-size factors, tessellation displacement); the converter turns HDRP/LitTessellation into PURR/LitTessellation.
+* Depth of Field, PURR Cinematic: HDRP's focus modes - focusMode (Physical Camera / Manual Ranges: nearFocusStart,
+  nearFocusEnd, farFocusStart, farFocusEnd, limitManualRangeNearBlur), focusDistanceMode (Camera / Volume), quality
+  presets and highQualityFiltering.
+* VGeo in PURR without HDRP: the HDRP subshaders of its shaders are gone (Unity 6000.6 resolves their includes even when
+  PackageRequirements skip them), VgDebugView draws on URP, HDRP-only VgLitResolve / VgTerrainLitResolve removed.
+
 ### [17.6.51] - PURR 0.51 - 2026-11-02
 U46: the URP base moves from 17.4.0 (Unity 6000.4) to 17.6.0 (Unity 6000.6); the package now needs Unity 6000.6.
 * URP 17.6.0 as shipped with Unity 6000.6.6f1 merged over the 17.4.0 base (upstream branch urp-upstream-17.6): core,

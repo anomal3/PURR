@@ -14,51 +14,6 @@ Shader "Hidden/VGeo/VisBufferRaster"
 {
     SubShader
     {
-        // HDRP only: URP projects skip it instead of failing on the HDRP includes
-        PackageRequirements { "com.unity.render-pipelines.high-definition" }
-        Tags { "RenderPipeline" = "HDRenderPipeline" }
-
-        Pass
-        {
-            Name "VisBufferSingleSided"
-            ZWrite On
-            ZTest LEqual
-            Cull Back
-
-            HLSLPROGRAM
-            #pragma target 4.5
-            #pragma only_renderers d3d11 vulkan metal playstation xboxone xboxseries switch
-
-            #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
-            #include "Packages/com.unity.render-pipelines.high-definition/Runtime/ShaderLibrary/ShaderVariables.hlsl"
-            #include "../../ShaderLibrary/VgVisBufferRaster.hlsl"
-            #pragma vertex VgRasterVertSingleSided
-            #pragma fragment VgRasterFrag
-            ENDHLSL
-        }
-
-        Pass
-        {
-            Name "VisBufferDoubleSided"
-            ZWrite On
-            ZTest LEqual
-            Cull Off
-
-            HLSLPROGRAM
-            #pragma target 4.5
-            #pragma only_renderers d3d11 vulkan metal playstation xboxone xboxseries switch
-
-            #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
-            #include "Packages/com.unity.render-pipelines.high-definition/Runtime/ShaderLibrary/ShaderVariables.hlsl"
-            #include "../../ShaderLibrary/VgVisBufferRaster.hlsl"
-            #pragma vertex VgRasterVertDoubleSided
-            #pragma fragment VgRasterFrag
-            ENDHLSL
-        }
-    }
-
-    SubShader
-    {
         // URP: the camera matrices URP set up for the camera (flipped when it renders to a texture,
         // like every pass of the camera, so the visibility buffer and the resolve draws agree)
         PackageRequirements { "com.unity.render-pipelines.universal" }

@@ -1,6 +1,6 @@
 // Debug visualisation of CPU-selected LOD cuts (M1). Per-vertex data: position, normal and
 // uv0 = (clusterIndex, groupIndex, lodLevel, material). Uses the "SRPDefaultUnlit" pass, which
-// HDRP draws in its forward opaque pass. HDRP include path for now; URP variant is part of M10.
+// HDRP draws in its forward opaque pass. PURR: URP's Core.hlsl, drawn by URP as an unlit pass.
 Shader "Hidden/VGeo/DebugView"
 {
     Properties
@@ -13,8 +13,7 @@ Shader "Hidden/VGeo/DebugView"
     #pragma target 4.5
     #pragma only_renderers d3d11 vulkan metal playstation xboxone xboxseries switch glcore
 
-    #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
-    #include "Packages/com.unity.render-pipelines.high-definition/Runtime/ShaderLibrary/ShaderVariables.hlsl"
+    #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
     #include "../../ShaderLibrary/VgDebugColors.hlsl"
 
     int _Mode;
@@ -72,36 +71,13 @@ Shader "Hidden/VGeo/DebugView"
 
     SubShader
     {
-        // HDRP only: URP projects skip it instead of failing on the HDRP includes
-        PackageRequirements { "com.unity.render-pipelines.high-definition" }
-        Tags { "RenderType" = "Opaque" "Queue" = "Geometry" }
-
-        // HDRP draws forward-only opaques with ZTest Equal against its depth prepass, so the object
-        // must be in the prepass (DepthForwardOnly) to be visible at all.
+        Tags { "RenderPipeline" = "UniversalPipeline" "RenderType" = "Opaque" "Queue" = "Geometry" }
         Pass
         {
-            Name "DepthForwardOnly"
-            Tags { "LightMode" = "DepthForwardOnly" }
+            Name "SRPDefaultUnlit"
+            Tags { "LightMode" = "SRPDefaultUnlit" }
             ZWrite On
-            ZTest LEqual
             Cull Back
-            ColorMask 0
-
-            HLSLPROGRAM
-            #pragma vertex Vert
-            #pragma fragment FragDepth
-            void FragDepth(Varyings input) {}
-            ENDHLSL
-        }
-
-        Pass
-        {
-            Name "Forward"
-            Tags { "LightMode" = "ForwardOnly" }
-            ZWrite On
-            ZTest LEqual
-            Cull Back
-
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
