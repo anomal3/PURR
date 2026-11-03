@@ -10,6 +10,19 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.6) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.6.N = PURR 0.N (17.4.N up to PURR 0.50).
 A newer URP base keeps the count going (17.4.50 -> 17.6.51).
 
+### [17.6.53] - PURR 0.53 - 2026-11-03
+U48: hooks for own shaders on PURR/Lit.
+* Opt-in mesh channels PURR_MESH_UV1 / PURR_MESH_UV2 / PURR_MESH_UV3 / PURR_MESH_COLOR (PurrAttributesMesh.uv1..uv3,
+  color as float4 - HDRP's ATTRIBUTES_NEED_TEXCOORD1..3 / ATTRIBUTES_NEED_COLOR) in every vertex pass of PURR/Lit and
+  PURR/LitTessellation (forward, subsurface, GBuffer, depth, depth normals, shadows, motion vectors; the tessellation
+  control point carries them); the mesh modification's uv0 now reaches the pass.
+* Surface hook HAVE_SURFACE_MODIFICATION: ApplySurfaceModification(inout SurfaceData, inout InputData, positionWS,
+  normalWS, uv) after the surface data, input data and decals, before the GI and the lighting, in Forward / Forward+,
+  Deferred (GBuffer) and PURR Subsurface. Without the defines the passes (and URP Lit's) are unchanged. Recipe at the top
+  of PurrLitInput.hlsl.
+* PURR/Lit pixel displacement: PurrLitInput includes core's ParallaxMapping.hlsl as LitInput.hlsl does
+  (GetViewDirectionTangentSpace was undeclared).
+
 ### [17.6.52] - PURR 0.52 - 2026-11-03
 U47: the HDRP features a game ported from HDRP still missed.
 * PURR Water Decals (HDRP's water deformation and water decals): PurrWaterDecal component (GameObject > Rendering >
