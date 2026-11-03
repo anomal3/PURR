@@ -13,15 +13,31 @@
 
 #define PURR_MAX_TESSELLATION_FACTOR 64.0
 
-// the control point: the vertex as it comes from the mesh (object space)
+// the control point: the vertex as it comes from the mesh (object space). uv1 / uv2: the lightmap UVs of the forward and
+// GBuffer passes, or with PURR_MESH_UV1 / PURR_MESH_UV2 (PurrLitInput.hlsl) the whole channels; uv3 and color with
+// PURR_MESH_UV3 / PURR_MESH_COLOR - interpolated like the rest for the mesh modification of the domain stage
 struct PurrTessControlPoint
 {
     float3 positionOS        : INTERNALTESSPOS;
     float3 normalOS          : NORMAL;
     float4 tangentOS         : TANGENT;
     float2 uv                : TEXCOORD0;
-    float2 staticLightmapUV  : TEXCOORD1;
-    float2 dynamicLightmapUV : TEXCOORD2;
+#if defined(PURR_MESH_UV1)
+    float4 uv1               : TEXCOORD1;
+#else
+    float2 uv1               : TEXCOORD1;
+#endif
+#if defined(PURR_MESH_UV2)
+    float4 uv2               : TEXCOORD2;
+#else
+    float2 uv2               : TEXCOORD2;
+#endif
+#if defined(PURR_MESH_UV3)
+    float4 uv3               : TEXCOORD3;
+#endif
+#if defined(PURR_MESH_COLOR)
+    float4 color             : COLOR;
+#endif
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
@@ -119,8 +135,14 @@ Varyings PurrDomain(PurrTessFactors tessFactors, const OutputPatch<PurrTessContr
     v.normalOS = normalize(patch[0].normalOS * baryCoords.x + patch[1].normalOS * baryCoords.y + patch[2].normalOS * baryCoords.z);
     v.tangentOS = float4(normalize(patch[0].tangentOS.xyz * baryCoords.x + patch[1].tangentOS.xyz * baryCoords.y + patch[2].tangentOS.xyz * baryCoords.z), patch[0].tangentOS.w);
     v.uv = patch[0].uv * baryCoords.x + patch[1].uv * baryCoords.y + patch[2].uv * baryCoords.z;
-    v.staticLightmapUV = patch[0].staticLightmapUV * baryCoords.x + patch[1].staticLightmapUV * baryCoords.y + patch[2].staticLightmapUV * baryCoords.z;
-    v.dynamicLightmapUV = patch[0].dynamicLightmapUV * baryCoords.x + patch[1].dynamicLightmapUV * baryCoords.y + patch[2].dynamicLightmapUV * baryCoords.z;
+    v.uv1 = patch[0].uv1 * baryCoords.x + patch[1].uv1 * baryCoords.y + patch[2].uv1 * baryCoords.z;
+    v.uv2 = patch[0].uv2 * baryCoords.x + patch[1].uv2 * baryCoords.y + patch[2].uv2 * baryCoords.z;
+#if defined(PURR_MESH_UV3)
+    v.uv3 = patch[0].uv3 * baryCoords.x + patch[1].uv3 * baryCoords.y + patch[2].uv3 * baryCoords.z;
+#endif
+#if defined(PURR_MESH_COLOR)
+    v.color = patch[0].color * baryCoords.x + patch[1].color * baryCoords.y + patch[2].color * baryCoords.z;
+#endif
 
     // HDRP's Phong tessellation: the points projected on the control points' tangent planes (in object space)
 #if defined(_TESSELLATION_PHONG)

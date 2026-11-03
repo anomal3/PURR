@@ -8,8 +8,41 @@
 // _EMISSIVE_COLOR_MAP, _DETAIL_MAP, _ALPHATEST_ON, _DOUBLESIDED_ON), so an HDRP material becomes a PURR one by switching
 // its shader. Mask map as in HDRP: R metallic, G ambient occlusion, B detail mask, A smoothness (each remapped).
 // Height map, displacement (_HEIGHTMAP, _VERTEX_DISPLACEMENT, _PIXEL_DISPLACEMENT, _TESSELLATION_DISPLACEMENT), normal
-// maps in object space (_NormalMapSpace) and the vertex modification hooks (HAVE_MESH_MODIFICATION, HAVE_VERTEX_MODIFICATION)
-// are below; see PurrLitPasses.hlsl for the passes.
+// maps in object space (_NormalMapSpace) and the hooks for own shaders (below) are in this file; see PurrLitPasses.hlsl for
+// the passes.
+//
+// Hooks for shaders that inherit PURR/Lit or PURR/LitTessellation (HDRP's LitDataMeshModification / post surface data).
+// Recipe: copy PurrLit.shader (or PurrLitTessellation.shader); in every pass, before the PurrLitInput.hlsl include, define
+// what the shader uses; declare the functions after PurrLitInput.hlsl (or before it, including it yourself first - it has
+// an include guard), before PurrLitPasses.hlsl / PurrLitMotionVectors.hlsl:
+//
+//   #define HAVE_MESH_MODIFICATION      // PurrAttributesMesh ApplyMeshModification(PurrAttributesMesh input, float3 timeParameters)
+//                                       //   object space, before the displacement (timeParameters: _Time.xyz)
+//   #define HAVE_VERTEX_MODIFICATION    // void ApplyVertexModification(inout PurrAttributesMesh input, float3 timeParameters)
+//                                       //   object space, after the displacement
+//   #define PURR_MESH_UV1               // PurrAttributesMesh.uv1 (float4, the mesh's TEXCOORD1) - HDRP's ATTRIBUTES_NEED_TEXCOORD1
+//   #define PURR_MESH_UV2               // PurrAttributesMesh.uv2 (float4, TEXCOORD2)              - ATTRIBUTES_NEED_TEXCOORD2
+//   #define PURR_MESH_UV3               // PurrAttributesMesh.uv3 (float4, TEXCOORD3)              - ATTRIBUTES_NEED_TEXCOORD3
+//   #define PURR_MESH_COLOR             // PurrAttributesMesh.color (float4, the vertex colour)    - ATTRIBUTES_NEED_COLOR
+//   #define HAVE_SURFACE_MODIFICATION   // void ApplySurfaceModification(inout SurfaceData surfaceData, inout InputData inputData,
+//                                       //   float3 positionWS, half3 normalWS, float2 uv)
+//
+// The mesh hooks run in every vertex function (forward, subsurface, GBuffer, depth, depth normals, shadows, motion vectors -
+// current and previous position - and, with PURR/LitTessellation, on the domain stage's interpolated point, whose control
+// points carry uv1..uv3 and the colour too). The modified positionOS, normalOS, tangentOS and uv0 go on into the pass
+// (uv0 into the material's UVs); uv1..uv3 and the colour are inputs only (their changes are dropped). PURR_MESH_UV1 /
+// PURR_MESH_UV2 widen the forward and GBuffer passes' lightmap UVs to float4 (their xy stay the lightmap UVs: a mesh that
+// stores its own data there should not be lightmapped). Without these defines the Attributes of the passes (and URP Lit's,
+// which share the pass files) stay as they are.
+//
+// The surface hook runs in the forward pass (Forward and Forward+), the GBuffer pass (Deferred) and the PURR Subsurface pass,
+// after InitializeStandardLitSurfaceData, InitializeInputData and the DBuffer decals, before the baked GI, the specular
+// antialiasing and the lighting (HDRP: after the decals in GetSurfaceAndBuiltinData). Change surfaceData.albedo /
+// metallic / smoothness / occlusion / emission / alpha and the shading normal inputData.normalWS (world space;
+// surfaceData.normalTS is already consumed). positionWS: inputData.positionWS; normalWS: the interpolated vertex normal
+// (normalized, after the double-sided flip - the geometric normal); uv: the base map's UV (input.uv, tiled). The
+// depth normals pass does not run it (its normals are the material's: a hook that bends the normal shows in the lighting,
+// not in SSAO / PURR Reflections), nor do the shadow, depth and meta passes.
 
 // URP's pass files read these names: the HDRP ones stand behind them
 #define _BaseMap                _BaseColorMap
@@ -386,17 +419,26 @@ void ApplyPerPixelDisplacement(half3 viewDirTS, inout float2 uv)
 }
 
 // PURR's mesh modification (HDRP's AttributesMesh / ApplyMeshModification, ApplyVertexModification): the attributes of the
-// vertex stage in object space. A shader that inherits PURR/Lit defines HAVE_MESH_MODIFICATION and its function
-// PurrAttributesMesh ApplyMeshModification(PurrAttributesMesh input, float3 timeParameters) (the time as _Time.xyz) before the
-// pass includes; HAVE_VERTEX_MODIFICATION: void ApplyVertexModification(inout PurrAttributesMesh input, float3 timeParameters),
-// after the displacement. Both run in every vertex function (forward, GBuffer, depth, shadows, motion vectors) and in the
-// tessellation domain stage. Only uv0 is carried (URP's Attributes have TEXCOORD0 and the lightmap UVs).
+// vertex stage in object space - see the recipe at the top of this file. uv1..uv3 and color exist with their PURR_MESH_*
+// defines only (HDRP's AttributesMesh has them with ATTRIBUTES_NEED_TEXCOORD1..3 / ATTRIBUTES_NEED_COLOR).
 struct PurrAttributesMesh
 {
     float3 positionOS;
     float3 normalOS;
     float4 tangentOS;   // w: the sign
     float2 uv0;
+#if defined(PURR_MESH_UV1)
+    float4 uv1;
+#endif
+#if defined(PURR_MESH_UV2)
+    float4 uv2;
+#endif
+#if defined(PURR_MESH_UV3)
+    float4 uv3;
+#endif
+#if defined(PURR_MESH_COLOR)
+    float4 color;
+#endif
 };
 
 #if defined(HAVE_MESH_MODIFICATION)
@@ -405,21 +447,86 @@ PurrAttributesMesh ApplyMeshModification(PurrAttributesMesh input, float3 timePa
 #if defined(HAVE_VERTEX_MODIFICATION)
 void ApplyVertexModification(inout PurrAttributesMesh input, float3 timeParameters);
 #endif
+#if defined(HAVE_SURFACE_MODIFICATION)
+void ApplySurfaceModification(inout SurfaceData surfaceData, inout InputData inputData, float3 positionWS, half3 normalWS, float2 uv);
+#endif
 
-// called by the URP pass files' vertex functions (PURR_VERTEX_MODIFY): the mesh modification, then the vertex displacement
-void PurrModifyVertex(inout float3 positionOS, inout float3 normalOS, inout float4 tangentOS, float2 texcoord)
+// the mesh's extra channels as PurrModifyVertex's trailing arguments: a pass calls PurrModifyVertex(..., texcoord
+// PURR_MESH_ARGS(uv1, uv2, uv3, color)) with its Attributes' fields; the ones without their PURR_MESH_* define are dropped
+// (their fields need not exist)
+#if defined(PURR_MESH_UV1)
+    #define PURR_MESH_ARG_UV1(x) , x
+    #define PURR_MESH_COPY_UV1(dst, src) dst = src;
+#else
+    #define PURR_MESH_ARG_UV1(x)
+    #define PURR_MESH_COPY_UV1(dst, src)
+#endif
+#if defined(PURR_MESH_UV2)
+    #define PURR_MESH_ARG_UV2(x) , x
+    #define PURR_MESH_COPY_UV2(dst, src) dst = src;
+#else
+    #define PURR_MESH_ARG_UV2(x)
+    #define PURR_MESH_COPY_UV2(dst, src)
+#endif
+#if defined(PURR_MESH_UV3)
+    #define PURR_MESH_ARG_UV3(x) , x
+    #define PURR_MESH_COPY_UV3(dst, src) dst = src;
+#else
+    #define PURR_MESH_ARG_UV3(x)
+    #define PURR_MESH_COPY_UV3(dst, src)
+#endif
+#if defined(PURR_MESH_COLOR)
+    #define PURR_MESH_ARG_COLOR(x) , x
+    #define PURR_MESH_COPY_COLOR(dst, src) dst = src;
+#else
+    #define PURR_MESH_ARG_COLOR(x)
+    #define PURR_MESH_COPY_COLOR(dst, src)
+#endif
+#define PURR_MESH_ARGS(uv1, uv2, uv3, color) PURR_MESH_ARG_UV1(uv1) PURR_MESH_ARG_UV2(uv2) PURR_MESH_ARG_UV3(uv3) PURR_MESH_ARG_COLOR(color)
+// copies the extra channels between two structs (the tessellation control point and a pass's Attributes)
+#define PURR_MESH_COPY(dstUv1, dstUv2, dstUv3, dstColor, srcUv1, srcUv2, srcUv3, srcColor) \
+    PURR_MESH_COPY_UV1(dstUv1, srcUv1) PURR_MESH_COPY_UV2(dstUv2, srcUv2) PURR_MESH_COPY_UV3(dstUv3, srcUv3) PURR_MESH_COPY_COLOR(dstColor, srcColor)
+
+// called by the URP pass files' vertex functions (PURR_VERTEX_MODIFY): the mesh modification, then the vertex displacement,
+// then the vertex modification. The modified uv0 is written back into texcoord; the extra channels are inputs only.
+void PurrModifyVertex(inout float3 positionOS, inout float3 normalOS, inout float4 tangentOS, inout float2 texcoord
+#if defined(PURR_MESH_UV1)
+    , float4 uv1
+#endif
+#if defined(PURR_MESH_UV2)
+    , float4 uv2
+#endif
+#if defined(PURR_MESH_UV3)
+    , float4 uv3
+#endif
+#if defined(PURR_MESH_COLOR)
+    , float4 color
+#endif
+    )
 {
     PurrAttributesMesh v;
     v.positionOS = positionOS;
     v.normalOS = normalOS;
     v.tangentOS = tangentOS;
     v.uv0 = texcoord;
+#if defined(PURR_MESH_UV1)
+    v.uv1 = uv1;
+#endif
+#if defined(PURR_MESH_UV2)
+    v.uv2 = uv2;
+#endif
+#if defined(PURR_MESH_UV3)
+    v.uv3 = uv3;
+#endif
+#if defined(PURR_MESH_COLOR)
+    v.color = color;
+#endif
 
 #if defined(HAVE_MESH_MODIFICATION)
     v = ApplyMeshModification(v, _Time.xyz);
 #endif
 #if defined(_VERTEX_DISPLACEMENT)
-    PurrDisplaceVertex(v.positionOS, v.normalOS, texcoord);
+    PurrDisplaceVertex(v.positionOS, v.normalOS, texcoord); // the height map at the mesh's uv0
 #endif
 #if defined(HAVE_VERTEX_MODIFICATION)
     ApplyVertexModification(v, _Time.xyz);
@@ -428,6 +535,7 @@ void PurrModifyVertex(inout float3 positionOS, inout float3 normalOS, inout floa
     positionOS = v.positionOS;
     normalOS = v.normalOS;
     tangentOS = v.tangentOS;
+    texcoord = v.uv0;
 }
 
 // PURR Distortion: the DistortionVectors pass's hooks (PurrDistortion.hlsl) - the base map's alpha for alpha clipping
