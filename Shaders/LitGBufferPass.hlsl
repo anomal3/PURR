@@ -33,8 +33,24 @@ struct Attributes
     float3 normalOS     : NORMAL;
     float4 tangentOS    : TANGENT;
     float2 texcoord     : TEXCOORD0;
+    // PURR: PURR/Lit's opt-in mesh channels (PurrLitInput.hlsl: PURR_MESH_UV1..3 / PURR_MESH_COLOR) - the whole of
+    // TEXCOORD1 / TEXCOORD2 (xy stay the lightmap UVs), TEXCOORD3 and the vertex colour
+#if defined(PURR_MESH_UV1)
+    float4 staticLightmapUV   : TEXCOORD1;
+#else
     float2 staticLightmapUV   : TEXCOORD1;
+#endif
+#if defined(PURR_MESH_UV2)
+    float4 dynamicLightmapUV  : TEXCOORD2;
+#else
     float2 dynamicLightmapUV  : TEXCOORD2;
+#endif
+#if defined(PURR_MESH_UV3)
+    float4 purrUV3            : TEXCOORD3;
+#endif
+#if defined(PURR_MESH_COLOR)
+    float4 purrColor          : COLOR;
+#endif
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
@@ -152,7 +168,8 @@ Varyings LitGBufferPassVertex(Attributes input)
 
     // PURR: the mesh modification and the displacement of PURR/Lit (PurrLitInput.hlsl)
 #if defined(PURR_VERTEX_MODIFY)
-    PurrModifyVertex(input.positionOS.xyz, input.normalOS, input.tangentOS, input.texcoord);
+    PurrModifyVertex(input.positionOS.xyz, input.normalOS, input.tangentOS, input.texcoord
+        PURR_MESH_ARGS(input.staticLightmapUV, input.dynamicLightmapUV, input.purrUV3, input.purrColor));
 #endif
 
     VertexPositionInputs vertexInput = GetVertexPositionInputs(input.positionOS.xyz);
@@ -235,6 +252,12 @@ GBufferFragOutput LitGBufferPassFragment(Varyings input)
 
 #if defined(_DBUFFER)
     ApplyDecalToSurfaceData(input.positionCS, surfaceData, inputData);
+#endif
+
+    // PURR: the surface hook of PURR/Lit's own shaders (HAVE_SURFACE_MODIFICATION, PurrLitInput.hlsl): after the decals,
+    // before the GI and the GBuffer
+#if defined(HAVE_SURFACE_MODIFICATION)
+    ApplySurfaceModification(surfaceData, inputData, inputData.positionWS, normalize(input.normalWS.xyz), input.uv);
 #endif
 
     InitializeBakedGIData(input, inputData);

@@ -7,6 +7,8 @@
 // mirrored at the surface (1, 1, -1) or kept (1, 1, 1): _DoubleSidedConstants, as HDRP's material stores it.
 // PURR_TESSELLATION (PURR/LitTessellation): each pass's vertex is a pass-through to the hull stage and its domain stage
 // (PurrLitTessellation.hlsl) calls the pass's vertex function, see the section at the end.
+// The hooks of own shaders (mesh / vertex / surface modification, the PURR_MESH_* channels) are described at the top of
+// PurrLitInput.hlsl; the URP pass files call them.
 
 // a detail map without a normal map still needs the tangent frame (URP: _DETAIL)
 #if defined(_DETAIL_MAP) && !defined(PURR_LIT_DEPTH_NORMALS)
@@ -106,6 +108,10 @@ void PurrSubsurfaceFragment(
 #if defined(_DBUFFER)
     ApplyDecalToSurfaceData(input.positionCS, surfaceData, inputData);
 #endif
+#if defined(HAVE_SURFACE_MODIFICATION)
+    // the surface hook as in the forward pass (PurrLitInput.hlsl): the scattered albedo is the modified one
+    ApplySurfaceModification(surfaceData, inputData, inputData.positionWS, normalize(input.normalWS.xyz), input.uv);
+#endif
     InitializeBakedGIData(input, inputData);
     surfaceData.smoothness = PurrSpecularAA(surfaceData.smoothness, inputData.normalWS);
 
@@ -184,8 +190,10 @@ PurrTessControlPoint PurrTessVertex(Attributes input)
     output.normalOS = input.normalOS;
     output.tangentOS = input.tangentOS;
     output.uv = input.texcoord;
-    output.staticLightmapUV = input.staticLightmapUV;
-    output.dynamicLightmapUV = input.dynamicLightmapUV;
+    output.uv1 = input.staticLightmapUV;  // the whole of uv1 / uv2 with PURR_MESH_UV1 / PURR_MESH_UV2
+    output.uv2 = input.dynamicLightmapUV;
+    PURR_MESH_COPY_UV3(output.uv3, input.purrUV3)
+    PURR_MESH_COPY_COLOR(output.color, input.purrColor)
     return output;
 }
 
@@ -197,8 +205,10 @@ Varyings PurrLitVertexFromTess(PurrTessControlPoint p)
     input.normalOS = p.normalOS;
     input.tangentOS = p.tangentOS;
     input.texcoord = p.uv;
-    input.staticLightmapUV = p.staticLightmapUV;
-    input.dynamicLightmapUV = p.dynamicLightmapUV;
+    input.staticLightmapUV = p.uv1;
+    input.dynamicLightmapUV = p.uv2;
+    PURR_MESH_COPY_UV3(input.purrUV3, p.uv3)
+    PURR_MESH_COPY_COLOR(input.purrColor, p.color)
 #if defined(PURR_LIT_GBUFFER)
     return LitGBufferPassVertex(input);
 #else
@@ -215,6 +225,7 @@ PurrTessControlPoint PurrTessVertex(Attributes input)
     output.normalOS = input.normal;
     output.tangentOS = input.tangentOS;
     output.uv = input.texcoord;
+    PURR_MESH_COPY(output.uv1, output.uv2, output.uv3, output.color, input.purrUV1, input.purrUV2, input.purrUV3, input.purrColor)
     return output;
 }
 
@@ -226,6 +237,7 @@ Varyings PurrLitVertexFromTess(PurrTessControlPoint p)
     input.normal = p.normalOS;
     input.tangentOS = p.tangentOS;
     input.texcoord = p.uv;
+    PURR_MESH_COPY(input.purrUV1, input.purrUV2, input.purrUV3, input.purrColor, p.uv1, p.uv2, p.uv3, p.color)
     return DepthNormalsVertex(input);
 }
 #elif defined(PURR_LIT_SHADOW_CASTER)
@@ -238,6 +250,7 @@ PurrTessControlPoint PurrTessVertex(Attributes input)
     output.normalOS = input.normalOS;
     output.tangentOS = float4(1.0, 0.0, 0.0, 1.0); // not used by the shadow pass (the modification sees a fixed tangent)
     output.uv = input.texcoord;
+    PURR_MESH_COPY(output.uv1, output.uv2, output.uv3, output.color, input.purrUV1, input.purrUV2, input.purrUV3, input.purrColor)
     return output;
 }
 
@@ -248,6 +261,7 @@ Varyings PurrLitVertexFromTess(PurrTessControlPoint p)
     input.positionOS = float4(p.positionOS, 1.0);
     input.normalOS = p.normalOS;
     input.texcoord = p.uv;
+    PURR_MESH_COPY(input.purrUV1, input.purrUV2, input.purrUV3, input.purrColor, p.uv1, p.uv2, p.uv3, p.color)
     return ShadowPassVertex(input);
 }
 #elif defined(PURR_LIT_DEPTH_ONLY)
@@ -260,6 +274,7 @@ PurrTessControlPoint PurrTessVertex(Attributes input)
     output.normalOS = input.normalOS;
     output.tangentOS = input.tangentOS;
     output.uv = input.texcoord;
+    PURR_MESH_COPY(output.uv1, output.uv2, output.uv3, output.color, input.purrUV1, input.purrUV2, input.purrUV3, input.purrColor)
     return output;
 }
 
@@ -271,6 +286,7 @@ Varyings PurrLitVertexFromTess(PurrTessControlPoint p)
     input.normalOS = p.normalOS;
     input.tangentOS = p.tangentOS;
     input.texcoord = p.uv;
+    PURR_MESH_COPY(input.purrUV1, input.purrUV2, input.purrUV3, input.purrColor, p.uv1, p.uv2, p.uv3, p.color)
     return DepthOnlyVertex(input);
 }
 #endif

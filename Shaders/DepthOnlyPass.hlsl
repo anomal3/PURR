@@ -19,6 +19,19 @@ struct Attributes
     float3 normalOS     : NORMAL;
     float4 tangentOS    : TANGENT;
 #endif
+    // PURR: PURR/Lit's opt-in mesh channels (PurrLitInput.hlsl: PURR_MESH_UV1..3 / PURR_MESH_COLOR)
+#if defined(PURR_MESH_UV1)
+    float4 purrUV1      : TEXCOORD1;
+#endif
+#if defined(PURR_MESH_UV2)
+    float4 purrUV2      : TEXCOORD2;
+#endif
+#if defined(PURR_MESH_UV3)
+    float4 purrUV3      : TEXCOORD3;
+#endif
+#if defined(PURR_MESH_COLOR)
+    float4 purrColor    : COLOR;
+#endif
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
@@ -44,7 +57,8 @@ Varyings DepthOnlyVertex(Attributes input)
 
     // PURR: the mesh modification and the displacement of PURR/Lit (PurrLitInput.hlsl)
 #if defined(PURR_VERTEX_MODIFY)
-    PurrModifyVertex(input.position.xyz, input.normalOS, input.tangentOS, input.texcoord);
+    PurrModifyVertex(input.position.xyz, input.normalOS, input.tangentOS, input.texcoord
+        PURR_MESH_ARGS(input.purrUV1, input.purrUV2, input.purrUV3, input.purrColor));
 #endif
 
     #if defined(_ALPHATEST_ON)

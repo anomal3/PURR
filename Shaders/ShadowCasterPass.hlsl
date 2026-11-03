@@ -18,6 +18,19 @@ struct Attributes
     float4 positionOS   : POSITION;
     float3 normalOS     : NORMAL;
     float2 texcoord     : TEXCOORD0;
+    // PURR: PURR/Lit's opt-in mesh channels (PurrLitInput.hlsl: PURR_MESH_UV1..3 / PURR_MESH_COLOR)
+#if defined(PURR_MESH_UV1)
+    float4 purrUV1      : TEXCOORD1;
+#endif
+#if defined(PURR_MESH_UV2)
+    float4 purrUV2      : TEXCOORD2;
+#endif
+#if defined(PURR_MESH_UV3)
+    float4 purrUV3      : TEXCOORD3;
+#endif
+#if defined(PURR_MESH_COLOR)
+    float4 purrColor    : COLOR;
+#endif
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
@@ -55,7 +68,8 @@ Varyings ShadowPassVertex(Attributes input)
     // PURR: the mesh modification and the displacement of PURR/Lit (PurrLitInput.hlsl); the shadow pass has no tangent
 #if defined(PURR_VERTEX_MODIFY)
     float4 purrTangentOS = float4(1.0, 0.0, 0.0, 1.0);
-    PurrModifyVertex(input.positionOS.xyz, input.normalOS, purrTangentOS, input.texcoord);
+    PurrModifyVertex(input.positionOS.xyz, input.normalOS, purrTangentOS, input.texcoord
+        PURR_MESH_ARGS(input.purrUV1, input.purrUV2, input.purrUV3, input.purrColor));
 #endif
 
     #if defined(_ALPHATEST_ON)

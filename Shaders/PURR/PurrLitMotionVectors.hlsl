@@ -24,6 +24,19 @@ struct Attributes
     float4 tangentOS            : TANGENT;
     float2 uv                   : TEXCOORD0;
     float3 positionOld          : TEXCOORD4;
+    // PURR/Lit's opt-in mesh channels (PurrLitInput.hlsl: PURR_MESH_UV1..3 / PURR_MESH_COLOR)
+#if defined(PURR_MESH_UV1)
+    float4 purrUV1              : TEXCOORD1;
+#endif
+#if defined(PURR_MESH_UV2)
+    float4 purrUV2              : TEXCOORD2;
+#endif
+#if defined(PURR_MESH_UV3)
+    float4 purrUV3              : TEXCOORD3;
+#endif
+#if defined(PURR_MESH_COLOR)
+    float4 purrColor            : COLOR;
+#endif
 #if _ADD_PRECOMPUTED_VELOCITY
     float3 alembicMotionVector  : TEXCOORD5;
 #endif
@@ -42,18 +55,50 @@ struct Varyings
     UNITY_VERTEX_OUTPUT_STEREO
 };
 
+// without PurrLitInput.hlsl (no mesh hooks) the channel macros expand to nothing
+#ifndef PURR_MESH_ARGS
+    #define PURR_MESH_ARGS(uv1, uv2, uv3, color)
+#endif
+#ifndef PURR_MESH_COPY
+    #define PURR_MESH_COPY(dstUv1, dstUv2, dstUv3, dstColor, srcUv1, srcUv2, srcUv3, srcColor)
+#endif
+
+// the mesh's extra channels of PurrLitInput.hlsl's PURR_MESH_* defines as trailing parameters of PurrMotionVectorsCore
+#if defined(PURR_MESH_UV1)
+    #define PURR_MV_PARAM_UV1 , float4 uv1
+#else
+    #define PURR_MV_PARAM_UV1
+#endif
+#if defined(PURR_MESH_UV2)
+    #define PURR_MV_PARAM_UV2 , float4 uv2
+#else
+    #define PURR_MV_PARAM_UV2
+#endif
+#if defined(PURR_MESH_UV3)
+    #define PURR_MV_PARAM_UV3 , float4 uv3
+#else
+    #define PURR_MV_PARAM_UV3
+#endif
+#if defined(PURR_MESH_COLOR)
+    #define PURR_MV_PARAM_COLOR , float4 color
+#else
+    #define PURR_MV_PARAM_COLOR
+#endif
+
 // the clip positions of a vertex (object space): the current one jittered as the frame, the previous one from positionOld
-Varyings PurrMotionVectorsCore(float3 positionOS, float3 positionOldOS, float3 normalOS, float4 tangentOS, float2 uv, float3 alembicVelocity)
+Varyings PurrMotionVectorsCore(float3 positionOS, float3 positionOldOS, float3 normalOS, float4 tangentOS, float2 uv, float3 alembicVelocity
+    PURR_MV_PARAM_UV1 PURR_MV_PARAM_UV2 PURR_MV_PARAM_UV3 PURR_MV_PARAM_COLOR)
 {
     Varyings output = (Varyings)0;
 
-    // the same modification as the depth pass: the current and the previous position (time as is)
+    // the same modification as the depth pass: the current and the previous position (time as is), the same mesh channels
     float3 prevOS = positionOldOS;
     float3 prevNormalOS = normalOS;
     float4 prevTangentOS = tangentOS;
+    float2 prevUv = uv;
 #if defined(PURR_VERTEX_MODIFY)
-    PurrModifyVertex(positionOS, normalOS, tangentOS, uv);
-    PurrModifyVertex(prevOS, prevNormalOS, prevTangentOS, uv);
+    PurrModifyVertex(positionOS, normalOS, tangentOS, uv PURR_MESH_ARGS(uv1, uv2, uv3, color));
+    PurrModifyVertex(prevOS, prevNormalOS, prevTangentOS, prevUv PURR_MESH_ARGS(uv1, uv2, uv3, color));
 #endif
 
     const VertexPositionInputs vertexInput = GetVertexPositionInputs(positionOS);
@@ -98,7 +143,8 @@ Varyings PurrMotionVectorsVertex(Attributes input)
 #else
     float3 alembicVelocity = float3(0.0, 0.0, 0.0);
 #endif
-    output = PurrMotionVectorsCore(input.position.xyz, input.positionOld, input.normalOS, input.tangentOS, input.uv, alembicVelocity);
+    output = PurrMotionVectorsCore(input.position.xyz, input.positionOld, input.normalOS, input.tangentOS, input.uv, alembicVelocity
+        PURR_MESH_ARGS(input.purrUV1, input.purrUV2, input.purrUV3, input.purrColor));
     UNITY_TRANSFER_INSTANCE_ID(input, output);
     return output;
 }
@@ -141,13 +187,15 @@ PurrTessControlPoint PurrTessVertex(Attributes input)
     output.normalOS = input.normalOS;
     output.tangentOS = input.tangentOS;
     output.uv = input.uv;
+    PURR_MESH_COPY(output.uv1, output.uv2, output.uv3, output.color, input.purrUV1, input.purrUV2, input.purrUV3, input.purrColor)
     return output;
 }
 
 Varyings PurrLitVertexFromTess(PurrTessControlPoint p)
 {
     // the domain stage's position: the previous one is the current one (a tessellated mesh has no positionOld)
-    Varyings output = PurrMotionVectorsCore(p.positionOS, p.positionOS, p.normalOS, p.tangentOS, p.uv, float3(0.0, 0.0, 0.0));
+    Varyings output = PurrMotionVectorsCore(p.positionOS, p.positionOS, p.normalOS, p.tangentOS, p.uv, float3(0.0, 0.0, 0.0)
+        PURR_MESH_ARGS(p.uv1, p.uv2, p.uv3, p.color));
     UNITY_TRANSFER_INSTANCE_ID(p, output);
     return output;
 }
