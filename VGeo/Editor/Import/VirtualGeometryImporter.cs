@@ -38,7 +38,7 @@ namespace VGeo.Editor
     /// file of the import artifact ("&lt;index&gt;.vgpages", M7) and the asset keeps only the resident
     /// prefix; the streaming system reads the pages from that file on demand.
     /// </summary>
-    [ScriptedImporter(2, "vgmesh", importQueueOffset: 100)]
+    [ScriptedImporter(3, "vgmesh", importQueueOffset: 100)]
     public sealed class VirtualGeometryImporter : ScriptedImporter
     {
         public const string Extension = "vgmesh";
@@ -137,7 +137,10 @@ namespace VGeo.Editor
                     string pageFile = i + VirtualGeometryMesh.PageFileExtension;
                     byte[] pages = vg.SplitPages(pageFile);
                     if (pages != null)
+                    {
                         File.WriteAllBytes(ctx.GetOutputArtifactFilePath(pageFile), pages);
+                        VgPageFileResolver.StoreLocalCopy(ctx.assetPath, pageFile, pages); // PURR: Unity 6000.6
+                    }
                 }
 
                 ctx.AddObjectToAsset(id, vg);
@@ -194,10 +197,29 @@ namespace VGeo.Editor
             VirtualGeometryMesh.EditorPageFileResolver = Resolve;
         }
 
+        // PURR: Unity 6000.6 keeps import artifacts in its data store, where VirtualFileSystem.GetLocalFileSystemName no longer
+        // maps an artifact's side files to a local file - the importers keep a copy of each page file in the Library
+        const string LocalFolder = "Library/VGeo/Pages";
+
+        static string LocalCopyPath(string guid, string pageFile) => Path.GetFullPath($"{LocalFolder}/{guid}.{pageFile}");
+
+        /// <summary>Keeps a local copy of an imported page file (the resolver reads it first). Called by the importers.</summary>
+        public static void StoreLocalCopy(string assetPath, string pageFile, byte[] pages)
+        {
+            string guid = AssetDatabase.AssetPathToGUID(assetPath);
+            if (string.IsNullOrEmpty(guid) || pages == null)
+                return;
+            Directory.CreateDirectory(LocalFolder);
+            File.WriteAllBytes(LocalCopyPath(guid, pageFile), pages);
+        }
+
         public static string Resolve(VirtualGeometryMesh mesh)
         {
             if (mesh == null || !mesh.HasExternalPages || !AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out string guid, out long _))
                 return null;
+            string copy = LocalCopyPath(guid, mesh.PageFileName);
+            if (File.Exists(copy))
+                return copy;
             // artifact paths are virtual ("VirtualArtifacts/Primary/<guid>.<file>"): map to the local file
             var id = UnityEditor.Experimental.AssetDatabaseExperimental.LookupArtifact(new UnityEditor.Experimental.ArtifactKey(new GUID(guid)));
             if (!UnityEditor.Experimental.AssetDatabaseExperimental.GetArtifactPaths(id, out string[] paths))

@@ -25,7 +25,7 @@ namespace VGeo.Editor
     /// artifact, streamed like any VG mesh) with a convex collider source (a coarse cut of the piece).
     /// Main object: <see cref="VirtualGeometryFracture"/>.
     /// </summary>
-    [ScriptedImporter(1, "vgfracture", importQueueOffset: 100)]
+    [ScriptedImporter(2, "vgfracture", importQueueOffset: 100)]
     public sealed class VirtualGeometryFractureImporter : ScriptedImporter
     {
         public const string Extension = "vgfracture";
@@ -131,7 +131,10 @@ namespace VGeo.Editor
                     string pageFile = i + VirtualGeometryMesh.PageFileExtension;
                     byte[] pages = vg.SplitPages(pageFile);
                     if (pages != null)
+                    {
                         File.WriteAllBytes(ctx.GetOutputArtifactFilePath(pageFile), pages);
+                        VgPageFileResolver.StoreLocalCopy(ctx.assetPath, pageFile, pages); // PURR: Unity 6000.6
+                    }
                 }
                 ctx.AddObjectToAsset(vg.name, vg);
                 ctx.AddObjectToAsset(collider.name, collider);

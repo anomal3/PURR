@@ -21,7 +21,7 @@ namespace VGeo.Editor
     /// the import artifact (M7). Reimported when the TerrainData, the settings or the native builder
     /// change.
     /// </summary>
-    [ScriptedImporter(1, "vgterrain", importQueueOffset: 100)]
+    [ScriptedImporter(2, "vgterrain", importQueueOffset: 100)]
     public sealed class VirtualGeometryTerrainImporter : ScriptedImporter
     {
         public const string Extension = "vgterrain";
@@ -87,7 +87,10 @@ namespace VGeo.Editor
                     string pageFile = i + VirtualGeometryMesh.PageFileExtension;
                     byte[] pages = mesh.SplitPages(pageFile);
                     if (pages != null)
+                    {
                         File.WriteAllBytes(ctx.GetOutputArtifactFilePath(pageFile), pages);
+                        VgPageFileResolver.StoreLocalCopy(ctx.assetPath, pageFile, pages); // PURR: Unity 6000.6
+                    }
                 }
                 ctx.AddObjectToAsset(mesh.name, mesh);
                 nodes[i].mesh = mesh;

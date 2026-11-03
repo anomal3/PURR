@@ -10,6 +10,13 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.6) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.6.N = PURR 0.N (17.4.N up to PURR 0.50).
 A newer URP base keeps the count going (17.4.50 -> 17.6.51).
 
+### [17.6.54] - PURR 0.54 - 2026-11-03
+* VGeo page files on Unity 6000.6: the editor keeps import artifacts in its data store, where
+  VirtualFileSystem.GetLocalFileSystemName no longer maps an artifact's side files to a local file, so no external page
+  file was found (FileNotFoundException "page file of '...' not found", no PURR GI proxies, no pages in player builds).
+  The .vgmesh / .vgfracture / .vgterrain importers keep a copy of each page file in Library/VGeo/Pages (importer versions
+  bumped: every virtual geometry asset reimports once), VgPageFileResolver reads it first.
+
 ### [17.6.53] - PURR 0.53 - 2026-11-03
 U48: hooks for own shaders on PURR/Lit.
 * Opt-in mesh channels PURR_MESH_UV1 / PURR_MESH_UV2 / PURR_MESH_UV3 / PURR_MESH_COLOR (PurrAttributesMesh.uv1..uv3,
