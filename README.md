@@ -15,6 +15,8 @@ PHRR's features are ported here, together with what URP lacks.
 * **PURR Grass** - grass over a whole terrain, generated on the GPU every frame (no stored blades, no DOTS): distance
   thinning, wind, pressing down by **PURR Grass Interactor** objects, cut out by a painted density mask, terrain layers
   and holes, and **PURR Grass Cutter** volumes at runtime (GameObject > Rendering > PURR Grass).
+* **AMD FSR 3.1 / 4** (real FidelityFX SDK, native plugin) and **NVIDIA DLSS 4** as the URP asset's upscaler (D3D12,
+  Windows): turn the upscaler framework on with Tools > PURR > Upscalers, then pick the upscaler in the URP asset.
 * Plan and progress: `PURR~/Milestones.md`; backlog: `PURR~/TODO.md`.
 
 URP code: Unity Technologies, Unity Companion License (`LICENSE.md`). VGeo: `VGeo/NOTICE.md`.

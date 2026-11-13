@@ -10,6 +10,30 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.6) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.6.N = PURR 0.N (17.4.N up to PURR 0.50).
 A newer URP base keeps the count going (17.4.50 -> 17.6.51).
 
+### [17.6.56] - PURR 0.56 - 2026-11-14
+U50: AMD FSR 3.1 / 4 and NVIDIA DLSS 4 upscaling
+* AMD FidelityFX Super Resolution 3.1 / 4 (Runtime/PURR/Upscaling): an upscaler of URP 17.6's upscaler framework, the
+  URP asset's upscaler "AMD FidelityFX Super Resolution 3.1 / 4" with options Quality (Native AA, Quality 1.5x, Balanced
+  1.7x, Performance 2x, Ultra Performance 3x), Version (Automatic: FSR 4 on AMD GPUs that have it, FSR 3.1 on NVIDIA and
+  Intel; FSR 3.1; FSR 4), sharpening. The real SDK (FidelityFX SDK 2.3, AMD's signed amd_fidelityfx_upscaler_dx12.dll
+  with FSR 3.1.5 and FSR 4.1.1) through a new native plugin PurrFsrUpscaler.dll (FrameGen/Runtime/Plugins/x86_64, built
+  from the FrameGen repository's upscaler/): FSR runs on the render thread inside Unity's D3D12 command list, loads in
+  the editor and in players, no swapchain hooks. Colour, depth and motion vectors are copied into persistent textures
+  (the native pointers are taken once per allocation), the output is imported into the render graph; jitter (Halton
+  over 8 * ratio^2 phases), motion vector scale and mip bias follow AMD's guidance and Unity's FSR2 / DLSS upscalers.
+  Diagnostics: PurrFsrUpscaler.availableVersions / activeVersion / lastResult / lastMessage / debugChecking and
+  %TEMP%/PurrFsrUpscaler_<process id>.log.
+* NVIDIA DLSS 4: Unity's own DLSS upscaler (core package, NVIDIA module) works in PURR once the framework is on.
+* The upscaler framework needs the scripting define ENABLE_UPSCALER_FRAMEWORK (Unity 6000.6 does not set it): Tools >
+  PURR > Upscalers > Enable FSR 3.1 - 4 and DLSS adds it for Windows standalone (PurrUpscalerSetup).
+* PurrFrameGenBuildGate keeps the ffx loader (amd_fidelityfx_loader_dx12.dll) in every Windows build: the FSR upscaler
+  uses it too; FrameGenPlugin.dll and the frame generation DLL still follow the Frame Generation feature.
+* Test project (UNaniteUnity, Unity 6000.6.6f1, RTX 3060, D3D12): with the define both upscalers are listed; FSR creates
+  its context with provider 3.1.5 and upscales 1280x720 -> 1920x1080 every frame without FSR runtime errors or warnings,
+  DLSS renders; Bilinear, FSR and DLSS one after another in one session, with and without post-processing, run without
+  errors. (An earlier session lost the D3D12 device once while switching to DLSS right after the framework was first
+  enabled; not reproduced since.)
+
 ### [17.6.55] - PURR 0.55 - 2026-11-13
 U49: PURR Grass
 * PURR Grass (Runtime/PURR/Grass, Shaders/PURR/Resources/PurrGrass): grass over a whole terrain (or a flat area) - the

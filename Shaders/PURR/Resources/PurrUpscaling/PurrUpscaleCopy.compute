@@ -1,0 +1,17 @@
+// PURR FSR (PurrFsrUpscaler.cs): copies the render graph's colour, depth and motion vectors into the upscaler's
+// persistent textures (their native pointers are taken once, not every frame - RenderTexture.GetNativeTexturePtr
+// waits for the render thread). Depth arrives as a depth texture or R32, both read as the first channel.
+
+#pragma kernel PurrUpscaleCopy
+
+Texture2D<float4> _Source;
+RWTexture2D<float4> _Destination;
+uint2 _Size;
+
+[numthreads(8, 8, 1)]
+void PurrUpscaleCopy(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= _Size))
+        return;
+    _Destination[id.xy] = _Source[id.xy];
+}
