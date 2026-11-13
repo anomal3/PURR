@@ -1,0 +1,286 @@
+// PURR Grass (PurrGrass.cs): blades are not stored anywhere - every frame each camera's blades come out of a world-anchored
+// lattice (spacing _Lattice.x, one blade per lattice point, jittered by a hash of the point). The lattice is walked in chunks
+// of 64 x 64 points that the CPU found inside the draw distance and the camera's frustum (PurrGrass.BuildChunks).
+//
+// Distance thinning (the stochastic culling of Time Ghost's ScatterLODSystem, without stored importance): a point's level is
+// the number of trailing zero bits shared by its lattice indices (level 1 = every 2nd point on both axes, ..., capped at 4),
+// a point stays visible while level + random > lod, where lod = thinning * log2(distance / thinStart). The visible density
+// falls off smoothly (each blade shrinks away on its own, no popping) and a far chunk only walks the points of its coarsest
+// level that can still be visible (step 2^floor(lod)), so the far field costs as little as the near field.
+//
+// Density: density mask (R), terrain layers (splat maps), terrain holes and PurrGrassCutter volumes (box / cylinder, soft
+// edge, partial strength). Interaction (pressing the grass down) is PurrGrassInteract below - a camera-centred map that
+// PurrGrass.shader reads per blade.
+
+#pragma kernel PurrGrassClear
+#pragma kernel PurrGrassGenerate
+#pragma kernel PurrGrassFinalize
+#pragma kernel PurrGrassInteract
+
+#define PURR_GRASS_CHUNK_CELLS 64
+#define PURR_GRASS_MAX_LEVEL 4
+
+struct PurrGrassBlade
+{
+    float3 position;
+    float height;
+    float width;
+    float yaw;
+    float variation;
+    uint normalPacked; // the ground normal's x and z as halves
+};
+
+// Cutters: 6 float4 each - the rigid world-to-local matrix's columns (position and rotation), the half extents xyz
+// (cylinder: x radius, y half height) with w the soft edge in metres, x 0 box / 1 cylinder with y the strength
+// (1 removes all, 0.5 thins to half)
+
+RWStructuredBuffer<PurrGrassBlade> _NearBlades;
+RWStructuredBuffer<PurrGrassBlade> _FarBlades;
+RWStructuredBuffer<uint> _Counters;
+RWStructuredBuffer<uint4> _Args;
+StructuredBuffer<int4> _Chunks;
+StructuredBuffer<float4> _Cutters;
+
+float4 _Area;           // origin xz, size xz
+float4 _Lattice;        // spacing, jitter, seed, -
+float4 _CameraPosition; // xyz, w draw distance
+float4 _Lod;            // thin start, thinning, near LOD distance, width compensation
+float4 _Blade;          // min height, max height, min width, max width
+float4 _FrustumPlanes[6];
+float4 _Height;         // ground y, heightmap scale, heightmap on, -
+float4 _HeightmapSize;  // resolution, 1 / resolution, metres per texel x, z
+float4 _Filters;        // mask on, holes on, layers on, layer threshold
+float4 _LayerWeights0;
+float4 _LayerWeights1;
+uint4 _Capacity;        // near, far, near segments, far segments
+uint _CutterCount;
+
+Texture2D<float> _Heightmap;
+Texture2D<float> _Holes;
+Texture2D<float4> _Mask;
+Texture2D<float4> _Splat0;
+Texture2D<float4> _Splat1;
+SamplerState s_linear_clamp_sampler;
+SamplerState s_point_clamp_sampler;
+
+uint PurrGrassPcg(uint v)
+{
+    uint state = v * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+float PurrGrassRandom(inout uint h)
+{
+    h = PurrGrassPcg(h);
+    return (h & 0x00FFFFFFu) / 16777216.0;
+}
+
+float PurrGrassSampleHeight(float2 uv)
+{
+    return _Heightmap.SampleLevel(s_linear_clamp_sampler, uv, 0);
+}
+
+[numthreads(1, 1, 1)]
+void PurrGrassClear(uint3 id : SV_DispatchThreadID)
+{
+    _Counters[0] = 0;
+    _Counters[1] = 0;
+}
+
+void PurrGrassPoint(int i, int j)
+{
+    uint level = min(min(firstbitlow((uint)i | (1u << PURR_GRASS_MAX_LEVEL)), firstbitlow((uint)j | (1u << PURR_GRASS_MAX_LEVEL))), PURR_GRASS_MAX_LEVEL);
+    uint h = PurrGrassPcg((uint)i * 73856093u ^ PurrGrassPcg((uint)j * 19349663u ^ (uint)_Lattice.z));
+    float jitterX = PurrGrassRandom(h);
+    float jitterZ = PurrGrassRandom(h);
+    float visibleRandom = PurrGrassRandom(h);
+    float densityRandom = PurrGrassRandom(h);
+
+    float spacing = _Lattice.x;
+    float2 xz = (float2(i, j) + (float2(jitterX, jitterZ) - 0.5) * _Lattice.y) * spacing;
+    float2 local = xz - _Area.xy;
+    if (any(local < 0.0) || any(local >= _Area.zw))
+        return;
+
+    float distanceXZ = distance(xz, _CameraPosition.xz);
+    if (distanceXZ > _CameraPosition.w)
+        return;
+    // The lower bound (the camera's height may only add distance): most points leave before the texture reads
+    float lod = _Lod.y * log2(max(distanceXZ, _Lod.x) / _Lod.x);
+    if ((float)level + visibleRandom - lod <= 0.0)
+        return;
+
+    float2 uv = local / _Area.zw;
+    float density = 1.0;
+    if (_Filters.x > 0.5)
+        density *= _Mask.SampleLevel(s_linear_clamp_sampler, uv, 0).r;
+    if (_Filters.y > 0.5 && _Holes.SampleLevel(s_point_clamp_sampler, uv, 0) < 0.5)
+        return;
+    if (_Filters.z > 0.5)
+    {
+        float weight = dot(_Splat0.SampleLevel(s_linear_clamp_sampler, uv, 0), _LayerWeights0)
+                     + dot(_Splat1.SampleLevel(s_linear_clamp_sampler, uv, 0), _LayerWeights1);
+        density *= smoothstep(_Filters.w * 0.5, _Filters.w + 1e-4, weight);
+    }
+    if (densityRandom >= density)
+        return;
+
+    // Ground height and normal (Unity's terrain heightmap: R16 with the full height at 0.5)
+    float y = _Height.x;
+    float3 normal = float3(0.0, 1.0, 0.0);
+    if (_Height.z > 0.5)
+    {
+        float texel = _HeightmapSize.y;
+        float2 huv = uv * (_HeightmapSize.x - 1.0) * texel + 0.5 * texel;
+        y += PurrGrassSampleHeight(huv) * _Height.y;
+        float hl = PurrGrassSampleHeight(huv - float2(texel, 0.0));
+        float hr = PurrGrassSampleHeight(huv + float2(texel, 0.0));
+        float hd = PurrGrassSampleHeight(huv - float2(0.0, texel));
+        float hu = PurrGrassSampleHeight(huv + float2(0.0, texel));
+        normal = normalize(float3((hl - hr) * _Height.y / (2.0 * _HeightmapSize.z), 1.0, (hd - hu) * _Height.y / (2.0 * _HeightmapSize.w)));
+    }
+    float3 position = float3(xz.x, y, xz.y);
+
+    // The distance in 3D thins the grass seen from above too (blades smaller than a pixel only shimmer)
+    float distance3D = distance(position, _CameraPosition.xyz);
+    lod = _Lod.y * log2(max(distance3D, _Lod.x) / _Lod.x);
+    float visible = (float)level + visibleRandom - lod;
+    if (visible <= 0.0)
+        return;
+
+    // Cutters: hard or soft-edged removal, partial strength thins the grass; blades shorten towards the cut
+    float heightScale = 1.0;
+    for (uint c = 0; c < _CutterCount; c++)
+    {
+        uint o = c * 6;
+        float3 l = (_Cutters[o].xyz * position.x + _Cutters[o + 1].xyz * position.y + _Cutters[o + 2].xyz * position.z + _Cutters[o + 3].xyz);
+        float4 size = _Cutters[o + 4];
+        float4 shape = _Cutters[o + 5];
+        if (abs(l.y) > size.y)
+            continue;
+        float signedDistance;
+        if (shape.x < 0.5)
+        {
+            float2 q = abs(l.xz) - size.xz;
+            signedDistance = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+        }
+        else
+            signedDistance = length(l.xz) - size.x;
+        float cut = saturate(-signedDistance / max(size.w, 1e-4)) * shape.y;
+        density *= 1.0 - cut;
+        heightScale *= 1.0 - 0.5 * cut;
+    }
+    if (densityRandom >= density)
+        return;
+
+    float bladeHeight = lerp(_Blade.x, _Blade.y, PurrGrassRandom(h));
+    float distanceFade = saturate((_CameraPosition.w - distance3D) / (_CameraPosition.w * 0.15));
+    bladeHeight *= heightScale * saturate(visible * 2.0) * distanceFade;
+    if (bladeHeight < 0.005)
+        return;
+
+    // Frustum (the blade's bounding sphere)
+    float3 centre = position + float3(0.0, bladeHeight * 0.5, 0.0);
+    float radius = bladeHeight * 0.75 + 0.1;
+    [unroll]
+    for (int p = 0; p < 6; p++)
+    {
+        if (dot(_FrustumPlanes[p].xyz, centre) + _FrustumPlanes[p].w < -radius)
+            return;
+    }
+
+    PurrGrassBlade blade;
+    blade.position = position;
+    blade.height = bladeHeight;
+    blade.width = lerp(_Blade.z, _Blade.w, PurrGrassRandom(h)) * lerp(1.0, min(exp2(lod), 4.0), _Lod.w);
+    blade.yaw = PurrGrassRandom(h) * 6.2831853;
+    blade.variation = PurrGrassRandom(h);
+    blade.normalPacked = f32tof16(normal.x) | (f32tof16(normal.z) << 16);
+
+    uint index;
+    if (distance3D < _Lod.z)
+    {
+        InterlockedAdd(_Counters[0], 1u, index);
+        if (index < _Capacity.x)
+            _NearBlades[index] = blade;
+    }
+    else
+    {
+        InterlockedAdd(_Counters[1], 1u, index);
+        if (index < _Capacity.y)
+            _FarBlades[index] = blade;
+    }
+}
+
+[numthreads(8, 8, 1)]
+void PurrGrassGenerate(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
+{
+    int4 chunk = _Chunks[groupId.x];
+    int stepLog = chunk.z;
+    int step = 1 << stepLog;
+    int count = PURR_GRASS_CHUNK_CELLS >> stepLog;
+    for (int y = (int)threadId.y; y < count; y += 8)
+    {
+        for (int x = (int)threadId.x; x < count; x += 8)
+            PurrGrassPoint(chunk.x * PURR_GRASS_CHUNK_CELLS + x * step, chunk.y * PURR_GRASS_CHUNK_CELLS + y * step);
+    }
+}
+
+[numthreads(1, 1, 1)]
+void PurrGrassFinalize(uint3 id : SV_DispatchThreadID)
+{
+    _Args[0] = uint4(_Capacity.z * 6u, min(_Counters[0], _Capacity.x), 0u, 0u);
+    _Args[1] = uint4(_Capacity.w * 6u, min(_Counters[1], _Capacity.y), 0u, 0u);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Interaction map (PurrGrassInteraction.cs): a square around the tracked camera, xy = the push direction times the amount
+// (0..1), z = the bottom of the presser (blades whose tip is below it are not pushed). It follows the camera texel by texel
+// (_InteractionShift), every frame the amount recovers towards 0 (the grass stands up again over the recovery time) and the
+// PurrGrassInteractor spheres stamp it again.
+
+Texture2D<float4> _InteractionPrev;
+RWTexture2D<float4> _InteractionOut;
+StructuredBuffer<float4> _Interactors; // per interactor: (position, radius), (strength, softness, move direction xz)
+float4 _InteractionParams;             // resolution, metres per texel, recovery per frame, interactor count
+float4 _InteractionOrigin;             // xz of the map's corner
+int4 _InteractionShift;
+
+[numthreads(8, 8, 1)]
+void PurrGrassInteract(uint3 id : SV_DispatchThreadID)
+{
+    int resolution = (int)_InteractionParams.x;
+    if (any((int2)id.xy >= resolution))
+        return;
+
+    int2 source = (int2)id.xy + _InteractionShift.xy;
+    float4 value = 0.0;
+    if (all(source >= 0) && all(source < resolution))
+        value = _InteractionPrev[source];
+
+    float amount = length(value.xy);
+    float recovered = max(0.0, amount - _InteractionParams.z);
+    value.xy = amount > 1e-5 ? value.xy * (recovered / amount) : 0.0;
+
+    float2 xz = _InteractionOrigin.xy + ((float2)id.xy + 0.5) * _InteractionParams.y;
+    uint count = (uint)_InteractionParams.w;
+    for (uint k = 0; k < count; k++)
+    {
+        float4 sphere = _Interactors[k * 2];
+        float4 settings = _Interactors[k * 2 + 1];
+        float2 delta = xz - sphere.xz;
+        float dist = length(delta);
+        if (dist >= sphere.w)
+            continue;
+        float strength = saturate((sphere.w - dist) / max(sphere.w * settings.y, 1e-3)) * settings.x;
+        if (strength <= length(value.xy))
+            continue;
+        float2 direction = delta / max(sphere.w, 1e-3) + settings.zw;
+        float len = length(direction);
+        direction = len > 1e-4 ? direction / len : float2(1.0, 0.0);
+        value.xy = direction * strength;
+        value.z = sphere.y - sphere.w;
+    }
+    _InteractionOut[id.xy] = value;
+}

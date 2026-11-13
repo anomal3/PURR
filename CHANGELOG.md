@@ -10,6 +10,27 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.6) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.6.N = PURR 0.N (17.4.N up to PURR 0.50).
 A newer URP base keeps the count going (17.4.50 -> 17.6.51).
 
+### [17.6.55] - PURR 0.55 - 2026-11-13
+U49: PURR Grass
+* PURR Grass (Runtime/PURR/Grass, Shaders/PURR/Resources/PurrGrass): grass over a whole terrain (or a flat area) - the
+  simple take on Time Ghost's scattered grass without DOTS, Houdini point clouds or baked tiles. Nothing is stored per
+  blade: every frame each camera's blades come out of a world-anchored lattice on the GPU (PurrGrassGenerate.compute),
+  only for the 64 x 64 point chunks inside the draw distance and the frustum; drawn without meshes by
+  Graphics.RenderPrimitivesIndirect (near blades with segments, far blades as triangles). Distance thinning like Time
+  Ghost's stochastic culling: a point's level comes from its lattice indices, far chunks walk only the coarser levels,
+  each blade fades out on its own (no popping) and the remaining blades widen to keep covering the ground.
+* Where it grows: a density mask (painted in the Scene view from the PURR Grass inspector, or at runtime with
+  PurrGrass.PaintMask - a copy in play mode), terrain layers (splat maps), terrain holes, and PURR Grass Cutter volumes
+  (box or cylinder, soft edge, partial strength; move, spawn or remove them at runtime - under buildings, roads, fields).
+* PURR Grass Interactor: spheres press the grass down away from them and along their movement, it stands up again over the
+  recovery time - a camera-centred interaction map shared by all grass (Time Ghost's look of its per-blade springs).
+* PURR Grass shader (Hidden/PURR/Grass): Bezier blades, a travelling gust noise plus per-blade sway, root occlusion, dry
+  patches, colour map, light through the blades; forward-only (forward, Forward+, deferred), depth, depth-normals, shadow
+  caster (optional) and motion vectors for the wind.
+* Test project (UNaniteUnity, Unity 6000.6.6f1): scripts compile, the compute shader's kernels and every pass of the grass
+  shader compile on D3D12 without errors; a test terrain renders covered with grass, cylinder and rotated box cutters cut
+  it, an interactor presses it down.
+
 ### [17.6.54] - PURR 0.54 - 2026-11-03
 * VGeo page files on Unity 6000.6: the editor keeps import artifacts in its data store, where
   VirtualFileSystem.GetLocalFileSystemName no longer maps an artifact's side files to a local file, so no external page
