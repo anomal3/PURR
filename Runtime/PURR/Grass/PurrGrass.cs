@@ -101,7 +101,9 @@ namespace UnityEngine.Rendering.Universal
         [Header("Rendering")]
         public ShadowCastingMode castShadows = ShadowCastingMode.Off;
         public bool receiveShadows = true;
-        [Tooltip("The most blades per camera and LOD (32 bytes each).")]
+        [Tooltip("Blades per camera and LOD to start with (32 bytes each). The buffers grow by themselves (up to 4M) when the " +
+                 "grass in view needs more - before, the blades past the capacity were dropped in GPU thread order and the " +
+                 "grass showed bare stripes along the terrain's contours.")]
         public int maxBlades = 262144;
 
         static readonly List<PurrGrass> s_Instances = new List<PurrGrass>();
@@ -115,7 +117,11 @@ namespace UnityEngine.Rendering.Universal
             public GraphicsBuffer args;
             public int capacity;
             public int lastFrame;
+            /// <summary>Capacity the last frame's counters asked for (0: maxBlades is enough).</summary>
+            public int wanted;
         }
+
+        const int k_MaxCapacity = 1 << 22;
 
         readonly Dictionary<Camera, CameraData> m_Cameras = new Dictionary<Camera, CameraData>();
         readonly List<Camera> m_Stale = new List<Camera>();
@@ -296,12 +302,12 @@ namespace UnityEngine.Rendering.Universal
 
         CameraData GetCameraData(Camera camera)
         {
-            int capacity = Mathf.Clamp(maxBlades, 1024, 1 << 22);
             if (!m_Cameras.TryGetValue(camera, out var data))
             {
                 data = new CameraData();
                 m_Cameras.Add(camera, data);
             }
+            int capacity = Mathf.Clamp(Mathf.Max(maxBlades, data.wanted), 1024, k_MaxCapacity);
             if (data.capacity != capacity || data.args == null)
             {
                 ReleaseCamera(data);
@@ -547,6 +553,20 @@ namespace UnityEngine.Rendering.Universal
             cmd.SetComputeBufferParam(cs, s_KernelFinalize, Ids.Counters, m_Counters);
             cmd.SetComputeBufferParam(cs, s_KernelFinalize, Ids.Args, data.args);
             cmd.DispatchCompute(cs, s_KernelFinalize, 1, 1, 1);
+            // How many blades the view really had: past the capacity they were dropped (in GPU thread order - bare
+            // stripes along the terrain's contours), so the next frames get bigger buffers. Never shrinks while alive.
+            if (SystemInfo.supportsAsyncGPUReadback && data.capacity < k_MaxCapacity)
+            {
+                var target = data;
+                cmd.RequestAsyncReadback(m_Counters, request =>
+                {
+                    if (request.hasError || target.args == null) return;
+                    var counters = request.GetData<uint>();
+                    long needed = System.Math.Max(counters[0], counters[1]);
+                    if (needed <= target.capacity) return;
+                    target.wanted = Mathf.Min(Mathf.NextPowerOfTwo((int)System.Math.Min(needed + needed / 4, k_MaxCapacity)), k_MaxCapacity);
+                });
+            }
             Graphics.ExecuteCommandBuffer(cmd);
 
             // Draw

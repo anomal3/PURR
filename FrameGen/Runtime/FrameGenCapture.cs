@@ -147,7 +147,24 @@ namespace FrameGen
             FrameGenProfile p = FrameGeneration.Profile;
             // With HDR output URP draws the UI into a separate buffer and composites it in the final pass itself,
             // so the UI cannot be handed to the engine; FG works, but the UI gets interpolated (see README, risks)
-            return p.enabled && p.uiProtection && FrameGeneration.IsAvailable && !HDROutputSettings.main.active;
+            return p.enabled && p.uiProtection && FrameGeneration.IsAvailable && !HDROutputSettings.main.active
+                && !Upscaling();
+        }
+
+        // With render scale < 1 (FSR / upscaling) the engine draws the post-SRP Screen Space Overlay UI with the
+        // render-resolution viewport left by URP: the UI comes out shrunk into a corner of the screen. Until the
+        // UI hand-over handles that, URP keeps the UI (drawn after the upscale, at full resolution).
+        static bool Upscaling()
+        {
+            var asset = UniversalRenderPipeline.asset;
+            if (asset == null) return false;
+            if (asset.renderScale < 0.999f) return true;
+#if ENABLE_UPSCALER_FRAMEWORK
+            // Quality-mode upscalers (DLSS, FSR 3.1/4) pick the render resolution themselves: the asset's scale stays 1.
+            var name = asset.upscalerName;
+            if (!string.IsNullOrEmpty(name) && name != "Automatic" && name != "Bilinear" && name != "Nearest-Neighbor") return true;
+#endif
+            return false;
         }
 
         void OnBeginContextRendering(ScriptableRenderContext context, List<Camera> cameras)

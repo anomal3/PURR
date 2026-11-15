@@ -510,6 +510,9 @@ namespace UnityEngine.Rendering.Universal
             {
                 float factor = i == 0 ? 3f : (i == 1 ? 5f : s.patchSizes.y / PurrWaterConsts.k_RipplesBandSize);
                 float start = Mathf.Max(factor * s.patchSizes[i], 1f);
+                // Uot: HDRP's ripple fade started at ~patch size (~55 m) - past it the water read as a flat mirror.
+                // Keep the ripples to ~1 km (mips filter them at distance).
+                if (i == 2) start = Mathf.Max(start, 200f);
                 float distance = 4f * start;
                 fadeA[i] = -1f / distance;
                 fadeB[i] = 1f - start * fadeA[i];
