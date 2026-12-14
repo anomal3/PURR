@@ -663,8 +663,11 @@ half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float cl
     float3 indirectDiffuse = bakedGI;
     float3 indirectSpecular = GlossyEnvironmentReflection(reflectVector, positionWS, iblPerceptualRoughness, 1.0h, normalizedScreenSpaceUV);
     // PURR GI and PURR Reflections need ray tracing: not on mobile (Quest, Android, iOS), where their code alone - the probe
-    // lookup's unrolled loops - took the registers of every lit fragment (Quest 2: a lit ground plane 10.6 ms vs Simple Lit 3.1)
-#if !defined(SHADER_API_MOBILE)
+    // lookup's unrolled loops - took the registers of every lit fragment (Quest 2: a lit ground plane 10.6 ms vs Simple Lit 3.1).
+    // PURR_LITE_LIGHTING (define it in the project's copy of com.unity.render-pipelines.universal-config, ShaderConfig.cs.hlsl):
+    // a project that uses none of PURR GI, PURR Reflections and planar probes leaves this code out - with the sun provider
+    // (Shadows.hlsl) it was ~2/3 of every lit fragment variant's compile time (URP Lit ForwardLit 32 s per variant on D3D)
+#if !defined(SHADER_API_MOBILE) && !defined(PURR_LITE_LIGHTING)
 #if !defined(LIGHTMAP_ON) && !defined(DYNAMICLIGHTMAP_ON)
     PurrGIApply(positionWS, normalWS, viewDirectionWS, brdfData.perceptualRoughness, indirectDiffuse, indirectSpecular);
 #endif

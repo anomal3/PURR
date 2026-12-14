@@ -282,8 +282,8 @@ Light GetAdditionalLight(uint i, float3 positionWS, half4 shadowMask)
 // PURR: point and spot lights' contact shadows (PurrLightContactShadowsPass - HDRP's per-light Contact Shadows): the pass's
 // texture holds per pixel the occluded lights' bits (x, slot i: 2^i) and the fade (y); _PurrContactLightSlots maps the
 // additional light index to its slot + 1 (4 per float4, 0: the light has none). Opaque surfaces (the depth buffer's);
-// not on mobile.
-#if !defined(_SURFACE_TYPE_TRANSPARENT) && !defined(SHADER_API_MOBILE)
+// not on mobile, not with PURR_LITE_LIGHTING (see GlobalIllumination.hlsl).
+#if !defined(_SURFACE_TYPE_TRANSPARENT) && !defined(SHADER_API_MOBILE) && !defined(PURR_LITE_LIGHTING)
 TEXTURE2D(_PurrContactLightMask);
 float4 _PurrContactLightSlots[64];
 float4 _PurrContactLightParams; // x: 1 on, y: opacity
