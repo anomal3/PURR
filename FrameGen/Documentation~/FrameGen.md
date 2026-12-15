@@ -229,6 +229,14 @@ Command-line arguments (Project Settings > Command Line: Always / DevelopmentBui
   creation (`UnityPluginLoad`, an `IDXGIFactory` hook). Tested on Unity 6000.4.4f1. After a Unity upgrade, check the
   overlay: it should show `swapchain INTERCEPTED`, `Unity==wrapper YES`.
 - **Third-party overlays** (Steam, Discord, RTSS, OBS) also intercept presentation; test with them.
+  **Known issue (Unity 6000.6.6f1, RTX 3060, driver 32.0.16.2147):** the VK Play Game Center overlay
+  (`%LOCALAPPDATA%\GameCenter\GCLay64.dll`, injected when the game is started from VK Play) together with `FrameGenPlugin.dll`
+  makes the D3D12 device removed within the first frames (`887a0005`, reason `887a002b`), every launch; the same build
+  started directly, or from VK Play with `GCLay64.dll` renamed, runs with generation on. The overlay cannot be switched off
+  in VK Play's settings, so a project published there has to ship without frame generation for now (FullUp 2.97 does).
+  TODO: detect a foreign presentation hook already in the process (GCLay64, Steam `gameoverlayrenderer64`, Discord,
+  RTSS) in `UnityPluginLoad` and leave the swap chain alone (status `UnavailableReason` = overlay), or fall back without
+  a crash if the proxy swap chain cannot be created.
 - **Anti-cheat:** DXGI interception looks similar to what overlays and cheats do. For online games with EAC/BattlEye,
   clear it with the anti-cheat vendor.
 - **A single camera** rendering to the screen: one Base camera, no render texture target. Split-screen, multiple windows
