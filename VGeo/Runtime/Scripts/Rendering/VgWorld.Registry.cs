@@ -84,7 +84,9 @@ namespace VGeo
                 tangentAngleBits = reader.Header.tangentAngleBits,
                 uvScaleX = uvFromXZ.x,
                 uvScaleZ = uvFromXZ.y,
+                clusterCount = reader.Header.clusterCount,
             };
+            VgLodCut.FitClusterCount(reader, out rec.gpu.lodClusters, out rec.gpu.lodSlope);
             rec.treeDepth = ComputeTreeDepth(reader);
             if (index == m_Meshes.Count)
                 m_Meshes.Add(rec);

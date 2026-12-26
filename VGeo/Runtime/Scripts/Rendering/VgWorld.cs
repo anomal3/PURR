@@ -28,6 +28,7 @@ namespace VGeo
         public int deferredClusters;
         public int phase2Clusters;     // deferred work found visible again in phase 2
         public int phase2Triangles;
+        public int hiddenClusters;     // estimate: clusters the deferred instances, nodes and clusters stand for, less phase2Clusters
         // M5 software raster (visibility-buffer cameras)
         public int softwareClusters;       // phase 1
         public int softwareClustersPhase2;
@@ -308,8 +309,11 @@ namespace VGeo
         const int k_DispatchClustersOffset = 8 * 4;
         const int k_DispatchExpandOffset = 12 * 4;
         const uint k_ViewFlagShadow = 1, k_ViewFlagNoCone = 2;
-        // BRG batch layer of every VG draw (the GPU Resident Drawer uses 28 and 29)
+        // BRG batch layers of the VG draws (the GPU Resident Drawer uses 28 and 29): resolve and shadow-raster draws,
+        // expansion draws that are no occluders (m_BinOccluder)
         internal const byte k_BatchLayer = 27;
+        // expansion draws: the visibility pass draws their depth as occluders before phase 2 (URP)
+        internal const byte k_ExpansionLayer = 26;
 
         VgWorld()
         {
@@ -704,7 +708,7 @@ namespace VGeo
                 lodParent = VgFormat.Invalid,
                 errorScale = 1f,
             };
-            if (AllBinsResolve(binBase, slots))
+            if (AllBinsOccludable(binBase, slots))
                 inst.flags |= VgInstanceGpu.FlagOccludable;
             inst.SetTransform(localToWorld, rec.gpu);
             inst.ResetPrevious(); // M9: a new instance has no motion
@@ -962,6 +966,7 @@ namespace VGeo
                 return;
             var names = m_ViewNames.ToArray();
             int views = m_ViewSlotsUsed;
+            var measured = MeasuredOcclusion();
             m_StatsPending = true;
             AsyncGPUReadback.Request(m_Stats, views * k_StatsPerView * 4, 0, req =>
             {
@@ -974,6 +979,8 @@ namespace VGeo
                 {
                     int o = v * k_StatsPerView;
                     m_ArenaOverflow |= data[o + 4] & (8u | 16u);
+                    if (names[v] == null)
+                        continue; // the phase-2 expansion of a camera: counted in the camera's own slot
                     m_LastStats.Add(new VgViewStats
                     {
                         name = names[v],
@@ -985,17 +992,21 @@ namespace VGeo
                         doubleSidedClusters = (int)data[o + 5],
                         visibilityBuffer = (data[o + 6] & BinFlagResolve) != 0,
                         shadowRaster = (data[o + 6] & BinFlagShadow) != 0,
-                        receiverCulled = (int)data[o + 14],
+                        receiverCulled = data[o + 15] != 0 ? (int)data[o + 14] : 0,
                         receiverCulling = data[o + 15] != 0,
                         deferredInstances = (int)data[o + 7],
                         deferredNodes = (int)data[o + 8],
                         deferredClusters = (int)data[o + 9],
                         phase2Clusters = (int)data[o + 10],
                         phase2Triangles = (int)data[o + 11],
+                        hiddenClusters = (int)HiddenClusters(data, o),
                         softwareClusters = (int)data[o + 12],
                         softwareClustersPhase2 = (int)data[o + 13],
                     });
                 }
+                if (measured != null)
+                    foreach (var (slot, history) in measured)
+                        MeasureOcclusion(history, data, slot * k_StatsPerView);
             });
         }
 
@@ -1014,6 +1025,8 @@ namespace VGeo
             public bool occlusion;        // M4: two-phase occlusion for this camera
             public bool occPhase1;        // a valid previous-frame HZB exists: phase 1 tests + defers
             public OcclusionHistory occHistory;
+            public bool occBuildHistory;  // this frame's opaque depth becomes the camera's next history
+            public int phase2Slot1;       // view slot + 1 of the draws phase 2 expands (0: none)
             public bool swEnabled;               // M5: small clusters go to the software raster
             public bool hybrid;                  // PHRR P1: large-triangle clusters of VG_BIN_DIRECT bins are expanded
             public float swPixelsPerUnit, swPixelsPerUnitOrtho;
@@ -1051,12 +1064,25 @@ namespace VGeo
                 return default;
 
             int maxViews = Mathf.Max(1, m_Settings.maxViewsPerFrame);
+            // M4: phase 2 of a camera expands into a slot of its own (none left: no occlusion culling this frame)
+            int phase2Views = 0;
+            for (int i = 0; i < subViews.Count; ++i)
+            {
+                var sv = subViews[i];
+                if (!sv.occPhase1 || sv.frozen || !m_AnyExpandedOccludable)
+                    continue;
+                if (m_ViewSlotsUsed + subViews.Count + phase2Views + 1 > maxViews)
+                    sv.occPhase1 = false;
+                else
+                    sv.phase2Slot1 = 1 + m_ViewSlotsUsed + subViews.Count + phase2Views++;
+                subViews[i] = sv;
+            }
             // M13: cached shadow splits cull their dirty pages in a slot of their own
             int vsmViews = 0;
             for (int i = 0; i < subViews.Count; ++i)
                 if (subViews[i].VsmEntry >= 0)
                     vsmViews++;
-            if (m_ViewSlotsUsed + subViews.Count + vsmViews > maxViews)
+            if (m_ViewSlotsUsed + subViews.Count + phase2Views + vsmViews > maxViews)
             {
                 if (!m_WarnedViews)
                     Debug.LogWarning($"VGeo: more than {maxViews} views in one frame; raise VirtualGeometrySettings.maxViewsPerFrame.");
@@ -1065,10 +1091,16 @@ namespace VGeo
             }
 
             int firstSlot = m_ViewSlotsUsed;
-            int nextVsmSlot = firstSlot + subViews.Count;
+            int nextVsmSlot = firstSlot + subViews.Count + phase2Views;
             m_Cmd.Clear();
             for (int i = 0; i < subViews.Count; ++i)
                 m_ViewNames.Add(subViews[i].name);
+            for (int i = 0; i < subViews.Count; ++i)
+                if (subViews[i].phase2Slot1 > 0)
+                {
+                    m_ViewNames.Add(null);
+                    RecordEmptyView(m_Cmd, subViews[i], subViews[i].phase2Slot1 - 1); // until phase 2 runs (empty if it never does)
+                }
             for (int i = 0; i < subViews.Count; ++i)
             {
                 var sv = subViews[i];
@@ -1085,7 +1117,7 @@ namespace VGeo
                     RecordView(m_Cmd, sv, firstSlot + i);
                 RegisterVisibilityCamera(sv, firstSlot + i);
             }
-            m_ViewSlotsUsed += subViews.Count + vsmViews;
+            m_ViewSlotsUsed += subViews.Count + phase2Views + vsmViews;
             Graphics.ExecuteCommandBuffer(m_Cmd);
             m_Cmd.Clear();
 
@@ -1398,12 +1430,16 @@ namespace VGeo
             return QualitySettings.antiAliasing > 1;
         }
 
-        void DispatchTraversal(CommandBuffer cmd, int slot, int debugMode)
+        // gate >= 0: byte offset in m_RasterArgs of the dispatch arguments of the single-group kernels (phase 2)
+        void DispatchTraversal(CommandBuffer cmd, int slot, int debugMode, int gate = -1)
         {
             for (int level = 0; level < m_MaxTreeDepth; ++level)
             {
                 cmd.SetComputeIntParams(m_Cull, Ids.Iteration, level, slot, debugMode, DebugExpandMode);
-                cmd.DispatchCompute(m_Cull, k_PrepareNodes, 1, 1, 1);
+                if (gate >= 0)
+                    cmd.DispatchCompute(m_Cull, k_PrepareNodes, m_RasterArgs, (uint)gate);
+                else
+                    cmd.DispatchCompute(m_Cull, k_PrepareNodes, 1, 1, 1);
                 cmd.DispatchCompute(m_Cull, k_TraverseNodes, m_Counters, k_DispatchNodesOffset);
             }
             cmd.SetComputeIntParams(m_Cull, Ids.Iteration, 0, slot, debugMode, DebugExpandMode);
@@ -1505,7 +1541,8 @@ namespace VGeo
             // expansion bins -> indexed indirect draws of the arena; resolve bins of visibility-buffer
             // cameras -> procedural indirect tile draws (args written by VgClassify.compute)
             // shadow-raster splits: two procedural draws of their visible records replace the expansion of shadow bins (M6)
-            int indirectCount = 0, proceduralCount = 0;
+            // (the expansion of bins that may occlude comes first, in a range and on a batch layer of its own)
+            int indirectCount = 0, occluderCount = 0, proceduralCount = 0;
             for (int v = 0; v < subViews.Count; ++v)
             {
                 proceduralCount += ShadowRasterDrawCount(subViews[v]) + VsmCompositeDrawCount(subViews[v]);
@@ -1521,10 +1558,17 @@ namespace VGeo
                         if (IsRasterMotionBin(b))
                             proceduralCount++; // M11: + the copy of its raster motion
                         if (IsHybridDraw(subViews[v], b))
+                        {
                             indirectCount++; // PHRR P1: + its expanded large-triangle clusters
+                            occluderCount += m_BinOccluder[b] ? 1 : 0;
+                        }
                     }
                     else
-                        indirectCount++;
+                    {
+                        int count = HasPhase2Draw(subViews[v], b) ? 2 : 1;
+                        indirectCount += count;
+                        occluderCount += m_BinOccluder[b] ? count : 0;
+                    }
                 }
             }
             if (indirectCount + proceduralCount == 0)
@@ -1537,12 +1581,12 @@ namespace VGeo
                 UnsafeUtility.SizeOf<BatchDrawCommandProceduralIndirect>() * proceduralCount, UnsafeUtility.AlignOf<BatchDrawCommandProceduralIndirect>(), Allocator.TempJob);
             // M10: transparent bins sort by their owner instance's centre (3 floats per indirect command)
             float* sortingPositions = indirectCount == 0 ? null : (float*)UnsafeUtility.Malloc(sizeof(float) * 3 * indirectCount, 4, Allocator.TempJob);
-            int rangeCount = (indirectCount > 0 ? 1 : 0) + (proceduralCount > 0 ? 2 : 0); // M9: + a motion range
+            int rangeCount = (indirectCount > 0 ? 2 : 0) + (proceduralCount > 0 ? 2 : 0); // M9: + a motion range
             var ranges = (BatchDrawRange*)UnsafeUtility.Malloc(UnsafeUtility.SizeOf<BatchDrawRange>() * rangeCount, UnsafeUtility.AlignOf<BatchDrawRange>(), Allocator.TempJob);
             // raw-buffer mode binds the whole buffer; constant-buffer mode needs a window
             uint windowSize = m_RawBatchBuffers ? 0u : (uint)(m_VisibleInstances.count * 4);
 
-            int ci = 0, cp = 0;
+            int nextOccluder = 0, nextOther = occluderCount, cp = 0;
             for (int v = 0; v < subViews.Count; ++v)
             {
                 int slot = firstSlot + v;
@@ -1586,8 +1630,9 @@ namespace VGeo
                         {
                             // M11 programmable raster: the arena indices Expand wrote for this view, drawn
                             // by the visibility pass's VgVisBuffer renderer list (no HDRP pass is enabled)
+                            int ci = nextOther++;
                             sortingPositions[3 * ci + 0] = sortingPositions[3 * ci + 1] = sortingPositions[3 * ci + 2] = 0f;
-                            indirect[ci++] = new BatchDrawCommandIndirect
+                            indirect[ci] = new BatchDrawCommandIndirect
                             {
                                 flags = BatchDrawCommandFlags.None,
                                 batchID = PulledBatchFor(b),
@@ -1612,13 +1657,15 @@ namespace VGeo
                     bool pulled = IsPulledBin(b) && !debug; // M10: the arena's indices are pulled-vertex IDs
                     bool sorted = IsTransparent(m_BinMaterials[b]);
                     var center = m_BinOwner[b] >= 0 ? (Vector3)m_Instances[m_BinOwner[b]].worldSphere : Vector3.zero;
-                    sortingPositions[3 * ci + 0] = center.x;
-                    sortingPositions[3 * ci + 1] = center.y;
-                    sortingPositions[3 * ci + 2] = center.z;
-                    indirect[ci] = new BatchDrawCommandIndirect
+                    ref int next = ref (m_BinOccluder[b] ? ref nextOccluder : ref nextOther);
+                    int i = next++;
+                    sortingPositions[3 * i + 0] = center.x;
+                    sortingPositions[3 * i + 1] = center.y;
+                    sortingPositions[3 * i + 2] = center.z;
+                    indirect[i] = new BatchDrawCommandIndirect
                     {
                         flags = sorted ? BatchDrawCommandFlags.HasSortingPosition : BatchDrawCommandFlags.None,
-                        sortingPosition = 3 * ci,
+                        sortingPosition = 3 * i,
                         batchID = pulled ? PulledBatchFor(b) : m_BatchID,
                         materialID = pulled ? m_BinPulledIds[b] : debug ? debugMaterial.Value : m_BinMaterialIds[b],
                         meshID = m_ArenaMeshID,
@@ -1632,7 +1679,17 @@ namespace VGeo
                         indirectArgsBufferHandle = m_DrawArgs.bufferHandle,
                         indirectArgsBufferOffset = (uint)((slot * m_BinCapacity + b) * GraphicsBuffer.IndirectDrawIndexedArgs.size),
                     };
-                    ci++;
+                    if (HasPhase2Draw(subViews[v], b) && !IsResolveDraw(subViews[v], b))
+                    {
+                        // M4: what phase 2 recovers of the bin (args written in the visibility pass)
+                        int i2 = next++;
+                        sortingPositions[3 * i2 + 0] = center.x;
+                        sortingPositions[3 * i2 + 1] = center.y;
+                        sortingPositions[3 * i2 + 2] = center.z;
+                        indirect[i2] = indirect[i];
+                        indirect[i2].sortingPosition = 3 * i2;
+                        indirect[i2].indirectArgsBufferOffset = (uint)(((subViews[v].phase2Slot1 - 1) * m_BinCapacity + b) * GraphicsBuffer.IndirectDrawIndexedArgs.size);
+                    }
                 }
             }
 
@@ -1663,11 +1720,15 @@ namespace VGeo
                 UnsafeUtility.Free(sorted, Allocator.Temp);
             }
             int staticProcedural = proceduralCount - motionCount;
+            var expansionFilter = filter;
+            expansionFilter.batchLayer = k_ExpansionLayer;
             var motionFilter = filter;
             motionFilter.motionMode = MotionVectorGenerationMode.Object;
             int r = 0;
-            if (indirectCount > 0)
-                ranges[r++] = new BatchDrawRange { drawCommandsType = BatchDrawCommandType.Indirect, drawCommandsBegin = 0, drawCommandsCount = (uint)indirectCount, filterSettings = filter };
+            if (occluderCount > 0)
+                ranges[r++] = new BatchDrawRange { drawCommandsType = BatchDrawCommandType.Indirect, drawCommandsBegin = 0, drawCommandsCount = (uint)occluderCount, filterSettings = expansionFilter };
+            if (indirectCount > occluderCount)
+                ranges[r++] = new BatchDrawRange { drawCommandsType = BatchDrawCommandType.Indirect, drawCommandsBegin = (uint)occluderCount, drawCommandsCount = (uint)(indirectCount - occluderCount), filterSettings = filter };
             if (staticProcedural > 0)
                 ranges[r++] = new BatchDrawRange { drawCommandsType = BatchDrawCommandType.ProceduralIndirect, drawCommandsBegin = 0, drawCommandsCount = (uint)staticProcedural, filterSettings = filter };
             if (motionCount > 0)
@@ -1695,5 +1756,8 @@ namespace VGeo
 
         // PHRR P1 hybrid direct raster: a visibility-buffer camera also draws the expanded clusters of a direct-capable resolve bin
         bool IsHybridDraw(in SubView v, int bin) => v.hybrid && (m_BinFlags[bin] & BinFlagDirect) != 0;
+
+        // M4: phase 2 of the camera can expand clusters of the (not resolved) bin
+        bool HasPhase2Draw(in SubView v, int bin) => v.phase2Slot1 > 0 && (m_BinFlags[bin] & BinFlagOccludable) != 0;
     }
 }

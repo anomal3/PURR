@@ -22,7 +22,8 @@ namespace VGeo
         public uint tangentAngleBits;
         public float uvScaleX, uvScaleZ; // M8: uv0 = position.xz * scale when FlagUvFromXZ (terrain)
         public int positionPrecisionXZ;  // M8: quantisation of x and z (= positionPrecision for regular meshes)
-        public uint pad0, pad1, pad2;
+        public uint clusterCount;        // of all LOD levels (M4 statistics)
+        public float lodClusters, lodSlope; // M4 statistics: clusters drawn at a LOD error (VgLodCut.FitClusterCount)
 
         public const int Stride = 80;
         public const uint FlagUvFromXZ = 1u << 16; // runtime-only mesh flag (VgFormat.hlsl VG_MESH_UV_FROM_XZ)
@@ -55,7 +56,7 @@ namespace VGeo
         public const uint FlagEnabled = 1u;
         public const uint FlagShadows = 2u;
         public const uint FlagMirrored = 4u;
-        public const uint FlagOccludable = 8u; // M4: every material bin is resolve-capable (HZB-tested)
+        public const uint FlagOccludable = 8u; // M4: phase 2 can draw every material bin (instance and BVH nodes HZB-tested)
         public const uint FlagMoving = 16u;    // M9: prevLocalToWorld differs from localToWorld
         public const uint FlagDensityLod = 32u; // M11: thinned out with distance (VgFormat.hlsl VgDensityLodScale)
 

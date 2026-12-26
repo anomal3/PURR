@@ -111,8 +111,10 @@ namespace VGeo
                 var ti = math.transpose(inv);
                 d.l0 = tm.c0; d.l1 = tm.c1; d.l2 = tm.c2;
                 d.w0 = ti.c0; d.w1 = ti.c1; d.w2 = ti.c2;
-                float3 scale = new float3(math.length(m.c0.xyz), math.length(m.c1.xyz), math.length(m.c2.xyz));
-                d.maxScale = math.cmax(scale);
+                // VgLodCut.MaxScale
+                float3 x = m.c0.xyz, y = m.c1.xyz, z = m.c2.xyz;
+                float xy = math.abs(math.dot(x, y)), xz = math.abs(math.dot(x, z)), yz = math.abs(math.dot(y, z));
+                d.maxScale = math.sqrt(math.cmax(new float3(math.lengthsq(x) + xy + xz, math.lengthsq(y) + xy + yz, math.lengthsq(z) + xz + yz)));
                 float3 c = math.transform(m, bounds[i].xyz);
                 d.sphere = new float4(c, bounds[i].w * d.maxScale);
                 d.mirrored = math.determinant(new float3x3(m.c0.xyz, m.c1.xyz, m.c2.xyz)) < 0f ? 1 : 0;

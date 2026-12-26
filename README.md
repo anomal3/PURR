@@ -11,7 +11,8 @@ PHRR's features are ported here, together with what URP lacks.
   property names and keywords as HDRP's Lit, so HDRP materials switch over as they are
   (Tools > PURR > Convert Materials to PURR Lit, also for URP Lit materials).
 * Physical light units and camera exposure (volume component **PURR/Exposure**), **PURR GI** (ray-traced probes,
-  **PURR/Global Illumination**), **VGeo** virtual geometry (folder `VGeo`).
+  **PURR/Global Illumination**), **VGeo** virtual geometry (folder `VGeo`) with
+  [occlusion culling of clusters](VGeo/Documentation~/OcclusionCulling.md) (video and numbers there).
 * **PURR Grass** - grass over a whole terrain, generated on the GPU every frame (no stored blades, no DOTS): distance
   thinning, wind, pressing down by **PURR Grass Interactor** objects, cut out by a painted density mask, terrain layers
   and holes, and **PURR Grass Cutter** volumes at runtime (GameObject > Rendering > PURR Grass).

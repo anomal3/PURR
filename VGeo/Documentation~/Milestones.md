@@ -2022,3 +2022,32 @@ editor yet: FullUp ships it off by default until measured in a player.
 
 **Next**: batched culling of the splits of one light (all faces of a point light in one set of dispatches), motion vectors
 of the URP resolve (TAA with moving VG instances), Simple Lit / Shader Graph resolves, URP terrain.
+
+## M4 on URP: occlusion culling complete (PURR 0.57, 2026-12-26)
+
+**Why**: hidden geometry should cost nothing, as in Nanite. M4 had the two phases since HDRP, but on URP it hid little: the hybrid
+direct raster draws the large triangles of near walls with the material's own passes, after the visibility pass. Phase 2 did not
+have their depth and brought everything behind them back in every frame. Expanded materials were not culled at all.
+
+**What**: depth of VG's expansion (batch layer 26) and of regular opaque renderers ahead of phase 2; expanded bins culled per
+cluster and recovered through a second view slot; indirect phase 2 (empty when nothing was deferred); exact sphere projection;
+throttle by an estimate of the hidden clusters (`VgLodCut.FitClusterCount`: power law through the LOD levels; 57 900 estimated
+against 67 900 saved in the street); a list of shaders that may be culled, others by tag. Reviewed by two independent passes
+(GPU, C#); their findings (sheared bounds, float precision far from the origin, Shader Graphs with hidden vertex animation, ZTest
+Less against the own early depth, stale history) are fixed.
+
+**Results** (RTX 3060, 1080p, time between frames, medians of alternating blocks; hybrid direct raster, automatic throttle):
+
+| Scene | off ms | on ms | clusters | M triangles |
+|---|---|---|---|---|
+| Street, flight (9 x 300 positions) | 6.12 | 2.71 | 69 100 -> 6 900 | 7.41 -> 0.75 |
+| Street, still | 5.40 | 2.41 | 74 900 -> 7 000 | 7.98 -> 0.75 |
+| Street, houses are MeshRenderers | 4.40 | 1.47 | 60 400 -> 480 | 6.46 -> 0.05 |
+| Open field | 8.69 | 8.71 (without throttle +0.16) | 65 900 | 5.31 |
+
+Gain about 0.05 ms per 1000 hidden clusters: break-even near 4000, `occlusionMinHiddenClusters` 3000 (the estimate is low).
+Unity's GPU `Recorder` was useless at this load (the same 2.250 ms in unrelated passes, totals of a tenth of the frame), hence the
+time between frames. Tests 75 of 75; the images are equal in still views, and in the first frame after a sudden cut or a removed
+wall up to 0.07 % of the pixels change shade (recovered large-triangle clusters go through the resolve instead of their own pass).
+
+**Next**: occlusion culling of shadow splits on URP, MSAA cameras (expansion only), measurements on real levels.

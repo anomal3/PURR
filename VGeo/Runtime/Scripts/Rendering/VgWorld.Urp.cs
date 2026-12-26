@@ -13,14 +13,17 @@ namespace VGeo
     // from beginCameraRendering (no renderer feature has to be added to the renderer assets):
     //
     //   "VGeo Visibility Buffer"   BeforeRenderingPrePasses, right after the camera targets are cleared:
-    //                              occluder depth of regular opaque renderers (M4), phase-1 raster into the
-    //                              visibility buffer + URP's camera depth attachment, software raster (M5),
-    //                              phase 2 against the HZB of that depth (M4), tile classification (M3)
+    //                              phase-1 raster into the visibility buffer + URP's camera depth attachment,
+    //                              software raster (M5), tile classification (M3). With occlusion culling (M4):
+    //                              first the depth of the frame's other occluders - VG's expanded clusters and
+    //                              regular opaque renderers -, after the raster phase 2 against the HZB of it all.
+    //                              A camera without visibility-buffer materials only runs the culling part
     //   URP's own passes           the resolve twins (Hidden/VGeo/URP/LitResolve) draw the bins' tiles in
     //                              the GBuffer pass (deferred), the opaque pass (forward / Forward+) and the
     //                              depth / depth-normals prepasses; every later pass sees VG depth
     //   "VGeo Occlusion History"   AfterRenderingOpaques: HZB of the complete opaque depth, the camera's
     //                              phase-1 occluders of the next frame (M4)
+    //                              (both skip the M4 work while the view hides next to nothing: occlusionAutoThrottle)
     //
     // Shadows: URP renders shadow maps before the camera's depth exists, so splits are culled at BRG time
     // (no receiver culling); shadow-capable bins use the URP sub-shader of Hidden/VGeo/ShadowRaster.
@@ -79,8 +82,13 @@ namespace VGeo
             if (camera.cameraType != CameraType.Game && camera.cameraType != CameraType.SceneView)
                 return;
             var data = camera.GetUniversalAdditionalCameraData();
-            if (data == null || !(data.scriptableRenderer is UniversalRenderer renderer))
+            var renderer = data != null ? data.scriptableRenderer as UniversalRenderer : null;
+            if (renderer == null || data.renderType != CameraRenderType.Base)
+            {
+                // known before the camera is culled: one that changed since its last frame would cull for passes it never runs
+                m_CameraBlockers[camera] = renderer == null ? "not a Universal Renderer" : "overlay camera";
                 return;
+            }
             renderer.EnqueuePass(m_UrpVisibilityPass);
             renderer.EnqueuePass(m_UrpHistoryPass);
         }
@@ -152,8 +160,9 @@ namespace VGeo
             public VgWorld world;
             public Camera camera;
             public TextureHandle depth;
-            public RendererListHandle occluders;
-            public bool drawOccluders;
+            public RendererListHandle expandedOccluders, rendererOccluders; // M4 depth before the raster
+            public bool phase2, drawRendererOccluders;
+            public bool raster; // false: no material uses the visibility buffer, the pass only culls (M4)
             public int width, height;
             public VgSwView swView;
         }
@@ -174,6 +183,9 @@ namespace VGeo
             var camera = cameraData.camera;
             m_CameraBlockers[camera] = UrpFrameBlocker(renderGraph, cameraData, resourceData);
             if (m_CameraBlockers[camera] != null || !m_VisCameras.TryGetValue(camera, out var view) || m_PagePool == null)
+                return;
+            bool phase2 = view.view.occPhase1 && !view.view.frozen;
+            if (!m_AnyResolveBin && !phase2)
                 return;
 
             var depthDesc = renderGraph.GetTextureDesc(resourceData.activeDepthTexture);
@@ -197,23 +209,25 @@ namespace VGeo
                 data.height = Mathf.Min(data.height, depthDesc.height);
                 builder.UseTexture(data.depth, AccessFlags.ReadWrite);
 
-                // M4: regular opaque renderers occlude VG in the raster and in the phase-2 HZB; VG's own draws
-                // (batch layer k_BatchLayer) and the GPU Resident Drawer's indirect draws (their instance
-                // culling of this frame runs later) stay out
-                data.drawOccluders = view.view.occlusion && m_Settings.occlusionFromMeshRenderers;
-                if (data.drawOccluders)
+                data.raster = m_AnyResolveBin;
+                data.phase2 = phase2;
+                if (phase2)
                 {
+                    // M4: what URP draws after this pass and phase 2 has to know of: VG's expanded clusters (the large
+                    // triangles of the hybrid direct raster are the walls next to the camera) and regular opaque renderers
+                    // (not the GPU Resident Drawer's indirect draws: their instance culling of this frame runs later)
                     var renderingData = frameData.Get<UniversalRenderingData>();
-                    var desc = new RendererListDesc(s_UrpDepthTags, renderingData.cullResults, camera)
+                    int layers = camera.cullingMask & renderingData.opaqueLayerMask;
+                    data.expandedOccluders = OccluderList(renderGraph, renderingData, camera, layers, 1u << k_ExpansionLayer);
+                    builder.UseRendererList(data.expandedOccluders);
+                    layers &= m_Settings.occluderLayers;
+                    data.drawRendererOccluders = m_Settings.occlusionFromMeshRenderers && layers != 0;
+                    if (data.drawRendererOccluders)
                     {
-                        renderQueueRange = m_Settings.occluderAlphaTested ? RenderQueueRange.opaque : new RenderQueueRange(RenderQueueRange.opaque.lowerBound, (int)RenderQueue.AlphaTest - 1),
-                        sortingCriteria = SortingCriteria.CommonOpaque,
-                        stateBlock = s_UrpNoColorWrites,
-                        layerMask = camera.cullingMask,
-                        batchLayerMask = ~((1u << k_BatchLayer) | (1u << 28)),
-                    };
-                    data.occluders = renderGraph.CreateRendererList(desc);
-                    builder.UseRendererList(data.occluders);
+                        data.rendererOccluders = OccluderList(renderGraph, renderingData, camera, layers,
+                            ~((1u << k_ExpansionLayer) | (1u << k_BatchLayer) | (1u << 28)));
+                        builder.UseRendererList(data.rendererOccluders);
+                    }
                 }
 
                 builder.AllowPassCulling(false);
@@ -222,6 +236,21 @@ namespace VGeo
                     d.world.RenderUrpVisibility(CommandBufferHelpers.GetNativeCommandBuffer(ctx.cmd), d));
             }
         }
+
+        // depth-only draws of the opaque renderers of some layers / batch layers
+        RendererListHandle OccluderList(RenderGraph renderGraph, UniversalRenderingData renderingData, Camera camera, int layers, uint batchLayers)
+        {
+            return renderGraph.CreateRendererList(new RendererListDesc(s_UrpDepthTags, renderingData.cullResults, camera)
+            {
+                renderQueueRange = m_Settings.occluderAlphaTested ? RenderQueueRange.opaque : new RenderQueueRange(RenderQueueRange.opaque.lowerBound, (int)RenderQueue.AlphaTest - 1),
+                sortingCriteria = SortingCriteria.CommonOpaque,
+                stateBlock = s_UrpNoColorWrites,
+                layerMask = layers,
+                batchLayerMask = batchLayers,
+            });
+        }
+
+        static readonly int s_NoTarget = Shader.PropertyToID("_VgNoTarget");
 
         void RenderUrpVisibility(CommandBuffer cmd, UrpVisibilityData d)
         {
@@ -232,15 +261,31 @@ namespace VGeo
             SetUrpTextureKeywords(true);
             RTHandle depth = d.depth;
             int width = d.width, height = d.height;
-            var visBuffer = UrpVisBuffer(d.camera, depth.rt.width, depth.rt.height);
-            EnsureTileList(width, height);
-
-            CoreUtils.SetRenderTarget(cmd, visBuffer, depth, ClearFlag.Color, Color.clear);
-            if (d.drawOccluders)
+            RTHandle visBuffer = null;
+            if (d.raster)
+            {
+                visBuffer = UrpVisBuffer(d.camera, depth.rt.width, depth.rt.height);
+                EnsureTileList(width, height);
+                CoreUtils.SetRenderTarget(cmd, visBuffer, depth, ClearFlag.Color, Color.clear);
+            }
+            else
+                CoreUtils.SetRenderTarget(cmd, depth, ClearFlag.None);
+            if (d.phase2)
             {
                 cmd.BeginSample(OccluderSampler);
-                cmd.DrawRendererList(d.occluders);
+                cmd.DrawRendererList(d.expandedOccluders);
+                if (d.drawRendererOccluders)
+                    cmd.DrawRendererList(d.rendererOccluders);
                 cmd.EndSample(OccluderSampler);
+            }
+            if (!d.raster)
+            {
+                // phase 2 reads the depth: some other target is bound meanwhile
+                cmd.GetTemporaryRT(s_NoTarget, 1, 1, 0);
+                cmd.SetRenderTarget(s_NoTarget);
+                RecordPhase2(cmd, depth, view.view, view.slot, width, height);
+                cmd.ReleaseTemporaryRT(s_NoTarget);
+                return;
             }
 
             DrawRaster(cmd, view.view, view.slot, 0);
@@ -248,7 +293,7 @@ namespace VGeo
                 RenderSoftware(cmd, visBuffer, depth, view.view, view.slot, 0, width, height, d.swView);
 
             // M4 phase 2: HZB of the phase-1 depth, re-test deferred work, raster what became visible
-            if (view.view.occPhase1 && !view.view.frozen)
+            if (d.phase2)
             {
                 CoreUtils.SetRenderTarget(cmd, visBuffer, ClearFlag.None); // depth is read by VG.BuildHZB
                 RecordPhase2(cmd, depth, view.view, view.slot, width, height);
@@ -268,7 +313,7 @@ namespace VGeo
             var cameraData = frameData.Get<UniversalCameraData>();
             var resourceData = frameData.Get<UniversalResourceData>();
             var camera = cameraData.camera;
-            if (!m_VisCameras.TryGetValue(camera, out var entry) || !entry.view.occlusion || entry.view.frozen)
+            if (!m_VisCameras.TryGetValue(camera, out var entry) || !entry.view.occBuildHistory || entry.view.frozen)
                 return;
             if (m_CameraBlockers.TryGetValue(camera, out var blocker) && blocker != null)
                 return; // the visibility pass did not run this frame
@@ -299,6 +344,7 @@ namespace VGeo
             RTHandle depth = d.depth;
             BuildHzb(cmd, depth, history);
             history.valid = true;
+            history.builtTick = history.tick;
         }
     }
 

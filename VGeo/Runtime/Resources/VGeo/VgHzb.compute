@@ -1,15 +1,14 @@
 // M4 hierarchical Z ("VG.BuildHZB"): farthest-depth pyramid of a camera depth buffer, stored in a
 // structured buffer. Level 0 is (power of two >= ceil(W/2)) x (power of two >= ceil(H/2)); level L
 // halves it (min 1). Texel t of level L covers exactly pixels [t * 2^(L+1), (t+1) * 2^(L+1)).
-// Pixels outside the screen count as the far plane, so they never occlude.
+// Pixels outside the screen repeat the screen's edge (like texels outside a level that is already 1 wide or high): nothing
+// is drawn there, so they must not make the texels along the right and bottom edge see past every occluder.
 // Layout: levels are consecutive, row-major (see HzbLevelOffset in VgCull.compute).
 //
 // Each 16x16 group writes 4-5 levels at once through groupshared memory (1024^2 level 0: 3
 // dispatches instead of 11):
 //   FromDepth   level 0 from 2x2 depth pixels per thread, then levels 1..4
 //   Downsample  levels S+1..S+4 from level S (_HzbLevel.x)
-// Texels outside a level (a dimension already at 1) hold the far value, exactly as a sequential
-// 2x2 reduction with out-of-range sources at the far plane.
 
 #pragma kernel FromDepth
 #pragma kernel Downsample
@@ -29,7 +28,7 @@ RWStructuredBuffer<float> VG_HzbOut;
 
 uint4 _HzbSize;    // xy: level-0 size, zw: screen size (pixels)
 uint4 _HzbLevel;   // x: source level (Downsample), y: level count
-float4 _HzbParams; // x: far value (0 reversed Z, 1 otherwise), y: reversed Z
+float4 _HzbParams; // y: reversed Z
 
 groupshared float gs_Hzb[TILE * TILE];
 
@@ -56,9 +55,7 @@ uint LevelOffset(uint level)
 
 float LoadDepth(uint2 p)
 {
-    if (p.x >= _HzbSize.z || p.y >= _HzbSize.w)
-        return _HzbParams.x;
-    return VG_LOAD_DEPTH(p);
+    return VG_LOAD_DEPTH(min(p, _HzbSize.zw - 1));
 }
 
 // gs_Hzb holds level `level` for this group's 16x16 texels at p: writes levels level+1..level+4
@@ -89,13 +86,10 @@ void ReduceGroup(uint level, uint2 p, uint2 gtid)
 void FromDepth(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
 {
     uint2 t = gid.xy * TILE + gtid.xy;
-    float d = _HzbParams.x;
+    uint2 p = t * 2;
+    float d = Farthest(Farthest(LoadDepth(p), LoadDepth(p + uint2(1, 0))), Farthest(LoadDepth(p + uint2(0, 1)), LoadDepth(p + uint2(1, 1))));
     if (t.x < _HzbSize.x && t.y < _HzbSize.y)
-    {
-        uint2 p = t * 2;
-        d = Farthest(Farthest(LoadDepth(p), LoadDepth(p + uint2(1, 0))), Farthest(LoadDepth(p + uint2(0, 1)), LoadDepth(p + uint2(1, 1))));
         VG_HzbOut[t.y * _HzbSize.x + t.x] = d;
-    }
     gs_Hzb[gtid.y * TILE + gtid.x] = d;
     ReduceGroup(0, t, gtid.xy);
 }
@@ -106,10 +100,7 @@ void Downsample(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     uint level = _HzbLevel.x;
     uint2 size = LevelSize(level);
     uint2 t = gid.xy * TILE + gtid.xy;
-    // (if, not ?:: HLSL evaluates both sides - the tile's edge threads read past the level, the last levels past the buffer)
-    float v = _HzbParams.x;
-    if (t.x < size.x && t.y < size.y)
-        v = VG_HzbOut[LevelOffset(level) + t.y * size.x + t.x];
-    gs_Hzb[gtid.y * TILE + gtid.x] = v;
+    uint2 c = min(t, size - 1); // the tile's edge threads lie past the level
+    gs_Hzb[gtid.y * TILE + gtid.x] = VG_HzbOut[LevelOffset(level) + c.y * size.x + c.x];
     ReduceGroup(level, t, gtid.xy);
 }

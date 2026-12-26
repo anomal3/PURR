@@ -438,12 +438,18 @@ namespace VGeo
 #endif
         }
 
-        // Culling callback: a deferred split only gets empty args (valid if the pass never runs).
-        void RecordShadowPlaceholder(CommandBuffer cmd, in SubView v, int slot)
+        // empty draw args and statistics of a view slot filled later in the frame
+        void RecordEmptyView(CommandBuffer cmd, in SubView v, int slot)
         {
             SetViewConstants(cmd, v, slot, 0);
             BindAll(cmd, k_ClearShadowView);
             cmd.DispatchCompute(m_Cull, k_ClearShadowView, 1, 1, 1);
+        }
+
+        // Culling callback: a deferred split only gets empty args (valid if the pass never runs).
+        void RecordShadowPlaceholder(CommandBuffer cmd, in SubView v, int slot)
+        {
+            RecordEmptyView(cmd, v, slot);
             if (v.camera == null)
                 return;
             if (!m_PendingShadows.TryGetValue(v.camera, out var list))

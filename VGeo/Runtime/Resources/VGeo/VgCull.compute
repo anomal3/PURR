@@ -24,11 +24,16 @@
 //   phase 1 (culling callback): instances, nodes and clusters are tested against the camera's
 //     previous-frame HZB; occluded items are appended to the camera's deferred lists
 //     (VG_OccludedInstances / Nodes / Clusters) instead of being dropped.
-//   phase 2 (PHRR's visibility pass, after the phase-1 raster and VgHzb.compute): BeginPhase2 restores the
-//     view's visible counts, CullDeferredInstances + SeedDeferredNodes restart traversal from the
-//     deferred items, CullClusters / CullDeferredClusters test against the current HZB, and
-//     FinishPhase2 writes the phase-2 raster args. Nothing is deferred in phase 2.
-// Only instances flagged VG_INSTANCE_OCCLUDABLE (every material bin resolve-capable) are tested.
+//   phase 2 (the pipeline's visibility pass, after the phase-1 raster): BeginPhase2 restores the
+//     view's visible counts and writes the args of everything after it (nothing deferred: no work at
+//     all, not even the HZB), VgHzb.compute reduces the current depth, CullDeferredInstances +
+//     SeedDeferredNodes restart traversal from the deferred items, CullClusters / CullDeferredClusters
+//     test against the current HZB, and FinishPhase2 writes the phase-2 raster args. Nothing is
+//     deferred in phase 2. Recovered clusters of bins the view expands (alpha test, shaders without a
+//     resolve) are expanded into draws of their own (AllocateBins .. FinishExpand again, with the args
+//     of the view's phase-2 slot): URP draws them after the visibility pass.
+// Instances and nodes are tested when every material bin of the instance is VG_BIN_OCCLUDABLE
+// (VG_INSTANCE_OCCLUDABLE), clusters by their own bin.
 //
 // Shadow views (M6):
 //   * receiver culling (_OccConfig.x = 3): VG_Hzb holds the split's receiver pyramid (farthest
@@ -167,6 +172,7 @@ uint DebugId(uint mode, uint4 vis, VgCluster c, VgMeshGpu mesh)
 #define C_DISPATCH_DEFERRED_CLUSTERS 28  // 3 uints (phase 2)
 #define C_SHADOW_TRIS 32        // M6: 2 uints, triangles of shadow raster lists 0 / 1
 #define C_SHADOW_CURSOR 34      // M6: 2 uints, index write cursors of the lists
+#define C_EXPAND_FIRST 39       // first entry of list 3 Expand works on (phase 2: the entries phase 1 expanded are skipped)
 #define C_COUNT 40
 #define C_DISPATCH_BATCH 36     // batched splits: 3 uints, CompactShadow over all splits (split 0 block)
 
@@ -177,6 +183,17 @@ uint DebugId(uint mode, uint4 vis, VgCluster c, VgMeshGpu mesh)
 #define P_PHASE1_VISIBLE 3      // visible records after phase 1
 #define P_PHASE1_LIST 4         // 3 uints: raster list sizes after phase 1
 #define P_PHASE2_LIST 7         // 3 uints: entries added by phase 2
+#define P_PHASE1_EXPANDED 10    // expansion list size after phase 1
+#define P_PHASE2_EXPANDED 11    // entries added by phase 2
+#define P_HIDDEN_CLUSTERS 12    // estimate: clusters the deferred instances and nodes stand for
+
+// raster args of a view slot used by phase 2 (dispatch args, 4 uints apart; VgWorld.Occlusion.cs k_Phase2*)
+#define R_GATE 24               // (1, 1, 1) when anything was deferred
+#define R_DEFERRED_INSTANCES 28
+#define R_HZB_DEPTH 32          // VgHzb.compute FromDepth
+#define R_HZB_DOWN 36           // 3 dispatches of Downsample
+#define R_EXPAND_GATE 48        // (1, 1, 1) when phase 2 recovered clusters of expanded bins
+#define R_EXPAND_BINS 52        // FinishExpand
 
 #define STATS_PER_VIEW 16
 
@@ -214,14 +231,7 @@ uint ListIndex(uint list, uint slot) { return _ListConfig.x + (Batched() ? (g_Sp
 uint Ctr(uint c) { return c + g_Split * C_COUNT; }     // per-split counters (the shared traversal uses split 0's)
 uint BinSlot(uint b) { return b + g_Split * _Batch.w; } // per-split bin triangle counts / cursors
 
-float4 OccClip(float3 p)
-{
-    if (!Batched())
-        return mul(_OccViewProj, float4(p, 1.0));
-    VgSplitView v = VG_SplitViews[g_Split];
-    float4 q = float4(p, 1.0);
-    return float4(dot(v.occRows[0], q), dot(v.occRows[1], q), dot(v.occRows[2], q), dot(v.occRows[3], q));
-}
+float4 OccRow(uint i) { return Batched() ? VG_SplitViews[g_Split].occRows[i] : _OccViewProj[i]; }
 
 // arena counters
 #define A_VERTICES 0
@@ -250,7 +260,7 @@ RWStructuredBuffer<uint> VG_Stats;            // per stats slot: STATS_PER_VIEW 
 RWByteAddressBuffer VG_ArenaVertices;         // 48-byte vertices (see VgArena.cs)
 RWByteAddressBuffer VG_ArenaIndices;          // uint32
 RWStructuredBuffer<uint> VG_TriangleIds;       // M11: visibility ID per arena triangle of programmable bins (VgVisRaster.hlsl)
-RWStructuredBuffer<uint> VG_RasterArgs;       // per view slot 16 uints: IndirectDrawArgs phase 1 (single, double), phase 2 (single, double)
+RWStructuredBuffer<uint> VG_RasterArgs;       // per view slot 64 uints: IndirectDrawArgs phase 1 (single, double), phase 2 (single, double), dispatches
 StructuredBuffer<float> VG_Hzb;               // min-depth pyramid (VgHzb.compute)
 RWStructuredBuffer<uint> VG_PhaseState;       // 16 uints per camera region (P_*)
 RWStructuredBuffer<uint> VG_OccludedInstances;
@@ -353,48 +363,57 @@ uint HzbLevelOffset(uint level)
     return offset;
 }
 
+// Smallest and largest dot(u, p) / dot(v, p) over the points p of the sphere (all of it on the side dot(v, p) > 0): the
+// planes u - t v tangent to it. With the rows of a view-projection matrix, the exact bounds of the sphere's projection
+// on one axis, for perspective and orthographic views alike (the box around the sphere was up to 1.7x wider and nearer).
+float2 SphereRatioRange(float4 u, float4 v, float3 center, float radius)
+{
+    float a = dot(u, float4(center, 1.0)), b = dot(v, float4(center, 1.0));
+    float r2 = radius * radius;
+    float3 k = b * u.xyz - a * v.xyz;
+    float3 n = cross(u.xyz, v.xyz);
+    float mid = a * b - r2 * dot(u.xyz, v.xyz);
+    float e = radius * sqrt(max(dot(k, k) - r2 * dot(n, n), 0.0)); // = sqrt(mid^2 - d (a^2 - r^2 u.u)) without the cancellation
+    float d = b * b - r2 * dot(v.xyz, v.xyz);
+    return float2(mid - e, mid + e) / d;
+}
+
 // True when the world sphere is certainly behind the depth stored in VG_Hzb. Conservative: bounds
-// crossing the near plane or leaving the screen are visible (the frustum test owns them).
+// crossing the near plane are visible (the frustum test owns them).
 bool IsOccluded(float3 center, float radius)
 {
     bool reversedZ = _OccHzb.w != 0;
-    float2 ndcMin = 1e30;
-    float2 ndcMax = -1e30;
-    float nearest = reversedZ ? 0.0 : 1e30;
-    [unroll]
-    for (uint i = 0; i < 8; ++i)
-    {
-        float3 corner = center + radius * float3((i & 1) ? 1.0 : -1.0, (i & 2) ? 1.0 : -1.0, (i & 4) ? 1.0 : -1.0);
-        float4 clip = OccClip(corner);
-        if (clip.w <= 1e-5)
-            return false;
-        float3 ndc = clip.xyz / clip.w;
-        ndcMin = min(ndcMin, ndc.xy);
-        ndcMax = max(ndcMax, ndc.xy);
-        nearest = reversedZ ? max(nearest, ndc.z) : min(nearest, ndc.z);
-    }
+    bool receivers = _OccConfig.x == 3;
+    // float error of the projection: grows with the sphere and with its distance from the world's origin (kilometres away)
+    radius = radius * 1.001 + 3e-7 * dot(abs(center), 1.0);
+    float4 rowW = OccRow(3);
+    float extentW = radius * length(rowW.xyz);
+    // (a sphere that almost touches the camera's plane: the range below loses its precision)
+    if (dot(rowW, float4(center, 1.0)) - extentW <= max(1e-5, 2e-4 * extentW))
+        return false;
+    float2 ndcX = SphereRatioRange(OccRow(0), rowW, center, radius);
+    float2 ndcY = SphereRatioRange(OccRow(1), rowW, center, radius);
+    float2 ndcZ = SphereRatioRange(OccRow(2), rowW, center, radius);
+    float nearest = reversedZ ? ndcZ.y : ndcZ.x;
 
     // D3D-style viewport (y down); the projection already carries HDRP's render-to-texture flip.
     // One extra pixel on each side covers TAA jitter between the HZB and this test.
     float2 screen = _OccScreen.xy;
-    float2 pMin = float2(ndcMin.x * 0.5 + 0.5, 0.5 - ndcMax.y * 0.5) * screen - 1.0;
-    float2 pMax = float2(ndcMax.x * 0.5 + 0.5, 0.5 - ndcMin.y * 0.5) * screen + 1.0;
-    bool receivers = _OccConfig.x == 3;
-    if (pMin.x < 0 || pMin.y < 0 || pMax.x >= screen.x || pMax.y >= screen.y)
-    {
-        if (!receivers)
-            return false; // touches the screen border: HZB has no information outside
-        // shadow maps: only the part inside the split can shadow anything
-        pMin = max(pMin, 0.0);
-        pMax = min(pMax, screen - 1.0);
-        if (pMin.x > pMax.x || pMin.y > pMax.y)
-            return true; // outside the shadow map: renders nothing into it (the split planes may be far wider, e.g. HDRP's "Extend Shadow Culling")
-    }
+    float2 pMin = float2(ndcX.x * 0.5 + 0.5, 0.5 - ndcY.y * 0.5) * screen - 1.0;
+    float2 pMax = float2(ndcX.y * 0.5 + 0.5, 0.5 - ndcY.x * 0.5) * screen + 1.0;
+    // Off the screen nothing is drawn: only the part on it matters. Wholly outside: phase 1 knows nothing about it (last
+    // frame's screen), in phase 2 and in a shadow split it renders nothing (the split planes may be far wider, e.g. HDRP's
+    // "Extend Shadow Culling").
+    if (pMax.x < 0 || pMax.y < 0 || pMin.x >= screen.x || pMin.y >= screen.y)
+        return _OccConfig.x != 1;
+    pMin = max(pMin, 0.0);
+    pMax = min(pMax, screen - 1.0);
     uint2 a = (uint2)pMin;
     uint2 b = (uint2)pMax;
     uint size = max(b.x - a.x, b.y - a.y) + 1;
-    // level L texels cover 2^(L+1) pixels: pick the level where the rect spans <= 2 texels per axis
-    uint level = size <= 2 ? 0 : (uint)firstbithigh(size - 1);
+    // level L texels cover 2^(L+1) pixels: the level where the rect spans <= 3 texels per axis (one finer than the
+    // smallest that covers it with 2 x 2: big texels reach past the rect's edges and see what lies behind the occluder)
+    uint level = size <= 4 ? 0 : (uint)firstbithigh(size - 1) - 1;
     level = min(level, _OccHzb.z - 1);
     uint width = max(_OccHzb.x >> level, 1u);
     uint height = max(_OccHzb.y >> level, 1u);
@@ -429,6 +448,17 @@ bool OcclusionTested(VgInstanceGpu inst)
     return _OccConfig.x == 3 ? cachedPages || !hlod : _OccConfig.x != 0 && (inst.flags & VG_INSTANCE_OCCLUDABLE) != 0;
 }
 
+// Phase 1 tests a moving instance where it was when the previous frame's depth was drawn: moving away from the camera it
+// would hide behind its own depth of that frame (drawn all the same, in phase 2).
+float3 OccludeeCenter(VgInstanceGpu inst, float3 center)
+{
+    if (_OccConfig.x != 1 || (inst.flags & VG_INSTANCE_MOVING) == 0)
+        return center;
+    float4 p = float4(center, 1.0);
+    float4 local = float4(dot(inst.worldToLocal0, p), dot(inst.worldToLocal1, p), dot(inst.worldToLocal2, p), 1.0);
+    return float3(dot(inst.prevLocalToWorld0, local), dot(inst.prevLocalToWorld1, local), dot(inst.prevLocalToWorld2, local));
+}
+
 // OcclusionTested and IsOccluded; skip: not tested (prefetch items). One function, not `OcclusionTested(inst) &&
 // IsOccluded(...)`: HLSL evaluates every operand of && - the HZB test ran for every instance, node and cluster of every
 // view, occlusion off too.
@@ -436,7 +466,16 @@ bool OcclusionCulled(VgInstanceGpu inst, float3 center, float radius, bool skip)
 {
     if (skip || !OcclusionTested(inst))
         return false;
-    return IsOccluded(center, radius);
+    return IsOccluded(OccludeeCenter(inst, center), radius);
+}
+
+// A cluster: its own bin decides (an instance with one bin phase 2 cannot draw still culls the clusters of its others).
+bool ClusterOcclusionCulled(VgInstanceGpu inst, uint binFlags, float3 center, float radius)
+{
+    bool tested = _OccConfig.x == 3 ? OcclusionTested(inst) : _OccConfig.x != 0 && (binFlags & VG_BIN_OCCLUDABLE) != 0;
+    if (!tested)
+        return false;
+    return IsOccluded(OccludeeCenter(inst, center), radius);
 }
 
 // Appends to a deferred list. Returns false when the list is full: the caller then treats the item
@@ -445,6 +484,14 @@ bool DeferItem(uint counter, out uint at)
 {
     InterlockedAdd(VG_PhaseState[_OccConfig.y + counter], 1, at);
     return at < _OccConfig.w;
+}
+
+// Statistics (occlusionAutoThrottle): about how many clusters a hidden instance or BVH node would have drawn, from the
+// mesh's cluster count at the LOD error (mesh space) and the node's share of the mesh; 0.6: not facing away.
+void CountHidden(VgMeshGpu mesh, float error, float share, uint most)
+{
+    float clusters = 0.6 * share * exp2(mesh.lodClusters - mesh.lodSlope * log2(max(error, 1e-9)));
+    InterlockedAdd(VG_PhaseState[_OccConfig.y + P_HIDDEN_CLUSTERS], (uint)clamp(clusters + 0.5, 0.0, (float)most));
 }
 
 // M5: small clusters entirely in front of the near plane are rasterised in software.
@@ -633,6 +680,9 @@ void ProcessInstance(uint i)
         if (DeferItem(P_DEFERRED_INSTANCES, slot))
         {
             VG_OccludedInstances[_OccConfig.z + slot] = i;
+            VgMeshGpu hidden = VG_Meshes[inst.meshIndex];
+            float unit = ProjectedError(sphere.xyz, 0.0, InstanceScale(inst) * inst.errorScale); // of an error of 1 in mesh space
+            CountHidden(hidden, 1.0 / max(unit, 1e-9), 1.0, hidden.clusterCount);
             return;
         }
     }
@@ -759,6 +809,9 @@ void TraverseNodes(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         if (DeferItem(P_DEFERRED_NODES, slot))
         {
             VG_OccludedNodes[_OccConfig.z + slot] = work;
+            // (a node belongs to one LOD level; those of the coarser levels are walked too, and hold far less)
+            float share = min(node.radius / max(mesh.boundsRadius, 1e-9), 1.0);
+            CountHidden(mesh, node.error, share * share, node.group >= 0 ? 32u : mesh.clusterCount);
             return;
         }
     }
@@ -890,7 +943,7 @@ void CullClusters(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
     }
 
     uint4 record = uint4(work.x, pageAddress, clusterInPage, bin);
-    if (OcclusionCulled(inst, center, radius, false))
+    if (ClusterOcclusionCulled(inst, binFlags, center, radius))
     {
         if (_OccConfig.x >= 2)
         {
@@ -955,14 +1008,16 @@ void AllocateBins(uint3 gid : SV_GroupID)
     VG_Stats[slot + 11] = 0;
     VG_Stats[slot + 12] = VG_Counters[Ctr(C_LIST2)];
     VG_Stats[slot + 13] = 0;
-    VG_Stats[slot + 14] = VG_Counters[Ctr(C_RECEIVER)];
+    VG_Stats[slot + 14] = occlusion ? VG_PhaseState[_OccConfig.y + P_HIDDEN_CLUSTERS] : VG_Counters[Ctr(C_RECEIVER)];
     VG_Stats[slot + 15] = _OccConfig.x == 3 ? 1 : 0;
 }
 
-// records of the view's expanded bins (AppendVisible, list 3)
+// records of the view's expanded bins (AppendVisible, list 3); phase 2: the ones it added
 uint ExpandListSize()
 {
-    return min(min(VG_Counters[Ctr(C_LIST3)], ListCapacity()), min(VG_Counters[Ctr(C_VISIBLE)], RecordCapacity()));
+    uint size = min(min(VG_Counters[Ctr(C_LIST3)], ListCapacity()), min(VG_Counters[Ctr(C_VISIBLE)], RecordCapacity()));
+    uint first = VG_Counters[Ctr(C_EXPAND_FIRST)];
+    return size > first ? size - first : 0;
 }
 
 [numthreads(1, 1, 1)]
@@ -1051,7 +1106,7 @@ void Expand(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
     uint item = LinearGroup(gid);
     bool active = item < ExpandListSize();
 
-    uint recordIndex = active ? VG_RasterListsIn[ListIndex(3, item)] : 0;
+    uint recordIndex = active ? VG_RasterListsIn[ListIndex(3, VG_Counters[Ctr(C_EXPAND_FIRST)] + item)] : 0;
     uint4 vis = active ? VG_VisibleIn[recordIndex] : uint4(0, 0, 0, 0);
     // list 3 holds only records to expand (AppendVisible): records of bins a view rasterises (resolve bins of
     // visibility-buffer views, shadow bins of shadow-raster views) are in lists 0-2, except the large-triangle clusters
@@ -1216,10 +1271,11 @@ void FinishExpand(uint3 id : SV_DispatchThreadID)
     VG_DrawArgs[a + 1] = count > 0 ? 1 : 0;
 }
 
-// Raster args per view slot (32 uints at _ViewConfig.z):
+// Raster args per view slot (64 uints at _ViewConfig.z):
 //   0 / 4    phase 1 hardware single / double-sided   IndirectDrawArgs (384, clusters, 0, 0)
 //   8 / 12   phase 2 hardware single / double-sided
 //   16 / 20  phase 1 / phase 2 software               dispatch args (x, y, 1), one group per cluster
+//   24 ..    phase 2's own dispatches (R_*)
 void WriteDrawArgs(uint a, uint instances)
 {
     // one instance per visible cluster, 128 triangles x 3 corners (unused triangles are culled in the VS)
@@ -1257,15 +1313,34 @@ void PrepareRaster(uint3 id : SV_DispatchThreadID)
         VG_PhaseState[_OccConfig.y + P_PHASE1_LIST + l] = ListSize(l);
         VG_PhaseState[_OccConfig.y + P_PHASE2_LIST + l] = 0;
     }
+    VG_PhaseState[_OccConfig.y + P_PHASE1_EXPANDED] = min(VG_Counters[Ctr(C_LIST3)], ListCapacity());
+    VG_PhaseState[_OccConfig.y + P_PHASE2_EXPANDED] = 0;
 }
 
-// ---- phase 2 (PHRR's visibility pass) ----------------------------------------------------------
+// ---- phase 2 (the pipeline's visibility pass) --------------------------------------------------
 
-[numthreads(1, 1, 1)]
+void WritePhase2Args(uint at, uint x, uint y)
+{
+    VG_RasterArgs[_ViewConfig.z + at + 0] = x;
+    VG_RasterArgs[_ViewConfig.z + at + 1] = y;
+    VG_RasterArgs[_ViewConfig.z + at + 2] = 1;
+}
+
+[numthreads(64, 1, 1)]
 void BeginPhase2(uint3 id : SV_DispatchThreadID)
 {
+    // the bins count what phase 2 adds to the expansion
+    for (uint b = id.x; b < _Counts.y; b += 64)
+    {
+        VG_BinTriangles[b] = 0;
+        VG_BinCursor[b] = 0;
+    }
+    if (id.x != 0)
+        return;
+
     for (uint i = 0; i < C_COUNT; ++i)
         VG_Counters[i] = 0;
+    VG_Counters[C_LIST3] = VG_Counters[C_EXPAND_FIRST] = VG_PhaseState[_OccConfig.y + P_PHASE1_EXPANDED];
     VG_Counters[C_VISIBLE] = VG_PhaseState[_OccConfig.y + P_PHASE1_VISIBLE];
     for (uint l = 0; l < 3; ++l)
         VG_Counters[C_LIST0 + l] = VG_PhaseState[_OccConfig.y + P_PHASE1_LIST + l];
@@ -1273,6 +1348,21 @@ void BeginPhase2(uint3 id : SV_DispatchThreadID)
     uint clusters = min(VG_PhaseState[_OccConfig.y + P_DEFERRED_CLUSTERS], _OccConfig.w);
     WriteDispatch(C_DISPATCH_DEFERRED_NODES, (nodes + 63) / 64);
     WriteDispatch(C_DISPATCH_DEFERRED_CLUSTERS, (clusters + 63) / 64);
+
+    // nothing deferred (open views): everything after this dispatch is empty
+    uint instances = min(VG_PhaseState[_OccConfig.y + P_DEFERRED_INSTANCES], _OccConfig.w);
+    uint any = instances + nodes + clusters > 0 ? 1 : 0;
+    WritePhase2Args(R_GATE, any, 1);
+    WritePhase2Args(R_DEFERRED_INSTANCES, (instances + 63) / 64, 1);
+    WritePhase2Args(R_HZB_DEPTH, any * ((_OccHzb.x + 15) / 16), (_OccHzb.y + 15) / 16);
+    for (uint k = 0; k < 3; ++k)
+    {
+        uint level = 4 + 4 * k;
+        bool used = level + 1 < _OccHzb.z;
+        WritePhase2Args(R_HZB_DOWN + 4 * k, used ? any * ((max(_OccHzb.x >> level, 1u) + 15) / 16) : 0, (max(_OccHzb.y >> level, 1u) + 15) / 16);
+    }
+    WritePhase2Args(R_EXPAND_GATE, 0, 1);
+    WritePhase2Args(R_EXPAND_BINS, 0, 1);
 }
 
 [numthreads(64, 1, 1)]
@@ -1321,6 +1411,10 @@ void CullDeferredClusters(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
 void FinishPhase2(uint3 id : SV_DispatchThreadID)
 {
     uint added[3];
+    uint expanded = ExpandListSize();
+    VG_PhaseState[_OccConfig.y + P_PHASE2_EXPANDED] = expanded;
+    WritePhase2Args(R_EXPAND_GATE, expanded > 0 ? 1 : 0, 1);
+    WritePhase2Args(R_EXPAND_BINS, expanded > 0 ? (_Counts.y + 63) / 64 : 0, 1);
     for (uint l = 0; l < 3; ++l)
     {
         uint before = VG_PhaseState[_OccConfig.y + P_PHASE1_LIST + l];
@@ -1333,7 +1427,7 @@ void FinishPhase2(uint3 id : SV_DispatchThreadID)
     WriteSwDispatch(_ViewConfig.z + 20, added[2]);
 
     uint slot = _Iteration.y * STATS_PER_VIEW;
-    VG_Stats[slot + 10] = added[0] + added[1] + added[2];
+    VG_Stats[slot + 10] = added[0] + added[1] + added[2] + expanded;
     VG_Stats[slot + 11] = VG_Counters[C_TRIANGLES];
     VG_Stats[slot + 13] = added[2];
     VG_Stats[slot + 4] |= VG_Counters[C_OVERFLOW];

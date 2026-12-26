@@ -786,3 +786,4 @@ from tarball, replacing URP) - the samples travel inside it; PURR_Samples.unityp
 * 2026-10-18: U43 - Package Manager samples for 7 features, Window > PURR > Feature Guide, tarball export (17.4.48).
 * 2026-10-19: U44 - PURR Water (HDRP's FFT water High, Gerstner Mobile, SSPR reflections, caustics, foam; +1.4 / +0.27 ms 1080p), PURR Underwater, PURR Water Drops, PURR Ray Tracing switch and status in the Graphics settings, FrameGen in English (17.4.49).
 * 2026-10-19: U45 - icons for the water, underwater, drops, clouds, local fog, planar probe, RT, SSS components; the package as .unitypackage too (17.4.50).
+* 2026-12-26: U51 - VGeo occlusion culling complete on URP: hidden clusters are not drawn (dense street 163 -> 369 FPS, open field unchanged; RTX 3060 1080p), video and page VGeo/Documentation~/OcclusionCulling.md (17.6.57).

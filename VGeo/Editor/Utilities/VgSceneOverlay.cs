@@ -93,7 +93,7 @@ namespace VGeo.Editor
                 if (v.softwareClusters + v.softwareClustersPhase2 > 0)
                     EditorGUILayout.LabelField($"   software raster: {v.softwareClusters + v.softwareClustersPhase2:N0} clusters", EditorStyles.miniLabel);
                 if (v.deferredClusters + v.deferredNodes + v.deferredInstances > 0)
-                    EditorGUILayout.LabelField($"   occlusion: deferred {v.deferredInstances:N0} inst / {v.deferredNodes:N0} nodes / {v.deferredClusters:N0} clusters, phase 2 +{v.phase2Clusters:N0}", EditorStyles.miniLabel);
+                    EditorGUILayout.LabelField($"   occlusion: deferred {v.deferredInstances:N0} inst / {v.deferredNodes:N0} nodes / {v.deferredClusters:N0} clusters, phase 2 +{v.phase2Clusters:N0}, about {v.hiddenClusters:N0} clusters hidden", EditorStyles.miniLabel);
             }
         }
 

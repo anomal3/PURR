@@ -190,8 +190,29 @@ Details that matter:
   meshes), phase 2 re-tests only what phase 1 deferred against an HZB of the current frame's
   depth, so the final image is identical to rendering without occlusion (tested). Regular opaque
   meshes are drawn depth-only before the VG raster so they occlude VG in phase 2 as well; without
-  that, everything hidden only by a MeshRenderer wall would come back in phase 2. Only instances
-  whose bins are all resolve-capable are tested (others would need a phase-2 expansion).
+  that, everything hidden only by a MeshRenderer wall would come back in phase 2. A cluster is tested
+  when phase 2 can draw its bin (`VG_BIN_OCCLUDABLE`), an instance and its BVH nodes when it can draw all
+  their bins. The bounds test projects the sphere exactly (tangent planes, no box around it) and reads at
+  most 3 x 3 texels of the level below the one that covers the rectangle.
+* **Occlusion on URP.** Three things differ from HDRP, whose depth prepass runs before the visibility pass:
+  the clusters the visibility buffer does not draw - the large triangles of the hybrid direct raster, usually
+  the walls next to the camera - reach URP's depth only later, so the visibility pass draws their depth first
+  (batch layer 26, then the regular renderers of `occluderLayers`); expanded bins (alpha-tested, transparent,
+  Simple Lit, custom shaders, `directRaster` All) are culled too (`occlusionExpanded`): phase 2 expands what it
+  recovers into the draw args of a second view slot, read by a second set of indirect draws; and a view that hides
+  too little stops paying for it (`occlusionAutoThrottle`: 8 measured frames below `occlusionMinHiddenClusters`, then
+  one try every 16 frames; hidden instances and BVH nodes count with the clusters their mesh draws at the LOD error,
+  `VgLodCut.FitClusterCount`).
+  When nothing was deferred, phase 2 and its HZB are empty indirect dispatches. Cameras with MSAA, XR cameras and
+  shadow maps have no occlusion culling on URP.
+* **Which expanded materials are culled (URP).** Hidden geometry may only be skipped when its material cannot show
+  behind the depth and does not move vertices out of the cluster's bounds; a material does not tell that of a Shader
+  Graph or custom shader. So the shaders that qualify are listed (`HiddenByDepth`: PURR/Lit, URP Lit, Complex Lit,
+  Simple Lit, Baked Lit, Unlit - without vertex displacement and tessellation, with ZTest LEqual / Equal, without a
+  distortion that ignores the depth), any other joins with the tag `"VGeoOccludable" = "True"` (in the sub-shader, or
+  `Material.SetOverrideTag`; in players call `VgWorld.RefreshMaterial` after a change), `"False"` exempts a material.
+  Only the expansion of these bins is drawn ahead as occluder depth too (batch layer 26, the others 27): a shader with
+  ZTest Less or without depth write would fail against it, or hide what it must not.
 * **Software raster (M5).** Clusters whose projected bounding sphere is smaller than
   `swRasterThreshold` pixels (and that do not approach the near plane) are rasterised by a compute
   shader: vertices projected once per cluster into group-shared memory, one thread per triangle,

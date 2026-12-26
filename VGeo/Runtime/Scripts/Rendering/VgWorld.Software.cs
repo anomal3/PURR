@@ -36,7 +36,7 @@ namespace VGeo
         /// <summary>GPU/CPU sampler around the software-to-visibility-buffer merge ("VG.MergeSW").</summary>
         public static readonly CustomSampler MergeSampler = CustomSampler.Create("VG.MergeSW", true);
 
-        const int k_RasterArgsStride = 32;          // uints per view slot (VgCull.compute)
+        const int k_RasterArgsStride = 64;          // uints per view slot (VgCull.compute)
         const int k_RasterLists = 4;                // lists per VG_Visible region (VgCull.compute ListIndex)
         const int k_SwDispatchPhase1 = 16 * 4;      // byte offsets inside a slot
         const int k_SwDispatchPhase2 = 20 * 4;

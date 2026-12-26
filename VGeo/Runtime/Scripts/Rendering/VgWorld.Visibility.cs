@@ -24,6 +24,7 @@ namespace VGeo
         const uint BinFlagDoubleSided = 2u;  // VG_BIN_DOUBLE_SIDED
         const uint BinFlagDirect = 256u;     // VG_BIN_DIRECT (PHRR P1 hybrid direct raster)
         const uint BinFlagVertexAnimated = 512u; // VG_BIN_VERTEX_ANIMATED (M-B: no per-triangle culling)
+        const uint BinFlagOccludable = 1024u; // VG_BIN_OCCLUDABLE (M4: phase 2 can draw the bin)
 
         /// <summary>GPU/CPU sampler around the visibility-buffer raster ("VG.RasterVisBuffer").</summary>
         public static readonly CustomSampler RasterSampler = CustomSampler.Create("VG.RasterVisBuffer", true);
@@ -62,6 +63,9 @@ namespace VGeo
         readonly List<Camera> m_DeadCameras = new List<Camera>();
         readonly List<int> m_BinSourceCrc = new List<int>();
         bool m_AnyResolveBin, m_AnyProgrammableBin;
+        bool m_AnyExpandedOccludable; // M4: a bin without a resolve that phase 2 can expand
+        readonly List<bool> m_BinOccluder = new List<bool>(); // M4: the depth of the bin's expansion may be drawn ahead of its other passes
+        static readonly int s_ZWrite = Shader.PropertyToID("_ZWrite");
         /// <summary>GPU/CPU sampler around the M11 programmable raster ("VG.RasterProgrammable").</summary>
         public static readonly CustomSampler ProgrammableSampler = CustomSampler.Create("VG.RasterProgrammable", true);
 #if VGEO_HDRP
@@ -346,18 +350,35 @@ namespace VGeo
 
         VgDirectRaster m_DirectRaster = (VgDirectRaster)(-1);
         int m_PulledSetting = -1;
+        int m_OcclusionExpandedSetting = -1;
 
         // settings that decide how bins draw: changed at runtime (tests, benchmarks), every live bin is refreshed
         void CheckDirectSettings()
         {
             int pulled = m_Settings.pulledMaterials ? 1 : 0;
-            if (m_Settings.directRaster == m_DirectRaster && pulled == m_PulledSetting)
+            int expanded = m_Settings.occlusionExpanded ? 1 : 0;
+            if (m_Settings.directRaster == m_DirectRaster && pulled == m_PulledSetting && expanded == m_OcclusionExpandedSetting)
                 return;
+            m_OcclusionExpandedSetting = expanded;
             m_DirectRaster = m_Settings.directRaster;
             m_PulledSetting = pulled;
             for (int b = 0; b < m_BinMaterials.Count; ++b)
                 if (m_BinRefCount[b] > 0)
                     RefreshBin(b);
+        }
+
+        /// <summary>
+        /// Re-reads how virtual geometry draws `material` after its shader, keywords, render queue, culling or
+        /// "VGeoOccludable" tag changed. For players: the editor notices changed materials by itself.
+        /// </summary>
+        public static void RefreshMaterial(Material material)
+        {
+            var world = s_Instance;
+            if (world == null || material == null)
+                return;
+            for (int b = 0; b < world.m_BinMaterials.Count; ++b)
+                if (world.m_BinRefCount[b] > 0 && world.m_BinMaterials[b] == material)
+                    world.RefreshBin(b);
         }
 
         void RefreshBin(int bin)
@@ -432,6 +453,12 @@ namespace VGeo
             // M-B: vertices moved by the material (vertex graph, SpeedTree wind) are not where the per-triangle test sees them
             if (MovesVertices(source) || BinHasWind(bin))
                 flags |= BinFlagVertexAnimated;
+            bool depthTested = HiddenByDepth(source);
+            if (BinOccludable(depthTested, flags))
+                flags |= BinFlagOccludable;
+            while (m_BinOccluder.Count <= bin)
+                m_BinOccluder.Add(false);
+            m_BinOccluder[bin] = depthTested && !(source.HasProperty(s_ZWrite) && source.GetFloat(s_ZWrite) < 0.5f);
             if (m_BinFlags[bin] != flags)
             {
                 m_BinFlags[bin] = flags;
@@ -460,7 +487,7 @@ namespace VGeo
                 PruneUrpVisBuffers();
 #endif
             }
-            m_AnyResolveBin = m_AnyProgrammableBin = m_AnyRasterMotionBin = false;
+            m_AnyResolveBin = m_AnyProgrammableBin = m_AnyRasterMotionBin = m_AnyExpandedOccludable = false;
             for (int b = 0; b < m_BinFlags.Count; ++b)
                 if (m_BinRefCount[b] > 0 && (m_BinFlags[b] & BinFlagResolve) != 0)
                 {
@@ -468,6 +495,8 @@ namespace VGeo
                     m_AnyProgrammableBin |= IsProgrammableBin(b);
                     m_AnyRasterMotionBin |= IsRasterMotionBin(b);
                 }
+                else if (m_BinRefCount[b] > 0 && (m_BinFlags[b] & BinFlagOccludable) != 0)
+                    m_AnyExpandedOccludable = true;
             if (!m_AnyResolveBin || m_PagePool == null)
                 return;
 
@@ -489,7 +518,7 @@ namespace VGeo
                 reason = "disabled in settings";
             else if (DebugView != VgDebugView.None)
                 reason = "debug view active";
-            else if (!m_AnyResolveBin)
+            else if (!m_AnyResolveBin && !(m_AnyExpandedOccludable && m_Settings.occlusionCulling)) // (its visibility pass then only culls)
                 reason = "no resolve-capable material";
             else if (m_RasterMaterial == null)
                 reason = "shaders missing";

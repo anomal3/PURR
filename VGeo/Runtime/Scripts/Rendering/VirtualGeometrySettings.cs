@@ -174,7 +174,7 @@ namespace VGeo
         [Range(1, 8)] public int maxVisibilityBufferCameras = 4;
         [Tooltip("Resolve tile list capacity as a multiple of the screen's 8x8 tile count (tiles containing several materials use several entries).")]
         [Range(1, 16)] public int resolveTileListFactor = 4;
-        [Tooltip("How visibility-buffer cameras draw opaque lit materials (PURR/Lit, URP Lit; HDRP/Lit in the HDRP fork - no alpha test, displacement or depth offset). Off: the visibility buffer. Hybrid: clusters whose triangles cover more than 'Direct Triangle Pixels' go through the material's own passes (URP: depth prepass + opaque / GBuffer pass; HDRP: depth prepass + GBuffer; vertex expansion), dense clusters keep the visibility buffer, whose resolve decodes the triangle again in every pixel. All: every cluster of those materials is expanded (a camera that sees no other visibility-buffer material skips the visibility buffer; no occlusion culling for them). Alpha-clipped / vertex-animated graphs (foliage) and resolve overrides (terrain) always keep the visibility buffer.")]
+        [Tooltip("How visibility-buffer cameras draw opaque lit materials (PURR/Lit, URP Lit; HDRP/Lit in the HDRP fork - no alpha test, displacement or depth offset). Off: the visibility buffer. Hybrid: clusters whose triangles cover more than 'Direct Triangle Pixels' go through the material's own passes (URP: depth prepass + opaque / GBuffer pass; HDRP: depth prepass + GBuffer; vertex expansion), dense clusters keep the visibility buffer, whose resolve decodes the triangle again in every pixel. All: every cluster of those materials is expanded (a camera that sees no other visibility-buffer material skips the visibility buffer; occlusion culling for them only on URP, with 'Occlusion Expanded'). Alpha-clipped / vertex-animated graphs (foliage) and resolve overrides (terrain) always keep the visibility buffer.")]
         public VgDirectRaster directRaster = VgDirectRaster.Hybrid;
         [Tooltip("Hybrid direct raster: projected area per triangle (pixels, of the cluster's bounding circle) above which a cluster is drawn directly.")]
         [Range(1f, 4096f)] public float directTrianglePixels = 16f;
@@ -237,13 +237,21 @@ namespace VGeo
         [Range(1, 128)] public int rvtBakesPerFrame = 16;
 
         [Header("Occlusion culling (M4)")]
-        [Tooltip("Two-phase HZB occlusion culling for visibility-buffer cameras: previous-frame HZB first, deferred work re-tested against the current frame's depth.")]
+        [Tooltip("Two-phase HZB occlusion culling for visibility-buffer cameras: clusters hidden in the previous frame's depth are skipped, then tested again against the current frame's depth, so nothing visible is ever missing.")]
         public bool occlusionCulling = true;
+        [Tooltip("URP: also cull the clusters the visibility buffer does not draw (alpha-tested, transparent, Simple Lit and custom materials; Direct Raster All). Known: PURR/Lit and URP's Lit, Complex Lit, Simple Lit, Baked Lit and Unlit. Shader Graphs and custom shaders are culled only with the tag \"VGeoOccludable\" = \"True\" (sub-shader tag or Material.SetOverrideTag), for shaders without vertex animation and with ZTest LEqual; \"False\" exempts a material. Each camera uses one more of 'Max Views Per Frame'.")]
+        public bool occlusionExpanded = true;
+        [Tooltip("Skip occlusion culling in views where it hides too little to pay for itself (open terrain): after a few such frames the camera only tries it again every 16 frames.")]
+        public bool occlusionAutoThrottle = true;
+        [Tooltip("Occlusion Auto Throttle: hidden clusters (about 100 triangles each, estimated) from which occlusion culling pays for its fixed cost, two depth pyramids and the occluder depth per frame (RTX 3060 at 1080p: 0.18 ms, against about 0.05 ms per 1000 hidden clusters). A camera that culls goes on down to half of it. 0: any.")]
+        [Min(0)] public int occlusionMinHiddenClusters = 3000;
         [Tooltip("Deferred instances / nodes / clusters per camera and phase (overflow is rendered, never dropped). 28 bytes per entry per camera.")]
         public int occlusionListCapacity = 1 << 17;
-        [HideInInspector, Tooltip("Unused since P1: the depth prepass runs before the visibility buffer, so regular opaque renderers always occlude VG in the current frame (M4 drew their depth a second time).")]
+        [Tooltip("URP: regular opaque renderers (MeshRenderers, terrain) hide virtual geometry. Costs one more depth-only pass of them in frames with occlusion culling (HDRP: its depth prepass serves, the setting is ignored).")]
         public bool occlusionFromMeshRenderers = true;
-        [HideInInspector, Tooltip("Unused since P1 (see occlusionFromMeshRenderers): the depth prepass draws alpha-tested renderers anyway.")]
+        [Tooltip("URP: layers of the regular renderers drawn as occluders. Leave out layers of small or many objects (props, grass): large walls, buildings and terrain hide the most.")]
+        public LayerMask occluderLayers = ~0;
+        [Tooltip("URP: alpha-tested materials (foliage, fences) are occluders too, regular and virtual ones. They cost much and hide little.")]
         public bool occluderAlphaTested;
 
         [Header("Software raster (M5)")]

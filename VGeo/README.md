@@ -14,6 +14,11 @@ milestone: [Documentation~/Milestones.md](Documentation~/Milestones.md). Design:
 [Documentation~/Architecture.md](Documentation~/Architecture.md). Binary layout:
 [Documentation~/DataFormat.md](Documentation~/DataFormat.md).
 
+![Occlusion culling off and on](Documentation~/Media/occlusion.webp)
+
+*Occlusion culling: clusters hidden behind other geometry are not drawn. What it is, when it helps, numbers and video:
+[Documentation~/OcclusionCulling.md](Documentation~/OcclusionCulling.md).*
+
 ## Install
 
 VGeo comes with PURR: `Packages/manifest.json` → `"com.unity.render-pipelines.universal": "file:<path to PURR>"`
@@ -111,10 +116,16 @@ measured no faster than the default path in the test scenes (see `Documentation~
 URP 17 (RenderGraph) is supported next to HDRP; nothing has to be added to the renderer assets:
 
 * **Visibility buffer**: two render passes are enqueued for every Game / Scene View camera from `beginCameraRendering` -
-  *VGeo Visibility Buffer* (before URP's prepasses: occluder depth of regular opaque renderers, raster into the visibility
-  buffer and URP's depth attachment, M4 phase 2, M5 software raster on D3D12 / Vulkan, tile classification) and *VGeo
-  Occlusion History* (after the opaques: next frame's HZB). Cameras rendering straight to the back buffer, with MSAA,
-  dynamic resolution, overlay cameras and XR use vertex expansion.
+  *VGeo Visibility Buffer* (before URP's prepasses: raster into the visibility buffer and URP's depth attachment, M5
+  software raster on D3D12 / Vulkan, tile classification, occlusion culling) and *VGeo Occlusion History* (after the
+  opaques: next frame's HZB). Cameras rendering straight to the back buffer, with MSAA, dynamic resolution, overlay
+  cameras and XR use vertex expansion (and have no occlusion culling).
+* **Occlusion culling** (M4, `VirtualGeometrySettings.occlusionCulling`): clusters of about 128 triangles that something
+  hides are dropped on the GPU before they are drawn, with PURR/Lit and URP's Lit, Complex Lit, Simple Lit, Baked Lit and
+  Unlit (alpha-tested and transparent ones included). Shader Graphs and custom shaders without vertex animation join with
+  `material.SetOverrideTag("VGeoOccludable", "True")`. Occluders are VG itself and opaque MeshRenderers / terrain
+  (`occluderLayers`). The image is the same as without it; views where it hides too little to pay for itself switch it off
+  on their own (`occlusionAutoThrottle`, `occlusionMinHiddenClusters`).
 * **Resolve**: `Universal Render Pipeline/Lit` materials get a runtime twin with `Hidden/VGeo/URP/LitResolve`, drawn by URP's
   own GBuffer (Deferred, Deferred+), forward (Forward, Forward+) and DepthOnly / DepthNormals passes. Each pixel's triangle
   is interpolated and handed to URP's Lit pass code as a one-vertex mesh (`VgUrpResolve.hlsl`), so lighting, shadows,

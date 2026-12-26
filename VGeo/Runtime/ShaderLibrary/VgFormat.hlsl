@@ -58,7 +58,9 @@ struct VgMeshGpu // 80 B, one per registered VirtualGeometryMesh
     float uvScaleX;        // M8: uv0 = position.xz * uvScale when VG_MESH_UV_FROM_XZ (terrain tiles)
     float uvScaleZ;
     int positionPrecisionXZ; // M8: quantisation of x and z (= positionPrecision unless a heightfield grid)
-    uint3 pad;
+    uint clusterCount;       // of all LOD levels
+    float lodClusters;       // clusters the LOD draws at a mesh-space error e: about 2 ^ (lodClusters - lodSlope * log2(e))
+    float lodSlope;
 };
 
 float3 VgPositionStep(VgMeshGpu mesh)
@@ -480,6 +482,7 @@ float3 VgTransformNormal(VgInstanceGpu inst, float3 n)
 #define VG_BIN_PAGE_ALPHA 128u  // PHRR P2: alpha-tested; views of cached shadow pages rasterise it with an alpha mask (VG_BinAlpha)
 #define VG_BIN_DIRECT 256u      // PHRR P1: a resolve bin whose large-triangle clusters visibility-buffer cameras expand (hybrid direct raster)
 #define VG_BIN_VERTEX_ANIMATED 512u // its material moves vertices (vertex graph, SpeedTree wind): no per-triangle culling of the rest pose
+#define VG_BIN_OCCLUDABLE 1024u // its clusters are tested against the HZB (phase 2 can draw them)
 
 uint VgPackVisibility(uint visibleIndex, uint triIndex)
 {

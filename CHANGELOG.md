@@ -10,6 +10,25 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.6) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.6.N = PURR 0.N (17.4.N up to PURR 0.50).
 A newer URP base keeps the count going (17.4.50 -> 17.6.51).
 
+### [17.6.57] - PURR 0.57 - 2026-12-26
+U51: VGeo occlusion culling complete on URP: hidden clusters are not drawn
+* Two-phase HZB occlusion culling (M4) now works for everything VGeo draws on URP; VGeo/Documentation~/OcclusionCulling.md
+  (what it is, numbers, video). Dense street, RTX 3060 1080p: 163 -> 369 FPS in motion, 7.4 -> 0.75 M triangles, no pixel
+  differs; open field 115 -> 115 FPS.
+* Fixed: with the hybrid direct raster (default) the walls next to the camera were drawn after phase 2, which then brought
+  back everything they hide. Their depth, and that of regular opaque renderers (Occluder Layers), is drawn first.
+* Expanded materials (alpha-tested, transparent, Simple Lit, Direct Raster All) are culled too: Occlusion Expanded. Known
+  shaders only; Shader Graphs and custom shaders join with the tag "VGeoOccludable" = "True" (VgWorld.RefreshMaterial after a
+  change in a player).
+* Views that hide too little switch it off by themselves: Occlusion Auto Throttle, Occlusion Min Hidden Clusters (3000).
+* Tighter tests: the sphere is projected exactly, only its part on the screen counts, one finer HZB level; every cluster's own
+  material decides, not the whole instance's; phase 2 is empty dispatches when nothing was deferred.
+* Fixed: bounds of sheared instances (rotated children of stretched parents) could be too small; stale depth history after
+  frames without it; cameras switched to overlay culled one frame for passes that never ran.
+* Statistics: VgViewStats.hiddenClusters, Scene View overlay. New tests: VGeo.Tests.EditorUrp (75, image equality on URP
+  Forward, Forward+, depth priming, Deferred).
+* Not culled as before: cameras with MSAA, XR, overlay, dynamic resolution; shadow maps.
+
 ### [17.6.56] - PURR 0.56 - 2026-11-14
 U50: AMD FSR 3.1 / 4 and NVIDIA DLSS 4 upscaling
 * AMD FidelityFX Super Resolution 3.1 / 4 (Runtime/PURR/Upscaling): an upscaler of URP 17.6's upscaler framework, the

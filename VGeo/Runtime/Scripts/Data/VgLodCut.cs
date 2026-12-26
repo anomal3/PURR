@@ -57,6 +57,44 @@ namespace VGeo
             return error / distance * view.projScale * 0.5f * view.screenHeight;
         }
 
+        /// <summary>
+        /// Statistics: how many clusters the cut holds at a mesh-space error e, about 2 ^ (log2Clusters - slope * log2(e))
+        /// (a line through the LOD levels, each drawn from the error of the level before it up to its own).
+        /// </summary>
+        public static void FitClusterCount(VgMeshReader reader, out float log2Clusters, out float slope)
+        {
+            var levels = reader.Levels;
+            log2Clusters = levels.Length > 0 ? Mathf.Log(Mathf.Max(1u, levels[0].clusters), 2f) : 0f;
+            slope = 0f;
+            var error = new double[levels.Length]; // mean log2 of the level's group errors, weighted by clusters
+            var weight = new double[levels.Length];
+            foreach (var g in reader.Groups)
+                if (g.depth < levels.Length && g.error > 0f && g.error < float.MaxValue)
+                {
+                    error[g.depth] += System.Math.Log(g.error, 2) * g.clusterCount;
+                    weight[g.depth] += g.clusterCount;
+                }
+            double n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+            for (int l = 1; l < levels.Length; ++l)
+            {
+                if (weight[l - 1] <= 0 || levels[l].clusters == 0)
+                    continue;
+                double from = error[l - 1] / weight[l - 1];
+                double x = weight[l] > 0 ? 0.5 * (from + error[l] / weight[l]) : from + 0.5; // the last level has no end
+                double y = System.Math.Log(levels[l].clusters, 2);
+                n++;
+                sx += x;
+                sy += y;
+                sxx += x * x;
+                sxy += x * y;
+            }
+            double d = n * sxx - sx * sx;
+            if (n < 2 || d <= 1e-6)
+                return; // a level or two: as if the finest were drawn
+            slope = Mathf.Clamp((float)((sx * sy - n * sxy) / d), 0f, 4f);
+            log2Clusters = (float)((sy + slope * sx) / n);
+        }
+
         /// <summary>M8 HLOD switch record (world sphere, error): coarse enough at this view (same rule as the GPU).</summary>
         public static bool CoarsenSwitch(Vector4 worldSphere, float error, in VgLodView view)
         {
@@ -105,12 +143,19 @@ namespace VGeo
             }
         }
 
+        /// <summary>
+        /// The most the matrix stretches a direction: a sphere of radius r stays inside r * MaxScale. The length of the longest
+        /// axis, unless the axes are sheared (a rotated child of a non-uniformly scaled parent): then a bound at most ~17%
+        /// above the exact stretch (row sums of transpose(M) * M; the longest axis alone was up to 1.7x too short, and
+        /// occlusion culling dropped visible edges of such instances). VgTransformTracker computes the same.
+        /// </summary>
         public static float MaxScale(in Matrix4x4 m)
         {
-            float sx = new Vector3(m.m00, m.m10, m.m20).magnitude;
-            float sy = new Vector3(m.m01, m.m11, m.m21).magnitude;
-            float sz = new Vector3(m.m02, m.m12, m.m22).magnitude;
-            return Mathf.Max(sx, Mathf.Max(sy, sz));
+            var x = new Vector3(m.m00, m.m10, m.m20);
+            var y = new Vector3(m.m01, m.m11, m.m21);
+            var z = new Vector3(m.m02, m.m12, m.m22);
+            float xy = Mathf.Abs(Vector3.Dot(x, y)), xz = Mathf.Abs(Vector3.Dot(x, z)), yz = Mathf.Abs(Vector3.Dot(y, z));
+            return Mathf.Sqrt(Mathf.Max(x.sqrMagnitude + xy + xz, Mathf.Max(y.sqrMagnitude + xy + yz, z.sqrMagnitude + xz + yz)));
         }
 
         /// <summary>Selects the clusters of the cut. `resident` (optional, per page) models streaming.</summary>
