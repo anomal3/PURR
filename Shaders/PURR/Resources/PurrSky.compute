@@ -2,7 +2,9 @@
 // lobe of its roughness (URP's PerceptualRoughnessToMipmapLevel) around each texel's direction, importance sampled with
 // the capture's box-filtered mips as the prefiltered source (filtered importance sampling: a sample reads the mip whose
 // texel covers its share of the lobe's solid angle). Mip 0 is the capture.
+// Atmosphere: PURR/Skybox Physical's scattering table (ShaderLibrary/PURR/PurrSkyAtmosphere.hlsl).
 #pragma kernel Convolve
+#pragma kernel Atmosphere
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
 
@@ -75,4 +77,30 @@ void Convolve(uint3 id : SV_DispatchThreadID)
         weight += NdotL;
     }
     _PurrSkyTarget[id] = float4(weight > 0.0 ? sum / weight : 0.0, 1.0);
+}
+
+RWTexture2DArray<float4> _PurrSkyTableTarget;
+float4 _RayleighScattering;
+float _RayleighHeight;
+float _MieScattering;
+float _MieAbsorption;
+float _MieHeight;
+float4 _OzoneAbsorption;
+float4 _GroundAlbedo;
+float _Altitude;
+float _PurrSkySunHeight; // the sun's zenith cosine
+
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrSkyAtmosphere.hlsl"
+
+[numthreads(8, 8, 1)]
+void Atmosphere(uint3 id : SV_DispatchThreadID) // z: 0 the sky, 1 the ground
+{
+    bool ground = id.z > 0;
+    float3 sun = float3(sqrt(saturate(1.0 - _PurrSkySunHeight * _PurrSkySunHeight)), _PurrSkySunHeight, 0.0);
+    float3 d = PurrSkyTableDirection(id.xy, PurrSkyHorizon(PurrSkyCameraRadius()), ground);
+    PurrSkyScattering s = PurrSkyMarch(d, sun, ground);
+    uint slice = id.z * 3;
+    _PurrSkyTableTarget[uint3(id.xy, slice)] = float4(s.rayleigh, s.transmittance.r);
+    _PurrSkyTableTarget[uint3(id.xy, slice + 1)] = float4(s.mie, s.transmittance.g);
+    _PurrSkyTableTarget[uint3(id.xy, slice + 2)] = float4(s.multiple, s.transmittance.b);
 }

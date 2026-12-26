@@ -41,7 +41,7 @@ Shader "Hidden/PURR/Water"
             TEXTURE2D_X(_PurrWaterSceneColor);   // the camera's colour before the water (PurrWaterPass's copy)
             float4 _PurrWaterSceneColor_TexelSize;
             TEXTURE2D_X(_PurrWaterPlanar);      // screen-space planar reflections of the water plane (PurrWaterSSPR.compute): rgb, a weight
-            float4 _PurrWaterPlanarParams;       // x: 1 = there, y: offset by the view-space normal, z: the plane's height (the surfaces at it use it)
+            float4 _PurrWaterPlanarParams;       // x: 1 = there, y: height (m) of what is reflected, for the waves, z: the plane's height (the surfaces at it use it)
             float _PurrWaterDebug;             // tools: 1 env, 2 SSR, 3 transmitted, 4 diffuse + ambient, 5 specular, 6 normal, 7 reflection, 8 specular FGD
             float4 _PurrWaterFrame;              // x: 1 = the sun shadow provider (VGeo's clipmap) is bound, y: screen-space reflection steps (0 off), z: SSR max distance (m), w: SSR thickness (m)
 
@@ -370,16 +370,20 @@ Shader "Hidden/PURR/Water"
                         attenuation = lerp(1.0, diffuseColor, saturate(-R.y * 2.0));
                     float3 Renv = normalize(R + up * PURR_WATER_NORMAL_REDIRECTION_FACTOR);
                     float3 env = Environment(Renv, positionWS, envPerceptualRoughness, screenUV);
-                    PurrPlanarApply(positionWS, N, V, envPerceptualRoughness, env);
+                    float mirror = PurrPlanarBlend(positionWS, N, V, envPerceptualRoughness, env);
                     env *= PurrExposure();
                     float specularFGD = PurrWaterEnvSpecular(clampedNdotV, envPerceptualRoughness);
-                    // what stands above the water: the screen-space planar reflection of the water plane, offset by the
-                    // waves' normal (else a march through the depth buffer, where the reflection shows)
+                    // what stands above the water: the screen-space planar reflection of the water plane (else a march through
+                    // the depth buffer, where the reflection shows)
                     float4 ssr = 0.0;
                     if (_PurrWaterPlanarParams.x > 0.5 && abs(_PurrWaterOrigin.y - _PurrWaterPlanarParams.z) < 0.05)
                     {
-                        float3 normalVS = TransformWorldToViewDir(N);
-                        float2 planarUV = saturate(screenUV + normalVS.xy * _PurrWaterPlanarParams.y);
+                        // still water: this pixel. Waves: where the reflected ray reaches the height of what is reflected (y),
+                        // mirrored at the plane as the image is; a ray sent down meets the next wave: taken as going up
+                        float3 ray = float3(R.x, max(abs(R.y), 0.01), R.z);
+                        float3 hit = positionWS + ray * (_PurrWaterPlanarParams.y / ray.y);
+                        hit.y = 2.0 * _PurrWaterPlanarParams.z - hit.y;
+                        float2 planarUV = saturate(ComputeNormalizedDeviceCoordinates(hit, UNITY_MATRIX_VP));
                         ssr = SAMPLE_TEXTURE2D_X_LOD(_PurrWaterPlanar, sampler_LinearClamp, planarUV, 0);
                     }
                     else if (specularFGD > 0.06)
@@ -387,6 +391,8 @@ Shader "Hidden/PURR/Water"
                         ssr = ScreenSpaceReflection(positionWS, R, screenUV);
                         ssr.a *= saturate((specularFGD - 0.06) * 10.0);
                     }
+                    // a planar probe's mirror shows the same and more (what is off screen or hidden): not laid over it
+                    ssr.a *= 1.0 - mirror;
                     env = lerp(env, ssr.rgb, ssr.a);
                     float3 reflection = env * attenuation * specularFGD;
 

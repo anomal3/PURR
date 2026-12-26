@@ -63,6 +63,24 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>EV100 to the exposure multiplier (HDRP's ConvertEV100ToExposure).</summary>
         public static float EV100ToExposure(float ev100) => 1f / (1.2f * Mathf.Pow(2f, ev100));
 
+        /// <summary>
+        /// The loaded scenes are lit in physical units: a global volume (or the default volume profiles) has PURR Exposure on.
+        /// For light baking, which runs outside of any camera.
+        /// </summary>
+        internal static bool PhysicalUnits()
+        {
+            static bool Has(VolumeProfile profile) =>
+                profile != null && profile.TryGet<PurrExposure>(out var e) && e.active && e.IsActive();
+
+            var defaults = VolumeManager.instance;
+            if (defaults.isInitialized && (Has(defaults.globalDefaultProfile) || Has(defaults.qualityDefaultProfile)))
+                return true;
+            foreach (var volume in Object.FindObjectsByType<Volume>())
+                if (volume.isActiveAndEnabled && volume.isGlobal && volume.weight > 0f && Has(volume.HasInstantiatedProfile() ? volume.profile : volume.sharedProfile))
+                    return true;
+            return false;
+        }
+
         internal static void BeginCamera(CommandBuffer cmd, Camera camera)
         {
             s_Current = null;

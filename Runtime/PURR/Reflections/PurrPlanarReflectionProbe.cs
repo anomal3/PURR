@@ -50,6 +50,30 @@ namespace UnityEngine.Rendering.Universal
         [Min(0f)]
         public float farClipPlane;
 
+        [Tooltip("The mirrored camera renders shadow maps of its own. Off: no shadows in the mirror - the largest saving on a rippled surface like water, where they can hardly be told.")]
+        public bool renderShadows = true;
+
+        [Tooltip("LOD bias of the mirrored camera, times the quality settings' (0.5: simpler models, and small objects disappear earlier).")]
+        [Range(0.1f, 2f)]
+        public float lodBias = 1f;
+
+        [Tooltip("The mirrored camera renders every n-th frame; the frames between reuse its last image, which stays in place in the world. A camera that turns out of that image renders at once. 1: every frame.")]
+        [Range(1, 8)]
+        public int frameInterval = 1;
+
+        [Tooltip("How much wider than the viewing camera the mirrored one sees. Above 1 the reflection does not fade out at the screen's edges, and between two captures (Frame Interval) the camera can turn a little.")]
+        [Range(1f, 1.5f)]
+        public float fieldOfViewScale = 1.12f;
+
+        [Tooltip("How far away (m) the reflected objects are assumed to be at least: the farther, the more normal maps and waves distort the reflection. 0: the influence box's faces.")]
+        [Min(0f)]
+        public float reflectedDistance;
+
+        internal int renderRequest;
+
+        /// <summary>The mirror renders in the next frame whatever <see cref="frameInterval"/> says (camera cuts, explosions).</summary>
+        public void RequestRender() => renderRequest++;
+
         /// <summary>The mirror's plane: normal (transform.up), d (dot(normal, point) + d = 0).</summary>
         public Vector4 plane
         {

@@ -10,6 +10,32 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.6) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.6.N = PURR 0.N (17.4.N up to PURR 0.50).
 A newer URP base keeps the count going (17.4.50 -> 17.6.51).
 
+### [17.6.58] - PURR 0.58 - 2026-12-26
+U52: less plastic and faster: HDRP Lit's specular, a brighter and cheaper sky, a cheap water mirror
+* HDRP Lit BRDF (render features, on): HDRP Lit's preintegrated GGX for reflections, Smith-GGX highlights and energy
+  compensation in place of URP's approximations, in URP's and PURR's lit shaders (ShaderLibrary/PURR/PurrLitBRDF.hlsl); no
+  pale rim on smooth paint, brighter rough metal. No measurable cost at 1080p.
+* Ambient occlusion in players: PURR HBAO's keyword was stripped from every player build unless the renderer also had URP's
+  SSAO feature - the editor showed it, the game did not.
+* Baked light: under PURR Exposure's physical units the lightmapper got lights pi times too bright (baked / realtime sun is
+  now 0.9997). Scenes baked before keep the error until they are baked again.
+* PURR/Skybox Physical: multiple scattering in closed form, fitted to Hillaire's 2020 method (was a fixed term 2 to 10 times
+  too weak): a clear sky was a quarter too dark, over snow by almost half. Ground Albedo now lights the sky. Compare exposure
+  and ambient of scenes tuned to the old one.
+* The same sky from a small table made when the sun or the atmosphere changes, not 24 steps in every pixel: a full screen of
+  sky takes about a sixth of the time; the picture differs by 0.03 % on average. PurrSky.tableEnabled for comparisons.
+* Sky Reflection Occlusion (render features, 1): reflections of the open sky dim where the baked light (APV or lightmaps)
+  sees less of it. Micro Shadowing (volume, off): HDRP's, for the main light.
+* Motion vectors: PURR/Lit and PURR/Unlit materials no longer draw static objects into them (3000 objects: -1.5 ms);
+  moving and skinned objects keep theirs. For existing materials: Tools > PURR > Motion Vectors Only for What Moves.
+* PURR Planar Reflection Probe for games: Render Shadows, LOD Bias, Frame Interval (with Field Of View Scale, so turning
+  shows no gaps) and RequestRender(). At 1080p a water mirror cost 2.8 ms over screen-space reflections, now 1.0 to 1.6.
+* PURR Water: screen-space reflections were shifted by the waves' normal in view space and lay over the planar mirror;
+  surfaces out of view are no longer drawn.
+* VGeo: less main-thread work per view; profiler markers VGeo.*; leaves of shaders that clip without a keyword
+  (URP's SpeedTree8_PBRLit) cast their own shadows, not their cards', with the sun clipmap; a player build deletes its
+  temporary page files at once (3800 files took minutes).
+
 ### [17.6.57] - PURR 0.57 - 2026-12-26
 U51: VGeo occlusion culling complete on URP: hidden clusters are not drawn
 * Two-phase HZB occlusion culling (M4) now works for everything VGeo draws on URP; VGeo/Documentation~/OcclusionCulling.md

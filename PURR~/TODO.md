@@ -52,8 +52,8 @@
   instance culling only - no cluster culling).
 * Single Pass Instanced XR on PC VR (a user asked): PURR's own passes (TAA, fog, GI half resolution, reflections) and
   VGeo's visibility buffer per eye in a 2-slice array - with the VR package.
-* PURR/Skybox Physical: multiple scattering from a LUT (Hillaire 2020) instead of the isotropic term, aerial perspective
-  for PURR Fog; the terrain's layer tiling shows (a stochastic / detail blend).
+* PURR/Skybox Physical: aerial perspective for PURR Fog (its scattering table, U52, is a start); PURR Water: its reflections
+  and simulation still run when the surface is in the view's bounds but hidden behind houses or hills; the terrain's layer tiling shows (a stochastic / detail blend).
 * PURR GI indoors: fewer rays wasted - importance towards openings / lamps, or a variance-guided hysteresis.
 
 ## After U14

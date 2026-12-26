@@ -160,6 +160,15 @@ namespace UnityEngine.Rendering.Universal
         [Tooltip("The occlusion of ambient light (material AO, PURR HBAO / SSAO) on the diffuse part with HDRP's multi-bounce approximation (GTAOMultiBounce of the diffuse colour): light bounced inside an occluded crevice brightens it the more, the brighter the surface. Off: URP's plain occlusion, which darkens corners, kerbs and joints of light walls more than HDRP. Reflections keep the plain occlusion. Forward, Forward+ and deferred URP Lit, PURR/Lit, Shader Graph Lit, VGeo's resolves.")]
         bool m_MultiBounceAO = true;
 
+        [SerializeField, InspectorName("HDRP Lit BRDF")]
+        [Tooltip("The specular of HDRP's Lit shader instead of URP's approximations made for phones: the preintegrated GGX reflectance for reflections of the surroundings (URP's are up to twice too bright at grazing angles: rough paint, stone and wood get the pale sheen of plastic), GGX with height-correlated Smith and Schlick for the highlights of lights (URP's are up to 10 times too weak under a low sun), the energy rough metals lose between their microfacets, rough reflections leaning towards the normal. URP Lit, PURR/Lit, Terrain Lit, Shader Graph Lit, VGeo's resolves. Off, and always on mobile: URP's formulas.")]
+        bool m_LitBrdf = true;
+
+        [SerializeField, InspectorName("Sky Reflection Occlusion")]
+        [Tooltip("Reflections of the sky dim where the baked light (Adaptive Probe Volumes, lightmaps) says less of the sky is seen: a courtyard, a hangar's gate, the shade under trees mirrored the open sky (0: off). Only the sky's share where no reflection probe reaches; the URP asset's Probe Blending must be on (without it every object has one cubemap and the sky cannot be told from a probe).")]
+        [Range(0f, 1f)]
+        float m_SkyReflectionOcclusion = 1f;
+
         [SerializeField, InspectorName("PURR Skinning")]
         [Tooltip("Skinned meshes with a PURR Skinned Mesh component are skinned by PURR's compute shader from a compact vertex format (32 bytes per vertex, sparse blend shapes, only the active ones) and drawn as a traditional mesh with per-vertex motion vectors. Off: their SkinnedMeshRenderers render as usual.")]
         bool m_Skinning = true;
@@ -321,6 +330,18 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>A/B switch of Multi-Bounce AO for tools (the settings' setters throw in Play Mode from outside).</summary>
         public static bool multiBounceAOEnabled = true;
 
+        /// <summary>HDRP Lit's specular (preintegrated GGX, Smith-GGX highlights, energy compensation) instead of URP's approximations.</summary>
+        public bool litBrdf { get => m_LitBrdf; set => this.SetValueAndNotify(ref m_LitBrdf, value); }
+
+        /// <summary>A/B switch of HDRP Lit BRDF for tools (the settings' setters throw in Play Mode from outside).</summary>
+        public static bool litBrdfEnabled = true;
+
+        /// <summary>How much reflections of the sky dim where the baked light sees less of it (0: off).</summary>
+        public float skyReflectionOcclusion { get => m_SkyReflectionOcclusion; set => this.SetValueAndNotify(ref m_SkyReflectionOcclusion, Mathf.Clamp01(value)); }
+
+        /// <summary>A/B switch of Sky Reflection Occlusion for tools (the settings' setters throw in Play Mode from outside).</summary>
+        public static bool skyReflectionOcclusionEnabled = true;
+
         /// <summary>A/B switch of Light Radius Specular for tools (the settings' setters throw in Play Mode from outside).</summary>
         public static bool lightRadiusSpecularEnabled = true;
 
@@ -336,7 +357,7 @@ namespace UnityEngine.Rendering.Universal
         {
             m_SunShadows = false, m_Hbao = false, m_Reflections = false, m_AntiFlicker = false, m_Sky = false, m_ShadowCache = false,
             m_TemporalAA = false, m_TaaBeforeDepthOfField = false, m_Fog = false, m_VolumetricClouds = false, m_SubsurfaceScattering = false, m_PlanarReflections = false, m_LightRadiusSpecular = false, m_HorizonOcclusion = 0f,
-            m_BackFaceShadowing = 0f, m_MultiBounceAO = false, m_Skinning = false, m_GIHalfResolution = false, m_SunAngularDiameter = 0f,
+            m_BackFaceShadowing = 0f, m_MultiBounceAO = false, m_LitBrdf = false, m_SkyReflectionOcclusion = 0f, m_Skinning = false, m_GIHalfResolution = false, m_SunAngularDiameter = 0f,
             m_RayTracing = false, m_PathTracing = false, m_Water = false, m_Underwater = false, m_WaterDrops = false, m_WaterDecals = false,
             m_Distortion = false, // PURR Distortion
         };

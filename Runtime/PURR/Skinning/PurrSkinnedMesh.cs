@@ -492,6 +492,8 @@ namespace UnityEngine.Rendering.Universal
                 {
                     m.SetFloat("_AddPrecomputedVelocity", 1f);
                     m.EnableKeyword("_ADD_PRECOMPUTED_VELOCITY");
+                    // the draw object itself never moves (world space vertices): the pass has to be on for its velocity
+                    m.SetShaderPassEnabled("MotionVectors", true);
                 }
                 m_Materials[i] = m;
             }

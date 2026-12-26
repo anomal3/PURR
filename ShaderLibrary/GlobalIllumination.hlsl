@@ -294,6 +294,9 @@ half CalculateProbeVolumeSqrMagnitude(float4 probeBoxMin, float4 probeBoxMax)
     return dot(maxToMin, maxToMin);
 }
 
+// PURR: Sky Reflection Occlusion - how much of the sky is seen around this pixel by the baked light (GlobalIllumination)
+static half purrSkyReflection = half(1.0);
+
 half3 CalculateIrradianceFromReflectionProbes(half3 reflectVector, float3 positionWS, half perceptualRoughness, float2 normalizedScreenSpaceUV)
 {
     half3 irradiance = half3(0.0h, 0.0h, 0.0h);
@@ -421,7 +424,7 @@ half3 CalculateIrradianceFromReflectionProbes(half3 reflectVector, float3 positi
     {
         half4 encodedIrradiance = half4(SAMPLE_TEXTURECUBE_LOD(_GlossyEnvironmentCubeMap, sampler_GlossyEnvironmentCubeMap, reflectVector, mip));
 
-        irradiance += (1.0f - totalWeight) * DecodeHDREnvironment(encodedIrradiance, _GlossyEnvironmentCubeMap_HDR);
+        irradiance += (1.0f - totalWeight) * DecodeHDREnvironment(encodedIrradiance, _GlossyEnvironmentCubeMap_HDR) * purrSkyReflection; // PURR
     }
 
     return irradiance;
@@ -658,10 +661,30 @@ half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float cl
     PurrSpecialReflection(normalWS, viewDirectionWS, brdfData.perceptualRoughness, reflectVector, iblPerceptualRoughness);
 #endif
 
+    half3 iblVector = reflectVector;
+#if PURR_LIT_BRDF && !defined(PURR_SPECIAL_BSDF)
+    // PURR: a rough lobe's reflection leans towards the normal (HDRP Lit's GetSpecularDominantDir)
+    if (_PurrLitParams.x > 0.5)
+    {
+        float3 dominant = GetSpecularDominantDir(normalWS, reflectVector, brdfData.perceptualRoughness, ClampNdotV(NoV));
+        iblVector = half3(lerp(dominant, (float3)reflectVector, saturate(smoothstep(0.0, 1.0, (float)brdfData.roughness2))));
+    }
+#endif
+#if PURR_LIT_BRDF && (defined(PROBE_VOLUMES_L1) || defined(PROBE_VOLUMES_L2) || defined(LIGHTMAP_ON))
+    // PURR: Sky Reflection Occlusion - where no reflection probe reaches, a courtyard or the shade under trees reflected the
+    // open sky; dimmed by the baked light here against the sky's own (as PURR GI's probes do)
+    if (_PurrLitParams.z > 0.0)
+    {
+        const float3 luminance = float3(0.2126, 0.7152, 0.0722);
+        float sky = max(dot(max(SampleSH(normalWS), 0.0), luminance), 1e-4);
+        purrSkyReflection = half(lerp(1.0, saturate(dot(bakedGI, luminance) / sky), _PurrLitParams.z));
+    }
+#endif
+
     // PURR: ambient and reflections in physical units - PURR GI's probes where they are (not for lightmapped renderers) -
     // pre-exposed (PurrExposure.hlsl)
     float3 indirectDiffuse = bakedGI;
-    float3 indirectSpecular = GlossyEnvironmentReflection(reflectVector, positionWS, iblPerceptualRoughness, 1.0h, normalizedScreenSpaceUV);
+    float3 indirectSpecular = GlossyEnvironmentReflection(iblVector, positionWS, iblPerceptualRoughness, 1.0h, normalizedScreenSpaceUV);
     // PURR GI and PURR Reflections need ray tracing: not on mobile (Quest, Android, iOS), where their code alone - the probe
     // lookup's unrolled loops - took the registers of every lit fragment (Quest 2: a lit ground plane 10.6 ms vs Simple Lit 3.1).
     // PURR_LITE_LIGHTING (define it in the project's copy of com.unity.render-pipelines.universal-config, ShaderConfig.cs.hlsl):

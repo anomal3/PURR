@@ -182,7 +182,10 @@ namespace VGeo
                 return false; // billboards turn to the view; transparent materials
             bool clip = m.IsKeywordEnabled("_ALPHATEST_ON") || Float(m, "_AlphaCutoffEnable", 0f) > 0.5f;
             if (!clip)
-                return true; // opaque (the shadow raster could not take it: vertex animation): no mask
+                // opaque (the shadow raster could not take it: vertex animation): no mask. A graph whose target clips for good
+                // (URP's SpeedTree8_PBRLit) says so by its render queue only: left to the cascades, which draw it with its own
+                // shader - taken for opaque, its leaves cast the shadows of their whole cards
+                return m.renderQueue < (int)RenderQueue.AlphaTest;
             var shader = m.shader;
             int textureRank = int.MaxValue, thresholdRank = int.MaxValue;
             for (int i = 0; i < shader.GetPropertyCount(); ++i)

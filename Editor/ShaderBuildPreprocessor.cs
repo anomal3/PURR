@@ -766,7 +766,8 @@ namespace UnityEditor.Rendering.Universal
 #endif
 
                 // Check to see if it's possible to remove the OFF variant for SSAO
-                everyRendererHasSSAO &= IsFeatureEnabled(rendererShaderFeatures, ShaderFeatures.ScreenSpaceOcclusion);
+                // (PURR: not for PURR HBAO, which volumes switch at run time)
+                everyRendererHasSSAO &= IsFeatureEnabled(rendererShaderFeatures, ShaderFeatures.ScreenSpaceOcclusion) && !PurrRenderFeatures.Current.hbao;
 
 #if URP_SCREEN_SPACE_REFLECTION
                 everyRendererHasSSR &= IsFeatureEnabled(rendererShaderFeatures, ShaderFeatures.ScreenSpaceReflection);
@@ -934,10 +935,15 @@ namespace UnityEditor.Rendering.Universal
             // without URP's Screen Space Shadows renderer feature. Stripped like an unused feature, the lit passes of every player
             // missed that variant: VGeo's direct draws and resolves of the Bistro drew nothing (Strict Shader Variant Matching:
             // "PURR/Lit ... DOTS_INSTANCING_ON ... _MAIN_LIGHT_SHADOWS_SCREEN ... not found"). The keyword's prefiltering:
-            // ShaderPrefilteringData.purrKeepScreenShadows. (PURR HBAO uses SSAO's keyword: projects keep URP's SSAO feature on the
-            // renderer for it.)
+            // ShaderPrefilteringData.purrKeepScreenShadows.
             if (rendererRequirements.isUniversalRenderer && PurrRenderFeatures.Current.sunShadows)
                 shaderFeatures |= ShaderFeatures.ScreenSpaceShadows;
+
+            // PURR: PURR HBAO (and RTAO) hand their occlusion to the lit shaders under SSAO's keyword without URP's SSAO renderer
+            // feature: stripped, players had no ambient occlusion at all while the editor showed it. Volumes switch HBAO at run
+            // time, so the variants without it stay as well (AfterOpaque keeps them; see also everyRendererHasSSAO).
+            if (rendererRequirements.isUniversalRenderer && PurrRenderFeatures.Current.hbao)
+                shaderFeatures |= ShaderFeatures.ScreenSpaceOcclusion | ShaderFeatures.ScreenSpaceOcclusionAfterOpaque;
 
             bool usesRenderingLayers = false;
             RenderingLayerUtils.Event renderingLayersEvent = RenderingLayerUtils.Event.Opaque;

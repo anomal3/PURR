@@ -99,8 +99,9 @@ namespace VGeo.Editor
                 Directory.CreateDirectory(plugins);
                 File.Copy(NativeBuilder.SourceDllPath, Path.Combine(plugins, VgNativeBuilder.DllName), true);
             }
-            foreach (string file in s_Copied)
-                AssetDatabase.DeleteAsset(file);
+            // at once: one by one the asset database refreshes after each (3 800 page files held the build for several minutes)
+            if (s_Copied.Count > 0)
+                AssetDatabase.DeleteAssets(s_Copied.ToArray(), new List<string>());
             if (s_CreatedFolder && Directory.Exists(Folder) && !Directory.EnumerateFileSystemEntries(Folder).Any())
                 AssetDatabase.DeleteAsset(Folder);
             // StreamingAssets itself when the build step made it (no empty folder left in the project)

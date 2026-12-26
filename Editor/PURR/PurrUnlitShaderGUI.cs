@@ -280,7 +280,7 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
             m.SetShaderPassEnabled("UniversalForwardOnly", enablePass);
             m.SetShaderPassEnabled("DepthOnly", enablePass && !transparent);
             m.SetShaderPassEnabled("DepthNormalsOnly", enablePass && !transparent);
-            m.SetShaderPassEnabled("MotionVectors", enablePass && !transparent);
+            m.SetShaderPassEnabled("MotionVectors", enablePass && !transparent && PurrLitShaderGUI.NeedsMotionVectorPass(m));
             m.SetShaderPassEnabled("ShadowCaster", enablePass);
             m.SetShaderPassEnabled("Meta", enablePass);
             m.SetShaderPassEnabled("DistortionVectors", distortion);

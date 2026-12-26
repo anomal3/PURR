@@ -146,7 +146,8 @@ namespace UnityEngine.Rendering.Universal
             // screen-space planar reflections of the water plane
             TextureHandle planar = renderGraph.defaultResources.blackTexture;
             bool hasPlanar = false;
-            if (m_AnyHigh && planarReflections && copied && hasDepth && !float.IsNaN(m_ReflectionPlane) && SystemInfo.supportsComputeShaders)
+            bool mirrored = PurrPlanarReflections.Covers(m_ReflectionPlane, cameraData.camera); // by a planar reflection probe
+            if (m_AnyHigh && planarReflections && !mirrored && copied && hasDepth && !float.IsNaN(m_ReflectionPlane) && SystemInfo.supportsComputeShaders)
             {
                 s_SsprShader ??= Resources.Load<ComputeShader>("PurrWater/PurrWaterSSPR");
                 if (s_SsprShader != null)
@@ -216,11 +217,11 @@ namespace UnityEngine.Rendering.Universal
                 data.sceneColorTexel = new Vector4(1f / width, 1f / height, width, height);
                 data.planar = planar;
                 builder.UseTexture(planar, AccessFlags.Read);
-                data.planarParams = new Vector4(hasPlanar ? 1f : 0f, 0.06f, hasPlanar ? m_ReflectionPlane : 0f, 0f);
+                data.planarParams = new Vector4(hasPlanar ? 1f : 0f, 3f, hasPlanar ? m_ReflectionPlane : 0f, 0f);
                 if (hasDepth)
                     builder.UseTexture(resourceData.cameraDepthTexture, AccessFlags.Read);
                 data.hasDepth = hasDepth ? 1f : 0f;
-                data.frame = new Vector4(PurrSunShadow.providerBound ? 1f : 0f, hasDepth && !hasPlanar ? reflectionSteps : 0, 150f, 0.6f);
+                data.frame = new Vector4(PurrSunShadow.providerBound ? 1f : 0f, hasDepth && !hasPlanar && !mirrored ? reflectionSteps : 0, 150f, 0.6f);
                 builder.SetRenderAttachment(resourceData.activeColorTexture, 0, AccessFlags.ReadWrite);
                 builder.SetRenderAttachmentDepth(resourceData.activeDepthTexture, AccessFlags.ReadWrite);
                 builder.AllowGlobalStateModification(true);

@@ -74,6 +74,8 @@ namespace VGeo
 
         // beginCameraRendering: URP has reset the renderer's pass queue and adds the features' passes after
         // this, so the passes run for every camera without a renderer feature
+        static readonly Unity.Profiling.ProfilerMarker s_UrpRecordMarker = new Unity.Profiling.ProfilerMarker(Unity.Profiling.ProfilerCategory.Render, "VGeo.Visibility.Record");
+
         void EnqueueUrpPasses(Camera camera)
         {
             if (m_UrpVisibilityPass == null || !UrpActive)
@@ -256,6 +258,7 @@ namespace VGeo
         {
             if (!m_VisCameras.TryGetValue(d.camera, out var view))
                 return;
+            using var marker = s_UrpRecordMarker.Auto();
             UrpVisibilityPassCount++;
             VisibilityPassCount++;
             SetUrpTextureKeywords(true);

@@ -1628,7 +1628,9 @@ namespace UnityEngine.Rendering.Universal
             // URP uses a game like lambertian response for punctual lights, they are off by a factor PI.
             // Since LightBaker expects its punctual lights to be expressed in standard radiometric units, the intensity is pre-multiplied by PI here to counteract this.
             // This ensures that the baked punctual light intensity matches realtime intensity. (See GFXLIGHT-1755)
-            const float piCorrection = Mathf.PI;
+            // PURR: with PURR Exposure lights are in lux and candela and are divided by PI when rendered (PurrExposureSystem.lightScale),
+            // so they already are what the baker expects: with the factor the baked bounce of the sun was PI times too bright
+            float piCorrection = PurrExposureSystem.PhysicalUnits() ? 1f : Mathf.PI;
 
 #if UNITY_EDITOR
             // Always extract lights in the Editor.

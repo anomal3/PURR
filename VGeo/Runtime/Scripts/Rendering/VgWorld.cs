@@ -4,6 +4,7 @@ using System.Linq;
 using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Jobs;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Profiling;
 using UnityEngine.Rendering;
@@ -854,8 +855,16 @@ namespace VGeo
         // ---------------------------------------------------------------------------------------
         // Frame
 
+        // main thread cost of a frame (Profiler, ProfilerRecorder)
+        static readonly ProfilerMarker s_BeginFrameMarker = new ProfilerMarker(ProfilerCategory.Render, "VGeo.BeginFrame");
+        static readonly ProfilerMarker s_CullMarker = new ProfilerMarker(ProfilerCategory.Render, "VGeo.Cull"); // per culled camera / light: the next three
+        static readonly ProfilerMarker s_RecordMarker = new ProfilerMarker(ProfilerCategory.Render, "VGeo.Cull.Record");
+        static readonly ProfilerMarker s_ExecuteMarker = new ProfilerMarker(ProfilerCategory.Render, "VGeo.Cull.Execute");
+        static readonly ProfilerMarker s_DrawsMarker = new ProfilerMarker(ProfilerCategory.Render, "VGeo.Cull.Draws");
+
         void OnBeginContextRendering(ScriptableRenderContext context, List<Camera> cameras)
         {
+            using var marker = s_BeginFrameMarker.Auto();
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             BeforeFrame?.Invoke(); // M9: trackers push transform changes before this frame's upload
             long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -956,6 +965,7 @@ namespace VGeo
 
             m_ViewSlotsUsed = 0;
             m_ViewNames.Clear();
+            m_BindFrame++; // buffers can have been reallocated above
         }
 
         void OnEndContextRendering(ScriptableRenderContext context, List<Camera> cameras)
@@ -1059,6 +1069,7 @@ namespace VGeo
             if ((ctx.cullingLayerMask & 1u) == 0)
                 return default;
 
+            using var marker = s_CullMarker.Auto();
             var subViews = BuildSubViews(ctx);
             if (subViews.Count == 0)
                 return default;
@@ -1093,6 +1104,7 @@ namespace VGeo
             int firstSlot = m_ViewSlotsUsed;
             int nextVsmSlot = firstSlot + subViews.Count + phase2Views;
             m_Cmd.Clear();
+            s_RecordMarker.Begin();
             for (int i = 0; i < subViews.Count; ++i)
                 m_ViewNames.Add(subViews[i].name);
             for (int i = 0; i < subViews.Count; ++i)
@@ -1118,13 +1130,18 @@ namespace VGeo
                 RegisterVisibilityCamera(sv, firstSlot + i);
             }
             m_ViewSlotsUsed += subViews.Count + phase2Views + vsmViews;
-            Graphics.ExecuteCommandBuffer(m_Cmd);
+            s_RecordMarker.End();
+            using (s_ExecuteMarker.Auto())
+                Graphics.ExecuteCommandBuffer(m_Cmd);
             m_Cmd.Clear();
 
             if (m_Settings.debugStopAfterStage == 0)
-                EmitDrawCommands(output, subViews, firstSlot);
+                using (s_DrawsMarker.Auto())
+                    EmitDrawCommands(output, subViews, firstSlot);
             return default;
         }
+
+        static readonly string[] s_SplitNames = { "Shadow split 0", "Shadow split 1", "Shadow split 2", "Shadow split 3", "Shadow split 4", "Shadow split 5", "Shadow split 6", "Shadow split 7" };
 
         List<SubView> BuildSubViews(in BatchCullingContext ctx)
         {
@@ -1184,7 +1201,7 @@ namespace VGeo
                     near = Mathf.Max(split.nearPlane, 1e-3f),
                     flags = k_ViewFlagShadow | k_ViewFlagNoCone,
                     splitMask = (ushort)(1 << i),
-                    name = $"Shadow split {i}",
+                    name = s_SplitNames[i],
                     lodFadeSlot = -1,
                 };
                 if (ortho)
@@ -1252,8 +1269,22 @@ namespace VGeo
             sv.frozen = true;
         }
 
+        // A buffer stays bound to a kernel until another one is set. All of them are the same for every view of a frame but the
+        // depth pyramid, so each kernel gets them once per frame and command stream (m_Cmd runs at once, the cameras' passes run
+        // with the context) - 35 bindings of 13 kernels for every shadow cascade were the largest fixed cost of a frame.
+        readonly int[] m_BoundNow = new int[k_MaxKernels], m_BoundInPasses = new int[k_MaxKernels];
+        const int k_MaxKernels = 64;
+        int m_BindFrame = 1;
+        /// <summary>Profiling: every view binds all buffers again, as before 17.6.58.</summary>
+        public static bool DebugBindEveryView;
+
         void BindAll(CommandBuffer cmd, int kernel)
         {
+            cmd.SetComputeBufferParam(m_Cull, kernel, Ids.Hzb, m_BoundHzb ?? m_HzbDummy);
+            var bound = ReferenceEquals(cmd, m_Cmd) ? m_BoundNow : m_BoundInPasses;
+            if (bound[kernel] == m_BindFrame && !DebugBindEveryView)
+                return;
+            bound[kernel] = m_BindFrame;
             cmd.SetComputeBufferParam(m_Cull, kernel, Ids.Meshes, m_MeshBuffer);
             cmd.SetComputeBufferParam(m_Cull, kernel, Ids.Groups, m_GroupBuffer);
             cmd.SetComputeBufferParam(m_Cull, kernel, Ids.Nodes, m_NodeBuffer);
@@ -1451,6 +1482,8 @@ namespace VGeo
         public static readonly CustomSampler CullClustersSampler = CustomSampler.Create("VG.Cull.Clusters", true);
         public static readonly CustomSampler CullExpandSampler = CustomSampler.Create("VG.Cull.Expand", true);
 
+        int[] m_ViewKernels;
+
         void RecordView(CommandBuffer cmd, in SubView v, int slot)
         {
             var s = m_Settings;
@@ -1463,7 +1496,7 @@ namespace VGeo
             else
                 SetOcclusionConstants(cmd, v, v.occPhase1 ? 1 : 0, v.occHistory);
 
-            foreach (int k in new[] { k_ResetView, k_CullInstances, k_PrepareNodes, k_TraverseNodes, k_PrepareClusters, k_CullClusters, k_AllocateBins, k_PrepareExpand, k_Expand, k_FinishExpand, k_PrepareRaster, k_PrepareShadowRaster, k_CompactShadow })
+            foreach (int k in m_ViewKernels ??= new[] { k_ResetView, k_CullInstances, k_PrepareNodes, k_TraverseNodes, k_PrepareClusters, k_CullClusters, k_AllocateBins, k_PrepareExpand, k_Expand, k_FinishExpand, k_PrepareRaster, k_PrepareShadowRaster, k_CompactShadow })
                 BindAll(cmd, k);
 
             int stop = s.debugStopAfterStage;

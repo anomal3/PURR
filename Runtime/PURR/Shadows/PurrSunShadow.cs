@@ -307,6 +307,7 @@ namespace UnityEngine.Rendering.Universal
             ref var cameraData = ref renderingData.cameraData;
             s_GlobalsPass ??= new PurrGlobalsPass();
             s_GlobalsPass.Setup(PurrAntiFlicker.For(VolumeManager.instance.stack, cameraData.camera),
+                VolumeManager.instance.stack?.GetComponent<PurrMicroShadowing>(),
                 cameraData.cameraTargetDescriptor.width, cameraData.cameraTargetDescriptor.height);
             renderer.EnqueuePass(s_GlobalsPass);
         }

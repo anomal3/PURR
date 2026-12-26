@@ -742,6 +742,7 @@ namespace UnityEngine.Rendering.Universal
             if (!LoadCommon())
                 return;
             GeometryUtility.CalculateFrustumPlanes(camera, s_Planes);
+            float lowestInView = LowestPointInView(camera);
             Vector3 cameraPosition = camera.transform.position;
             float bestUnderwater = float.MaxValue;
             float bestReflectionScore = -1f;
@@ -784,10 +785,10 @@ namespace UnityEngine.Rendering.Universal
                 int before = draws.Count;
                 if (s.geometry == PurrWaterGeometry.CustomMesh)
                 {
-                    if (s.customMesh != null)
+                    if (s.customMesh != null && InView(s, maxWaveHeight))
                         draws.Add(new Draw { mesh = s.customMesh, matrix = s.transform.localToWorldMatrix, material = material, pass = 0, properties = s.properties });
                 }
-                else
+                else if (lowestInView < level + maxWaveHeight + 1f) // (looking up: no surface, no reflections of it)
                     AddPatches(s, camera, quality, material, maxWaveHeight, maxFadeDistance, draws);
                 // the planar reflections' plane: the visible High surface below the camera that covers the most of the
                 // view (an infinite one; else the largest area over the squared distance)
@@ -814,6 +815,28 @@ namespace UnityEngine.Rendering.Universal
                     }
                 }
             }
+        }
+
+        // height of the view frustum's lowest corner
+        static float LowestPointInView(Camera camera)
+        {
+            var clipToWorld = camera.cullingMatrix.inverse;
+            float lowest = float.MaxValue;
+            for (int i = 0; i < 8; i++)
+            {
+                var p = clipToWorld * new Vector4((i & 1) == 0 ? -1f : 1f, (i & 2) == 0 ? -1f : 1f, (i & 4) == 0 ? -1f : 1f, 1f);
+                if (!(p.w > 0f)) // no far plane to speak of: everything may be in view
+                    return float.MinValue;
+                lowest = Mathf.Min(lowest, p.y / p.w);
+            }
+            return lowest;
+        }
+
+        static bool InView(PurrWaterSurface s, float maxWaveHeight)
+        {
+            var b = WorldBounds(s.transform.localToWorldMatrix, s.customMesh.bounds);
+            b.Expand(2f * maxWaveHeight * Mathf.Max(1f, PurrWaterConsts.k_Choppiness));
+            return GeometryUtility.TestPlanesAABB(s_Planes, b);
         }
 
         static Bounds WorldBounds(Matrix4x4 m, Bounds b)

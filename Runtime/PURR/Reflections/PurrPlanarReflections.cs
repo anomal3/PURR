@@ -34,17 +34,56 @@ namespace UnityEngine.Rendering.Universal
             public Camera camera;
             public RenderTexture texture;
             public int lastFrame;
+            // the image in the texture (frameInterval: kept for some frames)
+            public PurrPlanarReflectionProbe probe;
+            public int renderedFrame, renderRequest;
+            public Matrix4x4 vp;
+            public Vector4 plane;
+            public Quaternion rotation;
+            public Vector3 position;
         }
 
         static readonly Dictionary<Camera, Capture> s_Captures = new Dictionary<Camera, Capture>();
         static readonly List<Camera> s_Stale = new List<Camera>();
         static readonly Plane[] s_FrustumPlanes = new Plane[6];
-        static bool s_Rendering;
+        static bool s_Rendering, s_Shadowless;
+        static PurrPlanarReflectionProbe s_Current; // of the viewer that renders now
 
         /// <summary>Whether a camera is one of the probes' hidden mirrored cameras.</summary>
         public static bool IsCaptureCamera(Camera camera) => s_Rendering && camera != null && camera.cameraType == CameraType.Reflection && camera.name == k_CameraName;
 
         const string k_CameraName = "PURR Planar Reflection";
+
+        /// <summary>The capture of a probe without <see cref="PurrPlanarReflectionProbe.renderShadows"/>.</summary>
+        internal static bool IsShadowlessCapture(Camera camera) => s_Shadowless && IsCaptureCamera(camera);
+
+        /// <summary>Whether the rendering viewer's mirror shows all of a horizontal surface at this height (water: no screen-space reflections needed).</summary>
+        internal static bool Covers(float height, Camera viewer)
+        {
+            var p = s_Current;
+            if (p == null || p.weight < 1f || p.transform.up.y < 0.9999f || Mathf.Abs(p.transform.position.y - height) > 0.05f)
+                return false;
+            // the box reaches as far as the viewer sees
+            var d = viewer.transform.position - p.transform.position;
+            float far = viewer.farClipPlane + p.blendDistance;
+            float x = 0.5f * p.influenceSize.x - Mathf.Abs(Vector3.Dot(d, p.transform.right)), z = 0.5f * p.influenceSize.z - Mathf.Abs(Vector3.Dot(d, p.transform.forward));
+            return Mathf.Min(x, z) >= far && 0.5f * p.influenceSize.y - p.blendDistance > 1f;
+        }
+
+        // the last image still serves: rendered a moment ago, from about here, and the view is inside its margin
+        static bool Reusable(Capture c, PurrPlanarReflectionProbe probe, Camera viewer)
+        {
+            if (probe.frameInterval <= 1 || c.probe != probe || c.renderRequest != probe.renderRequest || c.plane != probe.plane)
+                return false;
+            int age = Time.frameCount - c.renderedFrame;
+            if (age < 0 || age >= probe.frameInterval)
+                return false;
+            float halfFov = 0.5f * viewer.fieldOfView;
+            float margin = Mathf.Atan(Mathf.Tan(halfFov * Mathf.Deg2Rad) * probe.fieldOfViewScale) * Mathf.Rad2Deg - halfFov;
+            float height = Mathf.Abs(Vector3.Dot(viewer.transform.position - probe.transform.position, probe.transform.up));
+            return Quaternion.Angle(c.rotation, viewer.transform.rotation) <= 0.7f * margin &&
+                   Vector3.Distance(c.position, viewer.transform.position) <= Mathf.Max(0.25f, 0.25f * height);
+        }
 
         /// <summary>Most recent capture of a viewing camera (tools, debugging); null without one.</summary>
         public static RenderTexture CaptureOf(Camera viewer) => viewer != null && s_Captures.TryGetValue(viewer, out var c) ? c.texture : null;
@@ -104,6 +143,7 @@ namespace UnityEngine.Rendering.Universal
                     hideFlags = HideFlags.HideAndDontSave,
                 };
                 c.texture.Create();
+                c.probe = null;
             }
             return c;
         }
@@ -114,6 +154,7 @@ namespace UnityEngine.Rendering.Universal
             Prune();
             var cmd = CommandBufferPool.Get("PURR Planar Reflection Globals");
             cmd.SetGlobalVector(Ids.Params, Vector4.zero);
+            s_Current = null;
             var probe = s_Rendering || !PurrRenderFeatures.Current.planarReflections || viewer.cameraType == CameraType.Reflection ||
                         viewer.cameraType == CameraType.Preview || viewer.orthographic || viewer.stereoEnabled ? null : Pick(viewer);
             if (probe == null)
@@ -127,6 +168,14 @@ namespace UnityEngine.Rendering.Universal
             int width = Mathf.Max(16, Mathf.RoundToInt(height * viewer.aspect));
             var capture = CaptureFor(viewer, width, height);
             capture.lastFrame = Time.frameCount;
+            s_Current = probe;
+            if (Reusable(capture, probe, viewer))
+            {
+                SetGlobals(cmd, capture, probe);
+                context.ExecuteCommandBuffer(cmd);
+                CommandBufferPool.Release(cmd);
+                return;
+            }
             var cam = capture.camera;
 
             // the mirrored camera: the viewer's view times the plane's reflection (HDRP's ApplyMirroredReferenceTransform),
@@ -150,7 +199,11 @@ namespace UnityEngine.Rendering.Universal
             var mirroredUp = reflection.MultiplyVector(viewer.transform.up);
             cam.transform.SetPositionAndRotation(mirroredEye, Quaternion.LookRotation(mirroredForward, mirroredUp));
             cam.worldToCameraMatrix = viewer.worldToCameraMatrix * reflection;
-            cam.projectionMatrix = viewer.nonJitteredProjectionMatrix;
+            var projection = viewer.nonJitteredProjectionMatrix;
+            float scale = 1f / Mathf.Max(1f, probe.fieldOfViewScale); // around the view axis
+            projection.SetRow(0, projection.GetRow(0) * scale);
+            projection.SetRow(1, projection.GetRow(1) * scale);
+            cam.projectionMatrix = projection;
             var n = new Vector3(plane.x, plane.y, plane.z);
             var clipPoint = probe.transform.position + n * probe.clipPlaneOffset;
             var view = cam.worldToCameraMatrix;
@@ -165,32 +218,52 @@ namespace UnityEngine.Rendering.Universal
             context.ExecuteCommandBuffer(cmd);
             cmd.Clear();
             s_Rendering = true;
+            s_Shadowless = !probe.renderShadows;
+            float lodBias = QualitySettings.lodBias;
+            int maximumLod = QualitySettings.maximumLODLevel;
+            bool simpler = probe.lodBias != 1f;
+            if (simpler)
+                QualitySettings.SetLODSettings(lodBias * probe.lodBias, maximumLod, false);
             try
             {
                 UniversalRenderPipeline.RenderPlanarCapture(context, cam);
             }
             finally
             {
-                s_Rendering = false;
+                if (simpler)
+                    QualitySettings.SetLODSettings(lodBias, maximumLod, false);
+                s_Rendering = s_Shadowless = false;
             }
             cmd.SetInvertCulling(false);
             Filter(cmd, capture.texture);
 
-            // the viewer's globals: its world -> the capture's clip space (OpenGL convention: the texture's uv), the box
-            var vp = cam.projectionMatrix * cam.worldToCameraMatrix;
-            var boxToWorld = Matrix4x4.TRS(probe.transform.position, probe.transform.rotation, Vector3.one);
-            cmd.SetGlobalTexture(Ids.Texture, capture.texture);
-            cmd.SetGlobalMatrix(Ids.VP, vp);
-            cmd.SetGlobalMatrix(Ids.WorldToBox, boxToWorld.inverse);
-            cmd.SetGlobalVector(Ids.Box, new Vector4(0.5f * probe.influenceSize.x, 0.5f * probe.influenceSize.y, 0.5f * probe.influenceSize.z, capture.texture.mipmapCount - 1));
-            cmd.SetGlobalVector(Ids.Params, new Vector4(probe.weight, Mathf.Max(probe.blendDistance, 1e-4f), probe.roughReflections ? 1f : 0f, 0f));
+            capture.vp = cam.projectionMatrix * cam.worldToCameraMatrix;
+            capture.probe = probe;
+            capture.plane = plane;
+            capture.rotation = viewer.transform.rotation;
+            capture.position = eye;
+            capture.renderedFrame = Time.frameCount;
+            capture.renderRequest = probe.renderRequest;
+            SetGlobals(cmd, capture, probe);
             context.ExecuteCommandBuffer(cmd);
             CommandBufferPool.Release(cmd);
+        }
+
+        // the viewer's globals: world -> the capture's clip space (OpenGL convention: the texture's uv), the box
+        static void SetGlobals(CommandBuffer cmd, Capture capture, PurrPlanarReflectionProbe probe)
+        {
+            var boxToWorld = Matrix4x4.TRS(probe.transform.position, probe.transform.rotation, Vector3.one);
+            cmd.SetGlobalTexture(Ids.Texture, capture.texture);
+            cmd.SetGlobalMatrix(Ids.VP, capture.vp);
+            cmd.SetGlobalMatrix(Ids.WorldToBox, boxToWorld.inverse);
+            cmd.SetGlobalVector(Ids.Box, new Vector4(0.5f * probe.influenceSize.x, 0.5f * probe.influenceSize.y, 0.5f * probe.influenceSize.z, capture.texture.mipmapCount - 1));
+            cmd.SetGlobalVector(Ids.Params, new Vector4(probe.weight, Mathf.Max(probe.blendDistance, 1e-4f), probe.roughReflections ? 1f : 0f, probe.reflectedDistance));
         }
 
         /// <summary>The planar lookup off after a viewer rendered (cameras without a probe, other render paths).</summary>
         internal static void EndFor(ScriptableRenderContext context)
         {
+            s_Current = null;
             var cmd = CommandBufferPool.Get("PURR Planar Reflection Off");
             cmd.SetGlobalVector(Ids.Params, Vector4.zero);
             context.ExecuteCommandBuffer(cmd);

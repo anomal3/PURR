@@ -76,12 +76,12 @@ half3 LightingPhysicallyBased(BRDFData brdfData, BRDFData brdfDataClearCoat,
         [branch]
         if (!specularHighlightsOff)
         {
-            brdf += brdfData.specular * DirectBRDFSpecular(brdfData, normalWS, lightDirectionWS, viewDirectionWS);
+            brdf += PurrDirectSpecular(brdfData, normalWS, lightDirectionWS, viewDirectionWS); // PURR
 
 #if defined(_CLEARCOAT) || defined(_CLEARCOATMAP)
             // Clear coat evaluates the specular a second time and has some common terms with the base specular.
             // We rely on the compiler to merge these and compute them only once.
-            half brdfCoat = kDielectricSpec.r * DirectBRDFSpecular(brdfDataClearCoat, normalWS, lightDirectionWS, viewDirectionWS);
+            half brdfCoat = PurrDirectSpecular(brdfDataClearCoat, normalWS, lightDirectionWS, viewDirectionWS).r; // PURR
 
             // Mix clear coat and base layer using khronos glTF recommended formula
             // https://github.com/KhronosGroup/glTF/blob/master/extensions/2.0/Khronos/KHR_materials_clearcoat/README.md
@@ -438,6 +438,10 @@ half4 UniversalFragmentPBR(InputData inputData, SurfaceData surfaceData)
     Light mainLight = GetMainLight(inputData, shadowMask, aoFactor);
     half3 mainTransmission = PURR_TRANSMISSION_MAIN(mainLight); // PURR
     mainLight.shadowAttenuation *= PurrLightFacing(inputData.tangentToWorld[2], mainLight.direction); // PURR
+#if PURR_LIT_BRDF
+    // PURR Micro Shadowing (HDRP's): the material's occlusion map also shades the sun where it comes in at an angle
+    mainLight.shadowAttenuation *= half(ComputeMicroShadowing(surfaceData.occlusion, saturate(dot(inputData.normalWS, mainLight.direction)), _PurrLitParams.y));
+#endif
 
     // NOTE: We don't apply AO to the GI here because it's done in the lighting calculation below...
     MixRealtimeAndBakedGI(mainLight, inputData.normalWS, inputData.bakedGI);

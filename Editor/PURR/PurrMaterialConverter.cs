@@ -220,6 +220,37 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
             return n;
         }
 
+        /// <summary>
+        /// Turns the MotionVectors pass off in the project's PURR/Lit, PURR/LitTessellation and PURR/Unlit materials that do not
+        /// need it (PurrLitShaderGUI.NeedsMotionVectorPass): materials set up before 17.6.58 have it on, and their static
+        /// objects are drawn into the motion vectors every frame. Moving and skinned objects keep their motion vectors.
+        /// Returns how many materials changed.
+        /// </summary>
+        [MenuItem("Tools/PURR/Motion Vectors Only for What Moves (existing materials)")]
+        static void DisableStaticMotionVectorsMenu() => DisableStaticMotionVectors("Assets");
+
+        public static int DisableStaticMotionVectors(params string[] folders)
+        {
+            int n = 0;
+            foreach (string guid in AssetDatabase.FindAssets("t:Material", folders))
+            {
+                var m = AssetDatabase.LoadAssetAtPath<Material>(AssetDatabase.GUIDToAssetPath(guid));
+                if (m == null || m.shader == null || (m.hideFlags & HideFlags.NotEditable) != 0)
+                    continue;
+                string name = m.shader.name;
+                if (name != ShaderName && name != TessellationShaderName && name != PurrUnlitShaderGUI.ShaderName)
+                    continue;
+                if (!m.GetShaderPassEnabled("MotionVectors") || PurrLitShaderGUI.NeedsMotionVectorPass(m))
+                    continue;
+                m.SetShaderPassEnabled("MotionVectors", false);
+                EditorUtility.SetDirty(m);
+                n++;
+            }
+            AssetDatabase.SaveAssets();
+            Debug.Log($"PURR: static objects of {n} materials no longer drawn into the motion vectors");
+            return n;
+        }
+
         [MenuItem("Tools/PURR/Convert Materials to PURR Lit/Selection")]
         static void ConvertSelection()
         {

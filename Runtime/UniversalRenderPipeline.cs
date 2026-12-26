@@ -2001,6 +2001,9 @@ namespace UnityEngine.Rendering.Universal
                 cameraData.screenSizeOverride = cameraData.pixelRect.size;
                 cameraData.screenCoordScaleBias = Vector2.one;
             }
+            // PURR: a planar reflection probe whose mirror has no shadows
+            if (PurrPlanarReflections.IsShadowlessCapture(camera))
+                cameraData.maxShadowDistance = 0f;
 
             var supportedRenderingFeatures = renderer.supportedRenderingFeatures;
 

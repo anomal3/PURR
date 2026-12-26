@@ -361,6 +361,17 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
             }
         }
 
+        /// <summary>
+        /// Whether a PURR/Lit or PURR/Unlit material's MotionVectors pass has to be on: only for a velocity the mesh carries
+        /// (_AddPrecomputedVelocity) or a shader tagged AlwaysRenderMotionVectors, as URP's own materials
+        /// (BaseShaderGUI.SetMaterialKeywords). Unity draws the pass of an object that moves or is skinned also when the
+        /// material has it off; on, every static object is drawn into the motion vectors as well - a whole city drawn once more
+        /// each frame for what the full-screen camera motion already gives.
+        /// </summary>
+        public static bool NeedsMotionVectorPass(Material m) =>
+            m.HasProperty("_AddPrecomputedVelocity") && m.GetFloat("_AddPrecomputedVelocity") > 0.5f ||
+            m.GetTag("AlwaysRenderMotionVectors", false, "false") == "true";
+
         /// <summary>Keywords, render states, render queue and GI flags of a PURR/Lit material from its properties.</summary>
         public static void SetupMaterial(Material m)
         {
@@ -469,7 +480,7 @@ namespace UnityEditor.Rendering.Universal.ShaderGUI
                 m.SetOverrideTag("RenderType", alphaTest ? "TransparentCutout" : "Opaque");
                 m.renderQueue = (alphaTest ? (int)RenderQueue.AlphaTest : (int)RenderQueue.Geometry) + queueOffset;
                 m.SetShaderPassEnabled("DepthOnly", true);
-                m.SetShaderPassEnabled("MotionVectors", true);
+                m.SetShaderPassEnabled("MotionVectors", NeedsMotionVectorPass(m));
                 m.SetShaderPassEnabled("PurrTransparentReflections", false);
                 // HDRP's Material Type Subsurface Scattering (_MaterialID 0) with a diffusion profile
                 m.SetShaderPassEnabled("PurrSubsurface", Mathf.RoundToInt(F("_MaterialID", 1f)) == 0 && F("_DiffusionProfileHash") != 0f);

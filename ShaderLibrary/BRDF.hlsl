@@ -25,6 +25,9 @@ struct BRDFData
     half roughness2MinusOne;    // roughness^2 - 1.0
 };
 
+// PURR: HDRP Lit's specular (render feature HDRP Lit BRDF)
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PURR/PurrLitBRDF.hlsl"
+
 half ReflectivitySpecular(half3 specular)
 {
     return Max3(specular.r, specular.g, specular.b);
@@ -156,6 +159,10 @@ BRDFData CreateClearCoatBRDFData(SurfaceData surfaceData, inout BRDFData brdfDat
 // Computes the specular term for EnvironmentBRDF
 half3 EnvironmentBRDFSpecular(BRDFData brdfData, half fresnelTerm)
 {
+#if PURR_LIT_BRDF // PURR: the preintegrated GGX reflectance; N.V back from the callers' Pow4(1 - N.V)
+    if (_PurrLitParams.x > 0.5)
+        return PurrEnvironmentSpecular(brdfData, 1.0 - sqrt(sqrt(saturate((float)fresnelTerm))));
+#endif
 #if (UNITY_PLATFORM_META_QUEST) // This is platform specific change targeting performance only
     half surfaceReduction = half(1.0) / (brdfData.roughness2 + half(1.0));
 #else
@@ -253,6 +260,19 @@ half DirectBRDFSpecular(BRDFData brdfData, half3 normalWS, half3 lightDirectionW
     return specularTerm;
 }
 
+// PURR: a light's highlight with the specular colour in - HDRP Lit's GGX, or URP's DirectBRDFSpecular x the colour
+half3 PurrDirectSpecular(BRDFData brdfData, half3 normalWS, half3 lightDirectionWS, half3 viewDirectionWS)
+{
+    half3 specular = 0.0h;
+#if PURR_LIT_BRDF
+    [branch] if (_PurrLitParams.x > 0.5)
+        specular = PurrLitSpecular(brdfData, normalWS, lightDirectionWS, viewDirectionWS);
+    else
+#endif
+        specular = DirectBRDFSpecular(brdfData, normalWS, lightDirectionWS, viewDirectionWS) * brdfData.specular;
+    return specular;
+}
+
 // Based on Minimalist CookTorrance BRDF
 // Implementation is slightly different from original derivation: http://www.thetenthplanet.de/archives/255
 //
@@ -265,8 +285,7 @@ half3 DirectBDRF(BRDFData brdfData, half3 normalWS, half3 lightDirectionWS, half
     // If no compile-time optimized, extra overhead if branch taken is around +2.5% on some untethered platforms, -10% if not taken.
     [branch] if (!specularHighlightsOff)
     {
-        half specularTerm = DirectBRDFSpecular(brdfData, normalWS, lightDirectionWS, viewDirectionWS);
-        half3 color = brdfData.diffuse + specularTerm * brdfData.specular;
+        half3 color = brdfData.diffuse + PurrDirectSpecular(brdfData, normalWS, lightDirectionWS, viewDirectionWS); // PURR
         return color;
     }
     else
@@ -282,7 +301,7 @@ half3 DirectBDRF(BRDFData brdfData, half3 normalWS, half3 lightDirectionWS, half
 half3 DirectBRDF(BRDFData brdfData, half3 normalWS, half3 lightDirectionWS, half3 viewDirectionWS)
 {
 #ifndef _SPECULARHIGHLIGHTS_OFF
-    return brdfData.diffuse + DirectBRDFSpecular(brdfData, normalWS, lightDirectionWS, viewDirectionWS) * brdfData.specular;
+    return brdfData.diffuse + PurrDirectSpecular(brdfData, normalWS, lightDirectionWS, viewDirectionWS); // PURR
 #else
     return brdfData.diffuse;
 #endif

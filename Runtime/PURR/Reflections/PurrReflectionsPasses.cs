@@ -353,6 +353,8 @@ namespace UnityEngine.Rendering.Universal
         static readonly int s_HorizonFadeId = Shader.PropertyToID("_PurrHorizonFade");
         static readonly int s_BackFaceShadowId = Shader.PropertyToID("_PurrBackFaceShadow");
         static readonly int s_MultiBounceAOId = Shader.PropertyToID("_PurrMultiBounceAO");
+        static readonly int s_LitParamsId = Shader.PropertyToID("_PurrLitParams");
+        Vector4 m_LitParams;
         Vector4 m_SpecularAA;
         Vector4 m_ReflParams;
         float m_HorizonFade, m_BackFaceShadow, m_MultiBounceAO;
@@ -363,7 +365,7 @@ namespace UnityEngine.Rendering.Universal
             renderPassEvent = RenderPassEvent.BeforeRenderingPrePasses;
         }
 
-        public void Setup(PurrAntiFlicker antiFlicker, int width, int height)
+        public void Setup(PurrAntiFlicker antiFlicker, PurrMicroShadowing microShadowing, int width, int height)
         {
             bool aa = antiFlicker != null && antiFlicker.specularAA.value;
             m_SpecularAA = aa ? new Vector4(antiFlicker.screenSpaceVariance.value, antiFlicker.threshold.value, 0f, 0f) : Vector4.zero;
@@ -371,11 +373,15 @@ namespace UnityEngine.Rendering.Universal
             m_HorizonFade = PurrRenderFeatures.horizonOcclusionEnabled ? PurrRenderFeatures.Current.horizonOcclusion : 0f;
             m_BackFaceShadow = PurrRenderFeatures.backFaceShadowingEnabled ? PurrRenderFeatures.Current.backFaceShadowing : 0f;
             m_MultiBounceAO = PurrRenderFeatures.multiBounceAOEnabled && PurrRenderFeatures.Current.multiBounceAO ? 1f : 0f;
+            m_LitParams = new Vector4(
+                PurrRenderFeatures.litBrdfEnabled && PurrRenderFeatures.Current.litBrdf ? 1f : 0f,
+                microShadowing != null && microShadowing.enable.value && !PurrRenderFeatures.stockUrp ? microShadowing.opacity.value : 0f,
+                PurrRenderFeatures.skyReflectionOcclusionEnabled ? PurrRenderFeatures.Current.skyReflectionOcclusion : 0f, 0f);
         }
 
         class PassData
         {
-            public Vector4 specularAA, reflParams;
+            public Vector4 specularAA, reflParams, litParams;
             public float horizonFade, backFaceShadow, multiBounceAO;
         }
 
@@ -388,6 +394,7 @@ namespace UnityEngine.Rendering.Universal
                 data.horizonFade = m_HorizonFade;
                 data.backFaceShadow = m_BackFaceShadow;
                 data.multiBounceAO = m_MultiBounceAO;
+                data.litParams = m_LitParams;
                 builder.AllowPassCulling(false);
                 builder.AllowGlobalStateModification(true);
                 builder.SetRenderFunc(static (PassData d, UnsafeGraphContext ctx) =>
@@ -398,6 +405,7 @@ namespace UnityEngine.Rendering.Universal
                     cmd.SetGlobalFloat(s_HorizonFadeId, d.horizonFade);
                     cmd.SetGlobalFloat(s_BackFaceShadowId, d.backFaceShadow);
                     cmd.SetGlobalFloat(s_MultiBounceAOId, d.multiBounceAO);
+                    cmd.SetGlobalVector(s_LitParamsId, d.litParams);
                     PurrGIScreenPass.SetOff(cmd); // PURR GI at half resolution: on where its pass runs for the camera
                     PurrFogPass.SetOff(cmd); // PURR Fog on transparent surfaces: where its pass runs for the camera
                 });

@@ -281,7 +281,6 @@ namespace VGeo
 
         void BindOcclusion(CommandBuffer cmd, int kernel)
         {
-            cmd.SetComputeBufferParam(m_Cull, kernel, Ids.Hzb, m_BoundHzb ?? m_HzbDummy);
             cmd.SetComputeBufferParam(m_Cull, kernel, Ids.PhaseState, m_PhaseState);
             cmd.SetComputeBufferParam(m_Cull, kernel, Ids.OccludedInstances, m_OccInstances);
             cmd.SetComputeBufferParam(m_Cull, kernel, Ids.OccludedNodes, m_OccNodes);
