@@ -108,7 +108,7 @@ namespace VGeo.Editor
             if (index >= 0 && registry.entries[index].sourceHash == hash && registry.entries[index].variant != null)
                 return registry.entries[index].variant;
 
-            string variantText = graph ? Patch(text, source.name, out error) : PatchUrp(text, source.name, sourcePath, out error);
+            string variantText = graph && !IsUrpGraph(text) ? Patch(text, source.name, out error) : PatchUrp(text, source.name, sourcePath, out error);
             if (variantText == null)
                 return null;
 
@@ -139,6 +139,10 @@ namespace VGeo.Editor
             VgShaderVariants.Reload();
             return variant;
         }
+
+        // a Shader Graph generated for URP's target only (no HDRP code): patched as a hand-written URP shader
+        static bool IsUrpGraph(string text) =>
+            !text.Contains(k_ShaderVariables) && Regex.IsMatch(text, "\"RenderPipeline\"\\s*=\\s*\"UniversalPipeline\"");
 
         static VgShaderVariants LoadOrCreateRegistry()
         {
@@ -470,7 +474,14 @@ void VgSpeedTreeWind_float(float3 vPos, float3 vNormal, float4 vTexcoord0, float
             string setup = $"            {k_UrpCore}\n            #include \"{Lib}VgPulledSetup.hlsl\"\n";
             int setupAt;
             int top = sources[functionSource].include;
-            if (top >= 0)
+            // Shader Graph passes: Varyings.hlsl (an include before the pass's own) already uses
+            // UNITY_SETUP_INSTANCE_ID, so the setup goes right after Core.hlsl
+            Match core = program.Contains("/Editor/ShaderGraph/Includes/Varyings.hlsl\"")
+                ? includes.Cast<Match>().FirstOrDefault(m => m.Groups[1].Value.EndsWith("universal/ShaderLibrary/Core.hlsl"))
+                : null;
+            if (core != null)
+                setupAt = programStart + core.Index + core.Length + 1;
+            else if (top >= 0)
                 setupAt = programStart + includes[top].Index;
             else if (includes.Count > 0)
             {
@@ -525,6 +536,12 @@ void VgSpeedTreeWind_float(float3 vPos, float3 vNormal, float4 vTexcoord0, float
                 if (line.StartsWith("#"))
                 {
                     sb.Append(line).Append('\n');
+                    continue;
+                }
+                // Shader Graph's Attributes declare the instance ID themselves (inside their own #if)
+                if (Regex.IsMatch(line, @"^uint\s+instanceID\s*:\s*INSTANCEID_SEMANTIC\s*;$"))
+                {
+                    sb.Append("                input.instanceID = vg.instance;\n");
                     continue;
                 }
                 if (line.Contains("UNITY_VERTEX_INPUT_INSTANCE_ID"))

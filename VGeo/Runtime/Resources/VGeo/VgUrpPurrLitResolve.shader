@@ -22,6 +22,7 @@ Shader "Hidden/VGeo/URP/PurrLitResolve"
 
         _NormalMap("Normal Map", 2D) = "bump" {}
         _NormalScale("Normal Scale", Range(0.0, 8.0)) = 1
+        [HideInInspector] _NormalMapSpace("Normal Map Space", Float) = 0
 
         _DetailMap("Detail Map", 2D) = "linearGrey" {}
         _DetailAlbedoScale("Detail Albedo Scale", Range(0.0, 2.0)) = 1

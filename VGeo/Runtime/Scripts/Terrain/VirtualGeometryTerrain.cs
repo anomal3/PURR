@@ -205,10 +205,15 @@ namespace VGeo
 
         void CreateMaterials(Terrain terrain)
         {
-            var resolveShader = Shader.Find("Hidden/VGeo/TerrainLitResolve");
+            // by the active pipeline: HDRP can be installed next to PURR, its shaders then exist but cannot draw
+            bool urp = false;
+#if VGEO_URP
+            urp = GraphicsSettings.currentRenderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset;
+#endif
+            var resolveShader = urp ? null : Shader.Find("Hidden/VGeo/TerrainLitResolve");
             if (resolveShader == null || !resolveShader.isSupported)
                 resolveShader = Shader.Find("Hidden/VGeo/URP/TerrainLitResolve"); // PURR: the URP twin
-            var lit = Shader.Find("HDRP/Lit");
+            var lit = urp ? null : Shader.Find("HDRP/Lit");
             if (lit == null)
                 lit = Shader.Find("PURR/Lit"); // PURR: HDRP Lit's properties (_BaseColorMap) on URP
             if (lit == null)

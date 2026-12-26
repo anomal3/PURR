@@ -310,6 +310,10 @@ namespace UnityEngine.Rendering.Universal
         /// <summary>The surface's water level (m): the transform's height.</summary>
         public float waterLevel => transform.position.y;
 
+        /// <summary>This frame's shader properties of the surface (ShaderLibrary/PURR/PurrWater.hlsl), or null before it was first drawn:
+        /// a transparent renderer with this block (an oil film, floating leaves) can ride on the same waves.</summary>
+        public MaterialPropertyBlock shaderProperties => properties;
+
         /// <summary>The quality the surface renders with on this platform.</summary>
         public PurrWaterQuality effectiveQuality
         {

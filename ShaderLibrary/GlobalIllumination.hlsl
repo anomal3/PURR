@@ -690,8 +690,10 @@ half3 GlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float cl
     // PURR_LITE_LIGHTING (define it in the project's copy of com.unity.render-pipelines.universal-config, ShaderConfig.cs.hlsl):
     // a project that uses none of PURR GI, PURR Reflections and planar probes leaves this code out - with the sun provider
     // (Shadows.hlsl) it was ~2/3 of every lit fragment variant's compile time (URP Lit ForwardLit 32 s per variant on D3D)
+    // One by one, for a project that needs PURR Reflections or planar probes: PURR_LITE_NO_GI leaves out PURR GI only,
+    // PURR_LITE_NO_SUN_PROVIDER the VGeo sun clipmap lookup only (Shadows.hlsl).
 #if !defined(SHADER_API_MOBILE) && !defined(PURR_LITE_LIGHTING)
-#if !defined(LIGHTMAP_ON) && !defined(DYNAMICLIGHTMAP_ON)
+#if !defined(PURR_LITE_NO_GI) && !defined(LIGHTMAP_ON) && !defined(DYNAMICLIGHTMAP_ON)
     PurrGIApply(positionWS, normalWS, viewDirectionWS, brdfData.perceptualRoughness, indirectDiffuse, indirectSpecular);
 #endif
     // PURR: a planar reflection probe's capture inside its box (PurrPlanar.hlsl), under PURR Reflections' traced reflection

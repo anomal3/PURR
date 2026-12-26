@@ -135,16 +135,16 @@ Shader "Hidden/PURR/Water"
                 return SAMPLE_TEXTURE2D_X_LOD(_CameraDepthTexture, sampler_CameraDepthTexture, UnityStereoTransformScreenSpaceTex(uv), 0).r;
             }
 
-            // reflection probes where URP blends them per pixel (probe blending, Forward+); else the sky's cubemap - DrawMesh
+            // reflection probes where URP blends them per pixel (probe blending); else the sky's cubemap - DrawMesh
             // has no renderer, so no unity_SpecCube0 of its own
             float3 Environment(float3 R, float3 positionWS, float perceptualRoughness, float2 screenUV)
             {
-            #if defined(_REFLECTION_PROBE_BLENDING) || USE_CLUSTER_LIGHT_LOOP
-                return GlossyEnvironmentReflection(R, positionWS, perceptualRoughness, 1.0, screenUV);
-            #else
+                // GlobalIllumination.hlsl defines the keyword as 0 when it is off (Forward+ too, without probe blending in the
+                // pipeline asset): GlossyEnvironmentReflection would then read unity_SpecCube0 - unbound here, black water
+                if (_REFLECTION_PROBE_BLENDING)
+                    return GlossyEnvironmentReflection(R, positionWS, perceptualRoughness, 1.0, screenUV);
                 half4 encoded = SAMPLE_TEXTURECUBE_LOD(_GlossyEnvironmentCubeMap, sampler_GlossyEnvironmentCubeMap, R, PerceptualRoughnessToMipmapLevel(perceptualRoughness));
                 return DecodeHDREnvironment(encoded, _GlossyEnvironmentCubeMap_HDR);
-            #endif
             }
 
             float3 SceneColor(float2 uv)

@@ -147,24 +147,20 @@ namespace FrameGen
             FrameGenProfile p = FrameGeneration.Profile;
             // With HDR output URP draws the UI into a separate buffer and composites it in the final pass itself,
             // so the UI cannot be handed to the engine; FG works, but the UI gets interpolated (see README, risks)
-            return p.enabled && p.uiProtection && FrameGeneration.IsAvailable && !HDROutputSettings.main.active
-                && !Upscaling();
+            return p.enabled && p.uiProtection && FrameGeneration.IsAvailable && !HDROutputSettings.main.active;
         }
 
-        // With render scale < 1 (FSR / upscaling) the engine draws the post-SRP Screen Space Overlay UI with the
-        // render-resolution viewport left by URP: the UI comes out shrunk into a corner of the screen. Until the
-        // UI hand-over handles that, URP keeps the UI (drawn after the upscale, at full resolution).
-        static bool Upscaling()
+        // The engine draws the post-SRP Screen Space Overlay UI with whatever render target and viewport URP left bound: after
+        // a pass at another resolution (upscaler input, half-size bloom) the UI came out shrunk into a corner of the screen,
+        // with an upscaler or without one. Handing the UI over therefore ends with the full backbuffer bound again.
+        void RestoreBackBufferForUi(ScriptableRenderContext context)
         {
-            var asset = UniversalRenderPipeline.asset;
-            if (asset == null) return false;
-            if (asset.renderScale < 0.999f) return true;
-#if ENABLE_UPSCALER_FRAMEWORK
-            // Quality-mode upscalers (DLSS, FSR 3.1/4) pick the render resolution themselves: the asset's scale stays 1.
-            var name = asset.upscalerName;
-            if (!string.IsNullOrEmpty(name) && name != "Automatic" && name != "Bilinear" && name != "Nearest-Neighbor") return true;
-#endif
-            return false;
+            m_cmd.Clear();
+            m_cmd.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
+            m_cmd.SetViewport(new Rect(0f, 0f, Screen.width, Screen.height));
+            m_cmd.DisableScissorRect();
+            context.ExecuteCommandBuffer(m_cmd);
+            context.Submit();
         }
 
         void OnBeginContextRendering(ScriptableRenderContext context, List<Camera> cameras)
@@ -200,6 +196,12 @@ namespace FrameGen
         }
 
         void OnEndContextRendering(ScriptableRenderContext context, List<Camera> cameras)
+        {
+            SubmitInputs(context, cameras);
+            if (m_uiOwnershipTaken) RestoreBackBufferForUi(context);
+        }
+
+        void SubmitInputs(ScriptableRenderContext context, List<Camera> cameras)
         {
             FrameGenInputsPass.Captured c = m_pass != null ? m_pass.LastCapture : default;
             if (!c.valid || c.frame != Time.frameCount || m_lastSubmittedFrame == Time.frameCount)
