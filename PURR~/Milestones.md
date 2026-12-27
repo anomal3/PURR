@@ -13,7 +13,8 @@ rebased onto it. PURR's changes stay small edits in URP's files (marked `// PURR
 folders (`Shaders/PURR`, `Editor/PURR`, `Runtime/PURR`), so the rebases stay easy.
 
 **Licensing**: URP's code and our changes to it stay under the Unity Companion License (`LICENSE.md`). VGeo, when it
-moves in (folder `VGeo`), keeps its own license as in the HDRP fork (GPL-3.0 with a Unity exception, `VGeo/NOTICE.md`),
+moves in (folder `VGeo`), keeps its own license (`VGeo/NOTICE.md`: GPL-3.0 with a Unity exception as in the HDRP fork,
+MIT No Attribution since 17.6.58),
 never mixed with URP's code in one file.
 
 **Rules** (as in the HDRP fork): plan and risks here before coding; measure (Play Mode, 1080p / 1440p / 4K, GPU pass

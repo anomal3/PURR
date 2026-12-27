@@ -5,39 +5,36 @@ namespace VGeo.Editor
 {
     /// <summary>
     /// Shown after install and on every editor start (until the checkbox at the bottom is cleared):
-    /// what the package is, that it is a test build, where the demo project is.
+    /// what PURR and VGeo are, how to start, the license, where the demo project is.
     /// Tools > VGeo > Welcome opens it again.
     /// </summary>
     [InitializeOnLoad]
     public sealed class VgWelcomeWindow : EditorWindow
     {
-        public const string RepositoryUrl = "https://github.com/anomal3/UNanite-Demo";
+        public const string RepositoryUrl = "https://github.com/anomal3/PURR";
+        public const string DemoUrl = "https://github.com/anomal3/UNanite-Demo";
         const string k_ShowPref = "VGeo.Welcome.ShowAtStartup";
         const string k_SessionKey = "VGeo.Welcome.Shown";
 
         const string k_Text =
-            "Thanks for installing VGeo! This is a test package of my Nanite-style virtual geometry system for Unity HDRP. " +
-            "It is not stable yet, I am working on it since this summer and some things still can break, but the package is " +
-            "available for download so everybody can try it in own project.\n\n" +
-            "What it does: meshes are split into small clusters with automatic LOD, culled on the GPU with occlusion and drawn " +
-            "through a visibility buffer. Shadows, baked lightmaps, motion vectors, streaming, terrain, foliage and destruction " +
-            "are working too.";
+            "Thanks for installing PURR! It is a fork of Unity's Universal Render Pipeline with HDRP-style water, clouds and fog, " +
+            "ray tracing, DLSS / FSR upscaling, frame generation and VGeo, virtual geometry similar to Nanite.\n\n" +
+            "VGeo splits meshes into small clusters with automatic LOD, culls them on the GPU and draws them through a visibility " +
+            "buffer. It pays off with a lot of dense geometry; light models with good LODs can be faster as ordinary meshes.";
 
         const string k_Start =
-            "1.  Your project must use HDRP (Unity 6000.4, HDRP 17.4).\n" +
-            "2.  Select objects in the scene and use Tools > VGeo > Convert Selection to Virtual Geometry.\n" +
-            "3.  Press Play. Debug views (triangles, clusters, LOD) are in the VGeo overlay of the Scene view.";
+            "1.  Window > PURR > Feature Guide: every feature with its settings, its price and a sample scene.\n" +
+            "2.  Project Settings > Graphics > URP > PURR: the switches. Ray tracing, DLSS and FSR need Direct3D 12.\n" +
+            "3.  Virtual geometry: Tools > VGeo > Scene Setup shows what can be converted, and converts it.";
 
         const string k_Demo =
-            "The demo project with the pier, falling rocks and 82 million triangles is on GitHub, I upload it yesterday together " +
-            "with a ready Windows build. Tested only on Windows, DirectX 12 and RTX 3060, on AMD and Vulkan I didn't test it yet. " +
-            "If you will find a bug, please open an issue there.";
+            "The older standalone VGeo demo (HDRP) with falling rocks and 82 million triangles is on GitHub, with a ready Windows " +
+            "build. I test on Windows, Direct3D 12 and an RTX 3060. If something breaks on your PC, please open an issue on PURR's page.";
 
         const string k_License =
-            "VGeo is free and open source under the GPL-3.0 with a Unity exception (NOTICE.md in the package): use it in " +
-            "any project, free or paid, open or closed - your own code stays yours. VGeo itself and changes to it stay open, " +
-            "keep the credit \"VGeo by Roman Koscheev (anomal3)\" in your credits or about screen, and don't present it " +
-            "as your own work.";
+            "PURR is free for any Unity project, paid or not. My own code, VGeo included, is under MIT No Attribution; the code that " +
+            "comes from Unity stays under the Unity Companion License (LICENSE.md in the package). A link to PURR in your credits is " +
+            "appreciated, but not required.";
 
         static VgWelcomeWindow()
         {
@@ -55,7 +52,7 @@ namespace VGeo.Editor
         [MenuItem("Tools/VGeo/Welcome", priority = 100)]
         public static void Open()
         {
-            var w = GetWindow<VgWelcomeWindow>(true, "VGeo", true);
+            var w = GetWindow<VgWelcomeWindow>(true, "PURR", true);
             w.minSize = new Vector2(640, 700);
             w.maxSize = new Vector2(900, 1000);
         }
@@ -92,8 +89,8 @@ namespace VGeo.Editor
             GUILayout.Space(6);
             using (new EditorGUILayout.VerticalScope(new GUIStyle { padding = new RectOffset(12, 12, 0, 0) }))
             {
-                EditorGUILayout.LabelField("VGeo - virtual geometry for Unity HDRP", m_Title, GUILayout.Height(28));
-                EditorGUILayout.LabelField("Test package, not stable. Version " + Version(), m_Badge, GUILayout.Height(24));
+                EditorGUILayout.LabelField("PURR - Proper Universal-Resolution Render", m_Title, GUILayout.Height(28));
+                EditorGUILayout.LabelField("VGeo " + Version(), m_Badge, GUILayout.Height(24));
                 GUILayout.Space(6);
                 EditorGUILayout.LabelField(k_Text, m_Body);
                 GUILayout.Space(8);
@@ -108,8 +105,10 @@ namespace VGeo.Editor
                 GUILayout.Space(8);
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    if (GUILayout.Button("Demo project on GitHub", GUILayout.Height(30)))
+                    if (GUILayout.Button("PURR on GitHub", GUILayout.Height(30)))
                         Application.OpenURL(RepositoryUrl);
+                    if (GUILayout.Button("Demo project", GUILayout.Height(30)))
+                        Application.OpenURL(DemoUrl);
                     if (GUILayout.Button("Downloads (releases)", GUILayout.Height(30)))
                         Application.OpenURL(RepositoryUrl + "/releases");
                     if (GUILayout.Button("Support the project", GUILayout.Height(30)))

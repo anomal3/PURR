@@ -21,8 +21,7 @@ milestone: [Documentation~/Milestones.md](Documentation~/Milestones.md). Design:
 
 ## Install
 
-VGeo comes with PURR: `Packages/manifest.json` → `"com.unity.render-pipelines.universal": "file:<path to PURR>"`
-(PURR keeps URP's package id). Requirements: Unity 6000.4, Windows. A welcome window opens after install
+VGeo comes with PURR, see [Install](../README.md#install) in its README. Requirements: Unity 6000.6, Windows. A welcome window opens after install
 (checkbox *Show this window at every startup*; **Tools/VGeo/Welcome**). Player builds need nothing
 extra: page files go to `StreamingAssets/VGeo`, the shader variants of the runtime material twins are
 kept by temporary twin materials (`VgShaderVariantBuildStep`), the native builder is copied to the player.
@@ -172,12 +171,6 @@ terrain cuts across tiles and levels, runtime edits identical to a full rebuild,
 
 ## License
 
-Copyright (C) 2026 Roman Koscheev (anomal3). GPL-3.0-only ([LICENSE](LICENSE)) with an additional
-permission for Unity and additional terms (GPL v3 section 7), see [NOTICE.md](NOTICE.md):
-
-- free for everyone, in any project, free or paid, open or closed source: your own game code and
-  assets stay yours, under your own terms;
-- VGeo itself, and every modified version of it, stays GPL-3.0 with its source available;
-- keep "VGeo by Roman Koscheev (anomal3)" in your credits or About screen;
-- don't present VGeo as your own work, and don't call your own version "VGeo".
-The native builder uses meshoptimizer (MIT).
+Copyright 2026 Roman Koscheev (anomal3). MIT No Attribution ([LICENSE](LICENSE), [NOTICE.md](NOTICE.md)): use, change and
+share VGeo in any project, free or paid, open or closed source. A link to https://github.com/anomal3/PURR in your credits is
+appreciated, but not required. The native builder uses meshoptimizer (MIT).

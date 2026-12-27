@@ -35,6 +35,11 @@ U52: less plastic and faster: HDRP Lit's specular, a brighter and cheaper sky, a
 * VGeo: less main-thread work per view; profiler markers VGeo.*; leaves of shaders that clip without a keyword
   (URP's SpeedTree8_PBRLit) cast their own shadows, not their cards', with the sun clipmap; a player build deletes its
   temporary page files at once (3800 files took minutes).
+* Fixes from a game: the overlay UI keeps its size with frame generation and an upscaler; PURR Water is no longer black when
+  reflection probe blending is off; PURR_LITE_NO_GI and PURR_LITE_NO_SUN_PROVIDER leave out parts of the lit shaders one by
+  one; VGeo with HDRP installed next to PURR takes the active pipeline's terrain shaders.
+* License: PURR's own code, VGeo included (GPL-3.0 before), is under MIT No Attribution; Unity's code stays under the Unity
+  Companion License (LICENSE.md). The welcome window tells about PURR instead of the old standalone VGeo.
 
 ### [17.6.57] - PURR 0.57 - 2026-12-26
 U51: VGeo occlusion culling complete on URP: hidden clusters are not drawn

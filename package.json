@@ -5,8 +5,13 @@
   "unity": "6000.6",
   "displayName": "PURR 0.58 - Proper Universal-Resolution Render",
   "author": {
-    "name": "Roman Koscheev"
+    "name": "Roman Koscheev",
+    "url": "https://github.com/anomal3/PURR"
   },
+  "license": "SEE LICENSE IN LICENSE.md",
+  "documentationUrl": "https://github.com/anomal3/PURR#readme",
+  "changelogUrl": "https://github.com/anomal3/PURR/blob/main/CHANGELOG.md",
+  "licensesUrl": "https://github.com/anomal3/PURR/blob/main/LICENSE.md",
   "dependencies": {
     "com.unity.render-pipelines.core": "17.6.0",
     "com.unity.shadergraph": "17.6.0",
