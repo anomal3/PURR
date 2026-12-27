@@ -37,7 +37,8 @@ U52: less plastic and faster: HDRP Lit's specular, a brighter and cheaper sky, a
   temporary page files at once (3800 files took minutes).
 * Fixes from a game: the overlay UI keeps its size with frame generation and an upscaler; PURR Water is no longer black when
   reflection probe blending is off; PURR_LITE_NO_GI and PURR_LITE_NO_SUN_PROVIDER leave out parts of the lit shaders one by
-  one; VGeo with HDRP installed next to PURR takes the active pipeline's terrain shaders.
+  one; VGeo with HDRP installed next to PURR takes the active pipeline's terrain shaders. The package compiles in a new
+  Unity 6000.6 project, where AppDomain.GetAssemblies is an error.
 * License: PURR's own code, VGeo included (GPL-3.0 before), is under MIT No Attribution; Unity's code stays under the Unity
   Companion License (LICENSE.md). The welcome window tells about PURR instead of the old standalone VGeo.
 

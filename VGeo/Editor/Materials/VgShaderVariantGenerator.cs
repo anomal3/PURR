@@ -163,7 +163,7 @@ namespace VGeo.Editor
             error = null;
             try
             {
-                var asm = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "Unity.ShaderGraph.Editor");
+                var asm = UnityEngine.Assemblies.CurrentAssemblies.GetLoadedAssemblies().FirstOrDefault(a => a.GetName().Name == "Unity.ShaderGraph.Editor");
                 var importer = asm?.GetType("UnityEditor.ShaderGraph.ShaderGraphImporter");
                 var collection = asm?.GetType("UnityEditor.ShaderGraph.AssetCollection");
                 var method = importer?.GetMethods(BindingFlags.NonPublic | BindingFlags.Static)
