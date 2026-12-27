@@ -10,7 +10,8 @@ namespace UnityEngine.Rendering.Universal
     /// the transparent objects (HDRP renders water there too). Once a frame the High-quality surfaces' simulations run
     /// (FFT, normals, foam, caustics, height queries); High surfaces refract a copy of the camera colour (the camera's
     /// opaque texture under MSAA) and reflect what stands above the water plane through screen-space planar reflections
-    /// (PurrWaterSSPR.compute). The surfaces write depth: transparent objects behind the water are hidden by it.
+    /// (PurrWaterSSPR.compute). The surfaces write depth: transparent objects behind the water are hidden by it. Water out of
+    /// view or behind the scenery (PurrWaterVisibility) is neither simulated nor reflected.
     /// </summary>
     sealed class PurrWaterPass : ScriptableRenderPass
     {
@@ -35,14 +36,15 @@ namespace UnityEngine.Rendering.Universal
             public static readonly int InvViewProj = Shader.PropertyToID("_PurrSSPRInvViewProj");
         }
 
-        static int s_SimulatedFrame = -1;
         static ComputeShader s_SsprShader;
         static readonly ProfilingSampler s_SsprSampler = new ProfilingSampler("PURR Water Reflections");
         static readonly ProfilingSampler s_SimulationSampler = new ProfilingSampler("PURR Water Update");
 
         readonly List<PurrWaterSystem.Draw> m_Draws = new List<PurrWaterSystem.Draw>();
+        readonly List<PurrWaterSurface> m_Viewed = new List<PurrWaterSurface>(); // High surfaces in the frustum
         bool m_AnyHigh;
         bool m_Msaa;
+        bool m_Testable, m_Hidden; // PurrWaterVisibility
         float m_ReflectionPlane;
 
         /// <summary>The camera's closest surface whose water body the camera may be in (PurrUnderwaterPass), or null.</summary>
@@ -64,8 +66,15 @@ namespace UnityEngine.Rendering.Universal
         internal bool Setup(ref RenderingData renderingData)
         {
             ref var cameraData = ref renderingData.cameraData;
-            PurrWaterSystem.CollectDraws(cameraData.camera, m_Draws, out m_AnyHigh, out bool anyMobile, out var underwater, out m_ReflectionPlane);
+            PurrWaterSystem.CollectDraws(cameraData.camera, m_Draws, m_Viewed, out m_AnyHigh, out bool anyMobile, out var underwater, out m_ReflectionPlane);
             underwaterSurface = underwater;
+            m_Testable = underwater == null && PurrWaterVisibility.Supported(cameraData, m_Viewed);
+            m_Hidden = m_Testable && PurrWaterVisibility.Hidden(cameraData.camera, m_Viewed.Count);
+            if (!m_Hidden)
+                foreach (var s in m_Viewed)
+                    s.viewedFrame = Time.frameCount;
+            if (underwater != null)
+                underwater.viewedFrame = Time.frameCount;
             m_Msaa = cameraData.cameraTargetDescriptor.msaaSamples > 1;
             var input = ScriptableRenderPassInput.Depth;
             if (m_AnyHigh && m_Msaa)
@@ -101,10 +110,9 @@ namespace UnityEngine.Rendering.Universal
             var resourceData = frameData.Get<UniversalResourceData>();
             var cameraData = frameData.Get<UniversalCameraData>();
 
-            // the simulations, once a frame (the first camera that draws water)
-            if (s_SimulatedFrame != Time.frameCount && PurrWaterSurface.surfaces.Count > 0)
+            // the simulations, once a frame each (the first camera that sees the surface)
+            if (PurrWaterSystem.NeedsUpdate())
             {
-                s_SimulatedFrame = Time.frameCount;
                 using (var builder = renderGraph.AddUnsafePass<SimulationData>("PURR Water Update", out _, s_SimulationSampler))
                 {
                     builder.AllowPassCulling(false);
@@ -119,6 +127,11 @@ namespace UnityEngine.Rendering.Universal
 
             int width = Mathf.Max(1, cameraData.cameraTargetDescriptor.width), height = Mathf.Max(1, cameraData.cameraTargetDescriptor.height);
             bool hasDepth = resourceData.cameraDepthTexture.IsValid();
+
+            if ((m_AnyHigh && planarReflections || m_Testable) && s_SsprShader == null && SystemInfo.supportsComputeShaders)
+                s_SsprShader = Resources.Load<ComputeShader>("PurrWater/PurrWaterSSPR");
+            if (m_Testable && hasDepth)
+                PurrWaterVisibility.Record(renderGraph, cameraData, resourceData.cameraDepthTexture, s_SsprShader, m_Viewed, width, height);
 
             // the scene colour for the refraction of High surfaces (black where there is none)
             TextureHandle sceneColor = renderGraph.defaultResources.blackTexture;
@@ -147,9 +160,8 @@ namespace UnityEngine.Rendering.Universal
             TextureHandle planar = renderGraph.defaultResources.blackTexture;
             bool hasPlanar = false;
             bool mirrored = PurrPlanarReflections.Covers(m_ReflectionPlane, cameraData.camera); // by a planar reflection probe
-            if (m_AnyHigh && planarReflections && !mirrored && copied && hasDepth && !float.IsNaN(m_ReflectionPlane) && SystemInfo.supportsComputeShaders)
+            if (m_AnyHigh && planarReflections && !m_Hidden && !mirrored && copied && hasDepth && !float.IsNaN(m_ReflectionPlane) && SystemInfo.supportsComputeShaders)
             {
-                s_SsprShader ??= Resources.Load<ComputeShader>("PurrWater/PurrWaterSSPR");
                 if (s_SsprShader != null)
                 {
                     var desc = new TextureDesc(width, height)
@@ -242,7 +254,7 @@ namespace UnityEngine.Rendering.Universal
 
         internal static void Cleanup()
         {
-            s_SimulatedFrame = -1;
+            PurrWaterVisibility.Cleanup();
             s_SsprShader = null;
             PurrWaterSystem.Cleanup();
         }

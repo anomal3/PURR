@@ -10,7 +10,9 @@ namespace FrameGen
     //   180 Hz: base 90 -> 180, 45 -> 90, 30 -> 60;  144 Hz: 72 -> 144, 36 -> 72;  120 Hz: 60 -> 120, 30 -> 60.
     // The controller measures which base rate the game sustains WITH generation (2.5 s uncapped), takes the highest level
     // with 3% headroom, drops one level if the game can no longer sustain it, and every 30 s (or after a scene/settings
-    // change) tries a higher level.
+    // change) tries a higher level. A level that would take more than 15% of the game's own frames is not used: the base stays
+    // uncapped. Generated frames are guessed from real ones, and at 89 -> 45 real fps the guess is wrong over twice the
+    // motion (blocks around everything that moves) and the controls lag twice as much - worse than an uneven vblank at 180 Hz.
     //
     // How the base rate is capped:
     //   - with Reflex or Anti-Lag 2: the driver limiter (NvAPI_D3D_SetSleepMode.minimumIntervalUs /
@@ -27,6 +29,7 @@ namespace FrameGen
         const float MaxFrameTime    = 0.1f;   // longer frames (loading, alt-tab) are excluded from the measurement
         const float MeasureDuration = 2.5f;
         const float Headroom        = 0.97f;  // level <= measured base * 0.97
+        const float MinKeptBase     = 0.85f;  // level >= 85% of that, otherwise no cap at all
         const float DropRatio       = 0.93f;  // base below level * 0.93 ...
         const int   DropWindows     = 3;      // ... for three 0.5 s windows in a row drops a level
         const float ProbeInterval   = 30f;
@@ -78,7 +81,7 @@ namespace FrameGen
             if (s_phase == Phase.Measuring)
                 return "measuring (uncapped)";
             if (s_level <= 0f)
-                return "no even level reachable (base " + s_measuredBase.ToString("0") + ")";
+                return "no even level close to the base " + s_measuredBase.ToString("0") + ", uncapped";
             return (s_fixed ? "half refresh " : "even ") + s_level.ToString("0.#") + " -> " + (s_level * 2f).ToString("0.#") +
                    " @" + RefreshRate().ToString("0") + " Hz, limiter " + (s_useDriver ? (s_tech == FrameGenLatencyTech.AntiLag2 ? "Anti-Lag 2" : "Reflex") : "Unity + vsync");
         }
@@ -181,7 +184,7 @@ namespace FrameGen
                 SetLevel(s_level, s_divider);
         }
 
-        // Highest level refresh / (2k) <= baseLimit; below the FG threshold (or 20 fps), no cap
+        // Highest level refresh / (2k) <= baseLimit; below the FG threshold (or 20 fps), or far below the base, no cap
         static void ChooseLevel(double refresh, float baseLimit, float minBaseFps)
         {
             float floor = Mathf.Max(MinLevel, minBaseFps > 0f ? minBaseFps * 0.9f : 0f);
@@ -192,6 +195,8 @@ namespace FrameGen
                     break;
                 if (level <= baseLimit)
                 {
+                    if (level < baseLimit * MinKeptBase)
+                        break;
                     SetLevel(level, k);
                     return;
                 }

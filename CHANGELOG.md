@@ -10,6 +10,17 @@ PURR keeps the URP package id and URP's major.minor (the base it forks: 17.6) so
 the URP version (VGeo, Cinemachine, VFX Graph, ...) keep it; the patch number is PURR's own version: 17.6.N = PURR 0.N (17.4.N up to PURR 0.50).
 A newer URP base keeps the count going (17.4.50 -> 17.6.51).
 
+### [Unreleased]
+Water that nobody sees costs nothing
+
+* PURR Water: water out of view or hidden behind the scenery is neither simulated nor reflected (PurrWaterVisibility counts the
+  visible water pixels every few frames). Height queries and water decals keep working, and the water is back within a few
+  frames. Test scene with a lake behind a wall, RTX 3060, 2560 x 1440: 3.0 -> 2.0 ms per frame together with the next point,
+  the same picture. Visible water costs what it did.
+* PURR Distortion: a camera with nothing that distorts in view skips the passes and the copy of the picture.
+* FrameGen: even pacing no longer caps the base rate when that takes more than 15% of the game's own frames (89 fps on a
+  180 Hz monitor was held at 45). Not measured in a game yet.
+
 ### [17.6.58] - PURR 0.58 - 2026-12-26
 U52: less plastic and faster: HDRP Lit's specular, a brighter and cheaper sky, a cheap water mirror
 * HDRP Lit BRDF (render features, on): HDRP Lit's preintegrated GGX for reflections, Smith-GGX highlights and energy

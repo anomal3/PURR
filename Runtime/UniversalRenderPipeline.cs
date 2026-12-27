@@ -1155,6 +1155,7 @@ namespace UnityEngine.Rendering.Universal
 #endif
                 CreateShadowAtlasAndCullShadowCasters(lightData, shadowData, cameraData, ref data.cullResults, ref context);
 
+                PurrPasses.renderContext = context; // PURR
                 renderer.AddRenderPasses(ref legacyRenderingData);
                 RecordAndExecuteRenderGraph(s_RenderGraph, context, renderer, cmd, cameraData.camera);
                 renderer.FinishRenderGraphRendering(cmd);

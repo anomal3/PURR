@@ -533,6 +533,9 @@ namespace UnityEngine.Rendering.Universal
 
         #region Rendering
 
+        /// <summary>There are decals or their foam, seen or not (a wake grows and fades behind the camera's back too).</summary>
+        internal static bool active => PurrWaterDecal.instances.Count > 0 || s_Regions.Count > 0;
+
         /// <summary>Renders the atlas slots that need it and every region's deformation and foam (once a frame, PurrWaterSystem.Simulate).</summary>
         internal static void Render(CommandBuffer cmd)
         {

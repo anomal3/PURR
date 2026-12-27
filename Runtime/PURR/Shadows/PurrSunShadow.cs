@@ -99,6 +99,9 @@ namespace UnityEngine.Rendering.Universal
         static PurrUnderwaterPass s_UnderwaterPass;
         static PurrWaterDropsPass s_WaterDropsPass;
 
+        /// <summary>The context of the camera whose passes are being added (UniversalRenderPipeline.RenderSingleCamera).</summary>
+        internal static ScriptableRenderContext renderContext;
+
         internal static void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
         {
             if (!(renderer is UniversalRenderer universal))

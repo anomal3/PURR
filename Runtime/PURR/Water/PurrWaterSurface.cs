@@ -263,6 +263,7 @@ namespace UnityEngine.Rendering.Universal
         [NonSerialized] internal float simulationTime;
         [NonSerialized] internal float lastTime = -1f;
         [NonSerialized] internal int simulatedFrame = -1;
+        [NonSerialized] internal int viewedFrame = -1, gpuFrame = -1; // a camera sees the surface; its GPU simulation ran
         [NonSerialized] internal PurrWaterSimulation simulation;
         [NonSerialized] internal MaterialPropertyBlock properties;
 

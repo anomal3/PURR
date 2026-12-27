@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
 
@@ -10,7 +11,8 @@ namespace UnityEngine.Rendering.Universal
     /// (pixels) and blur into an RGBA16F distortion buffer - x, y the offset, z "a distortion source", w the blur -
     /// with their own depth test against the opaque depth (_CameraDepthTexture); the camera's colour is then copied
     /// with mips (HDRP's rough distortion color pyramid; box-filtered mips here) and written back shifted by the offsets,
-    /// from the mip the blur asks for (PurrApplyDistortion.shader, HDRP's ApplyDistortion.shader).
+    /// from the mip the blur asks for (PurrApplyDistortion.shader, HDRP's ApplyDistortion.shader). A camera with nothing that
+    /// distorts in view gets none of it.
     /// </summary>
     sealed class PurrDistortionPass : ScriptableRenderPass
     {
@@ -53,9 +55,34 @@ namespace UnityEngine.Rendering.Universal
                     return;
                 s_Material = CoreUtils.CreateEngineMaterial(shader);
             }
+            if (!AnythingDistorts(cameraData.camera, ref renderingData))
+                return;
             s_Pass ??= new PurrDistortionPass();
             s_Pass.ConfigureInput(ScriptableRenderPassInput.Depth); // _CameraDepthTexture: the distortion's depth test
             renderer.EnqueuePass(s_Pass);
+        }
+
+        static readonly List<RendererList> s_Lists = new List<RendererList>(1);
+
+        /// <summary>A/B switch for tools: off, the passes run for every camera.</summary>
+        internal static bool skipEmpty = true;
+
+        // the culled transparent renderers have a DistortionVectors pass switched on (the engine's own filtering of the list)
+        static bool AnythingDistorts(Camera camera, ref RenderingData renderingData)
+        {
+            if (!skipEmpty)
+                return true;
+            var context = PurrPasses.renderContext;
+            var drawing = new DrawingSettings(s_Tag, new SortingSettings(camera));
+            var filtering = new FilteringSettings(RenderQueueRange.transparent, camera.cullingMask);
+            var parameters = new RendererListParams(renderingData.cullResults, drawing, filtering);
+            var list = context.CreateRendererList(ref parameters);
+            if (!list.isValid)
+                return true;
+            s_Lists.Clear();
+            s_Lists.Add(list);
+            context.PrepareRendererListsAsync(s_Lists);
+            return context.QueryRendererListStatus(list) != RendererListStatus.kRendererListEmpty;
         }
 
         internal static void Cleanup()

@@ -7,6 +7,7 @@
 #pragma kernel Hash
 #pragma kernel Resolve
 #pragma kernel Fill
+#pragma kernel Visible
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
 
@@ -120,4 +121,35 @@ void Fill(uint3 id : SV_DispatchThreadID)
         }
     }
     _PurrSSPRFilled[id.xy] = c;
+}
+
+// PurrWaterVisibility: how many of the picture's pixels (one of each 8x8 block) look at a scene point below a water plane
+// through the water's rectangle, i.e. show water. The camera is above all the planes.
+float4 _PurrWaterTestCamera;    // xyz: the camera's position
+float4 _PurrWaterTestBounds[8]; // world xz min, max
+float4 _PurrWaterTestTops[8];   // x: the water's highest point, y: number of surfaces, zw: the pixel of the block
+RWStructuredBuffer<uint> _PurrWaterTestCount;
+
+[numthreads(8, 8, 1)]
+void Visible(uint3 id : SV_DispatchThreadID)
+{
+    uint2 p = id.xy * 8 + (uint2)_PurrWaterTestTops[0].zw;
+    if (any(p >= (uint2)_PurrSSPRSize.xy))
+        return;
+    float raw = _PurrSSPRDepth.Load(int3(p, 0));
+    float3 positionWS = ComputeWorldSpacePosition((p + 0.5) * _PurrSSPRSize.zw, raw, _PurrSSPRInvViewProj);
+    uint count = (uint)_PurrWaterTestTops[0].y;
+    for (uint i = 0; i < count; i++)
+    {
+        float top = _PurrWaterTestTops[i].x;
+        if (positionWS.y >= top)
+            continue;
+        float t = (_PurrWaterTestCamera.y - top) / (_PurrWaterTestCamera.y - positionWS.y);
+        float2 hit = lerp(_PurrWaterTestCamera.xz, positionWS.xz, t);
+        if (all(hit >= _PurrWaterTestBounds[i].xy) && all(hit <= _PurrWaterTestBounds[i].zw))
+        {
+            InterlockedAdd(_PurrWaterTestCount[0], 1u);
+            return;
+        }
+    }
 }

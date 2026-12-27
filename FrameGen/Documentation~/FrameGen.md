@@ -171,7 +171,9 @@ earlier, refresh the latency list on `Changed` or when the menu opens.
 - **Min. base:** if the game cannot sustain the minimum with FG, generation pauses automatically (`FrameGenStatus.AutoDisabled`)
   and resumes when there is headroom again.
 - **Even pacing:** the base rate is capped to a fraction of the monitor refresh rate (at 180 Hz: 45 -> 90 on screen) so that every frame
-  stays on screen for the same time. On a G-SYNC/FreeSync monitor it can be disabled (`FrameGenProfile.baseRateCap = None`).
+  stays on screen for the same time. A cap that would take more than 15% of the game's own frames is not applied (89 fps on
+  a 180 Hz monitor stays 89, not 45): artefacts and latency depend on the real frame rate. On a G-SYNC/FreeSync monitor the
+  cap can be disabled (`FrameGenProfile.baseRateCap = None`).
 - **Motion blur ×0.5:** recommended for x2; for a fast camera `Off` is better (`FrameGenProfile.motionBlur`). FrameGen
   scales the URP **Motion Blur** volume override's intensity with a global Volume of priority 10000 (weight 0.5 for Half,
   1 for Off) while generation is active; other motion blur parameters are left as they are.

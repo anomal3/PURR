@@ -108,6 +108,8 @@ namespace UnityEngine.Rendering.Universal
                 m_Requests.Add(new Vector4(local.x, local.y, 0f, 0f));
         }
 
+        public bool hasRequests => m_Requests.Count > 0;
+
         /// <summary>Dispatches this frame's queries and reads them back (no new request while one is in flight).</summary>
         public void DispatchQueries(CommandBuffer cmd, ComputeShader cs, int kernel)
         {
@@ -296,9 +298,11 @@ namespace UnityEngine.Rendering.Universal
             DestroyMeshes(ref s_MobileMeshes);
             s_SimulationCS = s_FFTCS = null;
             s_LoadFailed = false;
+            s_DecalFrame = -1;
             PurrWaterDecalSystem.Cleanup();
             foreach (var s in PurrWaterSurface.surfaces)
             {
+                s.gpuFrame = -1;
                 s.simulation?.Release();
                 s.simulation = null;
             }
@@ -456,11 +460,37 @@ namespace UnityEngine.Rendering.Universal
 
         #region Simulation
 
-        /// <summary>Runs every High-quality surface's simulation once this frame (and Mobile's normal map bake once).</summary>
+        static int s_DecalFrame = -1;
+
+        // a High surface's GPU simulation: once a frame, for a camera that sees it, for height queries (floating objects), or
+        // to have one at all
+        static bool NeedsSimulation(PurrWaterSurface s, int frame) =>
+            s.gpuFrame != frame && (s.simulation == null || s.simulation.displacement == null || s.viewedFrame == frame || s.simulation.hasRequests);
+
+        /// <summary>Advances the surfaces' time; true: Simulate has something to do for this camera (surfaces nobody sees
+        /// keep their time running, not their simulation).</summary>
+        internal static bool NeedsUpdate()
+        {
+            if (!LoadCommon())
+                return false;
+            int frame = UnityEngine.Time.frameCount;
+            bool needed = s_NormalMap == null || (s_DecalFrame != frame && PurrWaterDecalSystem.active);
+            foreach (var s in PurrWaterSurface.surfaces)
+            {
+                if (s == null || !s.isActiveAndEnabled)
+                    continue;
+                UpdateTime(s);
+                needed |= s.effectiveQuality == PurrWaterQuality.High ? NeedsSimulation(s, frame) : s.simulation != null;
+            }
+            return needed;
+        }
+
+        /// <summary>Runs the simulations of the High-quality surfaces that need it this frame (and Mobile's normal map bake once).</summary>
         internal static void Simulate(CommandBuffer cmd)
         {
             if (!LoadCommon())
                 return;
+            int frame = UnityEngine.Time.frameCount;
             if (s_NormalMap == null)
             {
                 var desc = new RenderTextureDescriptor(256, 256, GraphicsFormat.R16G16_SFloat, GraphicsFormat.None) { useMipMap = true, autoGenerateMips = false, msaaSamples = 1 };
@@ -471,7 +501,11 @@ namespace UnityEngine.Rendering.Universal
                 cmd.GenerateMips(s_NormalMap);
             }
             // PURR Water Decals: the atlas, the regions' deformation and foam (before the height queries read them)
-            PurrWaterDecalSystem.Render(cmd);
+            if (s_DecalFrame != frame)
+            {
+                s_DecalFrame = frame;
+                PurrWaterDecalSystem.Render(cmd);
+            }
             foreach (var s in PurrWaterSurface.surfaces)
             {
                 if (s == null || !s.isActiveAndEnabled)
@@ -486,6 +520,9 @@ namespace UnityEngine.Rendering.Universal
                     }
                     continue;
                 }
+                if (!NeedsSimulation(s, frame))
+                    continue;
+                s.gpuFrame = frame;
                 SimulateHigh(cmd, s);
             }
         }
@@ -732,10 +769,11 @@ namespace UnityEngine.Rendering.Universal
 
         static readonly Plane[] s_Planes = new Plane[6];
 
-        /// <summary>The draws of the visible water surfaces for a camera.</summary>
-        internal static void CollectDraws(Camera camera, List<Draw> draws, out bool anyHigh, out bool anyMobile, out PurrWaterSurface underwaterSurface, out float reflectionPlane)
+        /// <summary>The draws of the water surfaces in a camera's frustum, and the High ones among those surfaces.</summary>
+        internal static void CollectDraws(Camera camera, List<Draw> draws, List<PurrWaterSurface> viewed, out bool anyHigh, out bool anyMobile, out PurrWaterSurface underwaterSurface, out float reflectionPlane)
         {
             draws.Clear();
+            viewed.Clear();
             anyHigh = anyMobile = false;
             underwaterSurface = null;
             reflectionPlane = float.NaN;
@@ -758,11 +796,6 @@ namespace UnityEngine.Rendering.Universal
                     continue;
                 s.properties ??= new MaterialPropertyBlock();
                 SetProperties(s, quality, s.properties, out float maxWaveHeight, out float maxFadeDistance);
-                if (quality == PurrWaterQuality.High)
-                    anyHigh = true;
-                else
-                    anyMobile = true;
-
                 // the camera near or below the surface: its underwater view (the closest one)
                 float level = s.waterLevel;
                 if (s.underwater && cameraPosition.y < level + maxWaveHeight * 1.5f + camera.nearClipPlane + 0.5f)
@@ -790,6 +823,13 @@ namespace UnityEngine.Rendering.Universal
                 }
                 else if (lowestInView < level + maxWaveHeight + 1f) // (looking up: no surface, no reflections of it)
                     AddPatches(s, camera, quality, material, maxWaveHeight, maxFadeDistance, draws);
+                if (draws.Count > before)
+                {
+                    anyHigh |= quality == PurrWaterQuality.High;
+                    anyMobile |= quality != PurrWaterQuality.High;
+                    if (quality == PurrWaterQuality.High)
+                        viewed.Add(s);
+                }
                 // the planar reflections' plane: the visible High surface below the camera that covers the most of the
                 // view (an infinite one; else the largest area over the squared distance)
                 if (quality == PurrWaterQuality.High && draws.Count > before && cameraPosition.y > level + 0.1f)
@@ -839,7 +879,7 @@ namespace UnityEngine.Rendering.Universal
             return GeometryUtility.TestPlanesAABB(s_Planes, b);
         }
 
-        static Bounds WorldBounds(Matrix4x4 m, Bounds b)
+        internal static Bounds WorldBounds(Matrix4x4 m, Bounds b)
         {
             Vector3 center = m.MultiplyPoint3x4(b.center);
             Vector3 e = b.extents;
